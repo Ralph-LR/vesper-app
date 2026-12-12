@@ -1,0 +1,6 @@
+{
+  "name": "Vesper",
+  "description": "B2B-платформа и каталог локального бизнеса России, которому нужен новый современный сайт или редизайн.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
