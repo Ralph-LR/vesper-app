@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Bell, CheckCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Bell, Globe2, X } from 'lucide-react';
 import { ActiveTab, NewsItem, UserProfile } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   activeTab: ActiveTab;
@@ -8,15 +10,17 @@ interface TopBarProps {
   profile: UserProfile;
   level: number;
   news: NewsItem[];
-  readNewsIds: string[];
+  unreadNewsCount: number;
   onMarkNewsRead: (ids: string[]) => void;
+  onNotify: (message: string) => void;
 }
 
-const NAV_ITEMS: { id: Exclude<ActiveTab, 'profile'>; label: string }[] = [
+const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'search', label: 'Поиск' },
   { id: 'volna', label: 'Волна' },
   { id: 'scripts', label: 'Скрипты' },
   { id: 'cases', label: 'Кейсы' },
+  { id: 'support', label: 'Поддержка' },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -25,78 +29,142 @@ export const TopBar: React.FC<TopBarProps> = ({
   profile,
   level,
   news,
-  readNewsIds,
+  unreadNewsCount,
   onMarkNewsRead,
+  onNotify,
 }) => {
-  const [newsOpen, setNewsOpen] = useState(false);
-  const bellRef = useRef<HTMLDivElement | null>(null);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
 
-  const unreadCount = news.filter((item) => !readNewsIds.includes(item.id)).length;
   const firstName = profile.name.trim().split(/\s+/)[0] || 'Профиль';
+  const initials = profile.name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (bellRef.current && !bellRef.current.contains(e.target as Node)) {
-        setNewsOpen(false);
-      }
+    if (!updatesOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setUpdatesOpen(false);
     };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setNewsOpen(false);
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    document.addEventListener('keydown', handleEsc);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('keydown', handleEsc);
-    };
-  }, []);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [updatesOpen]);
 
-  const handleToggleNews = () => {
-    const next = !newsOpen;
-    setNewsOpen(next);
-    if (next && unreadCount > 0) {
-      onMarkNewsRead(news.map((n) => n.id));
+  const handleOpenUpdates = () => {
+    setUpdatesOpen(true);
+    if (unreadNewsCount > 0) {
+      onMarkNewsRead(news.map((item) => item.id));
     }
   };
 
   return (
-    <header className="sticky top-0 z-50 h-14 border-b border-white/[0.06] bg-[#08080A]/85 backdrop-blur-md">
-      <div className="mx-auto flex h-full max-w-[1360px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
-        {/* Left: Minimalist Vesper Wordmark */}
-        <button
-          type="button"
-          onClick={() => onSelectTab('search')}
-          className="group flex items-center gap-2.5 whitespace-nowrap shrink-0 rounded-lg py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/50"
-          aria-label="Vesper — Главная"
-        >
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-gradient-to-br from-[#3B82F6] to-[#38BDF8] shadow-[0_0_16px_rgba(59,130,246,0.35)] transition-transform duration-150 group-hover:scale-105">
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 16 16"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              aria-hidden="true"
-            >
-              <path
-                d="M2.5 3.5L8 13L13.5 3.5"
-                stroke="#08080A"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
-          <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
-            Vesper
-          </span>
-        </button>
+    <>
+      <header className="sticky top-0 z-50 border-b border-white/[0.08] bg-[#050507]/80 backdrop-blur-2xl">
+        <div className="mx-auto flex h-15 max-w-[1360px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          {/* Left: Monochrome Apple Dark Glass Wordmark */}
+          <button
+            type="button"
+            onClick={() => onSelectTab('search')}
+            className="group flex items-center gap-2.5 shrink-0 focus:outline-none active:scale-[0.98]"
+          >
+            <span className="flex h-7.5 w-7.5 items-center justify-center rounded-xl border border-white/[0.14] bg-white/[0.06] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16)] transition-colors duration-150 group-hover:bg-white/[0.11]">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4.5 6.5L12 19L19.5 6.5"
+                  stroke="#FFFFFF"
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+            <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
+              Vesper
+            </span>
+          </button>
 
-        {/* Center: 4 Clean Navigation Sections */}
-        <nav
-          aria-label="Разделы платформы"
-          className="flex items-center gap-1 sm:gap-6"
-        >
+          {/* Center: 5 Clean Sections */}
+          <nav aria-label="Основная навигация" className="hidden md:flex items-center gap-1">
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  className={`relative inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.98] ${
+                    isActive
+                      ? 'bg-white text-black shadow-[0_2px_12px_rgba(255,255,255,0.15)]'
+                      : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Compact PWA Install + Frosted Bell Updates Trigger + Profile Chip */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="compact" onNotify={onNotify} />
+
+            <button
+              type="button"
+              onClick={handleOpenUpdates}
+              aria-label="Обновления базы и платформы"
+              title="Обновления базы и платформы"
+              className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition-all duration-150 active:scale-[0.96] ${
+                updatesOpen
+                  ? 'border-white/30 bg-white/[0.14] text-white'
+                  : 'border-white/[0.1] bg-white/[0.04] text-neutral-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] hover:border-white/[0.2] hover:bg-white/[0.1] hover:text-white'
+              }`}
+            >
+              <Bell className="h-4 w-4" />
+              {unreadNewsCount > 0 && (
+                <span
+                  aria-label="Есть новые обновления"
+                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-white ring-2 ring-[#050507]"
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectTab('profile')}
+              className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-left transition-all duration-150 shrink-0 active:scale-[0.98] ${
+                activeTab === 'profile'
+                  ? 'border-white/30 bg-white/[0.12] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16)]'
+                  : 'border-white/[0.1] bg-white/[0.04] text-neutral-200 hover:border-white/[0.2] hover:bg-white/[0.08]'
+              }`}
+            >
+              <span className="relative flex h-6.5 w-6.5 items-center justify-center overflow-hidden rounded-full bg-neutral-900 text-[10px] font-bold text-neutral-200 ring-1 ring-white/15">
+                <span>{initials || 'V'}</span>
+                <img
+                  src={profile.avatarUrl}
+                  alt={profile.name}
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 h-full w-full object-cover"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = 'none';
+                  }}
+                />
+              </span>
+              <span className="max-w-[84px] truncate text-[12.5px] font-medium">{firstName}</span>
+              <span className="font-mono text-[11px] text-neutral-400">Ур. {level}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Compact Mobile Navigation Row */}
+        <div className="no-scrollbar flex md:hidden items-center gap-1 overflow-x-auto border-t border-white/[0.07] px-3 py-1.5">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -104,104 +172,93 @@ export const TopBar: React.FC<TopBarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`relative px-2.5 py-1.5 text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-colors duration-150 ${
-                  isActive ? 'text-white' : 'text-zinc-400 hover:text-zinc-100'
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  isActive ? 'bg-white text-black' : 'text-neutral-400 hover:text-white'
                 }`}
               >
-                {item.label}
-                {isActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-2 -bottom-[11px] h-[1.5px] rounded-full bg-gradient-to-r from-[#3B82F6] to-[#38BDF8]"
-                  />
-                )}
+                <span>{item.label}</span>
               </button>
             );
           })}
-        </nav>
-
-        {/* Right: Bell (News & DB Updates) + Compact Profile Chip */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div ref={bellRef} className="relative">
-            <button
-              type="button"
-              onClick={handleToggleNews}
-              aria-label="Новости и обновления базы"
-              className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
-                newsOpen
-                  ? 'border-white/[0.16] bg-white/[0.08] text-white'
-                  : 'border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:border-white/[0.15] hover:text-white'
-              }`}
-            >
-              <Bell className="h-4 w-4" />
-              {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#3B82F6] px-1 font-mono text-[10px] font-semibold text-white">
-                  {unreadCount}
-                </span>
-              )}
-            </button>
-
-            {newsOpen && (
-              <div className="absolute right-0 top-[calc(100%+10px)] z-50 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#111116]/98 shadow-[0_24px_60px_rgba(0,0,0,0.75)] backdrop-blur-xl">
-                <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
-                  <span className="font-display text-[13.5px] font-semibold text-white">
-                    Обновления Vesper
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[11.5px] text-zinc-500">
-                    <CheckCheck className="h-3.5 w-3.5 text-[#38BDF8]" />
-                    Актуально
-                  </span>
-                </div>
-                <div className="max-h-[360px] divide-y divide-white/[0.06] overflow-y-auto">
-                  {news.map((item) => (
-                    <div key={item.id} className="px-4 py-3.5">
-                      <div className="flex items-center gap-2 text-[11.5px] text-zinc-500">
-                        <span className="font-medium text-[#7DD3FC]">{item.tag}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.dateLabel}</span>
-                      </div>
-                      <p className="mt-1 text-[13px] font-medium leading-snug text-zinc-100">
-                        {item.title}
-                      </p>
-                      <p className="mt-1 text-[12px] leading-relaxed text-zinc-400">
-                        {item.description}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onSelectTab('profile')}
-            className={`flex h-8 items-center gap-2 rounded-full border pl-1 pr-2.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]/50 ${
-              activeTab === 'profile'
-                ? 'border-[#38BDF8]/40 bg-[#3B82F6]/14 text-white'
-                : 'border-white/[0.08] bg-[#111116] text-zinc-200 hover:border-white/[0.16]'
-            }`}
-          >
-            <div className="h-6 w-6 overflow-hidden rounded-full bg-zinc-800 shrink-0">
-              <img
-                src={profile.avatarUrl}
-                alt={profile.name}
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).style.display = 'none';
-                }}
-              />
-            </div>
-            <span className="hidden sm:inline text-[13px] font-medium text-zinc-100 max-w-[96px] truncate">
-              {firstName}
-            </span>
-            <span className="font-mono text-[11px] font-semibold tabular-nums text-[#7DD3FC]">
-              Ур. {level}
-            </span>
-          </button>
         </div>
-      </div>
-    </header>
+      </header>
+
+      {/* Slide-Out Frosted-Glass Drawer: «Обновления базы и платформы» */}
+      <AnimatePresence>
+        {updatesOpen && (
+          <div className="fixed inset-0 z-[90] flex justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setUpdatesOpen(false)}
+              className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+            />
+
+            <motion.aside
+              role="dialog"
+              aria-modal="true"
+              aria-label="Обновления базы и платформы"
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-10 flex h-full w-full max-w-[420px] flex-col border-l border-white/[0.1] bg-[#09090C]/92 shadow-[-24px_0_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-5">
+                <div>
+                  <h2 className="font-display text-[17px] font-semibold text-white">
+                    Обновления базы и платформы
+                  </h2>
+                  <p className="mt-0.5 text-[12px] text-neutral-400">
+                    Свежие города, функции и улучшения Vesper
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUpdatesOpen(false)}
+                  aria-label="Закрыть панель обновлений"
+                  className="flex h-8.5 w-8.5 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.05] text-neutral-300 transition-colors hover:bg-white/[0.12] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5">
+                {news.map((item) => (
+                  <article
+                    key={item.id}
+                    className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)]"
+                  >
+                    <div className="flex items-center gap-2 text-[11.5px] text-neutral-500">
+                      <span className="font-medium text-neutral-300">{item.tag}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono">{item.dateLabel}</span>
+                    </div>
+                    <h3 className="mt-1.5 font-display text-[14.5px] font-semibold leading-snug text-white">
+                      {item.title}
+                    </h3>
+                    <p className="mt-1.5 text-[13px] leading-relaxed text-neutral-400">
+                      {item.description}
+                    </p>
+                  </article>
+                ))}
+              </div>
+
+              <div className="border-t border-white/[0.08] bg-white/[0.02] px-6 py-4">
+                <div className="flex items-center gap-2 text-[12px] font-medium text-neutral-300">
+                  <Globe2 className="h-4 w-4 text-neutral-400" />
+                  <span>Мониторинг 12 городов РФ · Яндекс Карты и 2ГИС</span>
+                </div>
+                <p className="mt-1 text-[12px] text-neutral-500">
+                  Москва, Химки, Красногорск, Санкт-Петербург, Казань, Екатеринбург, Новосибирск, Краснодар, Сочи, Самара, Тюмень, Нижний Новгород.
+                </p>
+              </div>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+    </>
   );
 };

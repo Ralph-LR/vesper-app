@@ -1,10 +1,18 @@
 import React from 'react';
-import { ArrowUpRight, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Globe, ShieldCheck } from 'lucide-react';
 import { CaseStudy } from '../types';
 import { formatRub } from '../utils/vesperHelpers';
 
 interface CasesViewProps {
   cases: CaseStudy[];
+}
+
+function extractDomain(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url.replace(/^https?:\/\//, '');
+  }
 }
 
 export const CasesView: React.FC<CasesViewProps> = ({ cases }) => {
@@ -14,93 +22,143 @@ export const CasesView: React.FC<CasesViewProps> = ({ cases }) => {
       : 0;
 
   return (
-    <div className="mx-auto max-w-[1160px] px-4 pb-20 pt-8 sm:px-6 lg:px-8">
-      <div className="flex flex-col justify-between gap-4 border-b border-white/[0.06] pb-6 sm:flex-row sm:items-end">
+    <div className="mx-auto max-w-[1220px] px-4 pb-16 pt-8 sm:px-6 lg:px-8">
+      <div className="flex flex-col justify-between gap-4 border-b border-white/[0.08] pb-6 sm:flex-row sm:items-end">
         <div>
-          <h1 className="font-display text-[26px] font-bold tracking-[-0.02em] text-white">
+          <h1 className="font-display text-[26px] font-bold tracking-[-0.02em] text-white sm:text-[28px]">
             Кейсы Vesper
           </h1>
-          <p className="mt-1 text-[14px] text-zinc-400">
-            Реальные сайты, закрытые через платформу — с нишей, сроком запуска и итоговым чеком.
+          <p className="mt-1 text-[14px] text-neutral-400">
+            Реальные сайты, закрытые через платформу — с визуальными превью, сроком запуска и итоговым чеком.
           </p>
         </div>
 
-        <div className="flex items-center gap-6 text-[13px] text-zinc-400">
+        <div className="flex items-center gap-6 text-[13px] text-neutral-400">
           <div>
             <span>Проектов: </span>
             <strong className="font-mono tabular-nums text-white">{cases.length}</strong>
           </div>
           <div>
             <span>Средний чек: </span>
-            <strong className="font-mono tabular-nums text-white">{formatRub(avgCheck)}</strong>
+            <strong className="font-mono tabular-nums text-white">
+              {formatRub(avgCheck)}
+            </strong>
           </div>
         </div>
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {cases.map((item) => (
-          <article
-            key={item.id}
-            className={`flex flex-col justify-between rounded-2xl border p-5 transition-colors ${
-              item.isUserProject
-                ? 'border-[#38BDF8]/30 bg-[#111521]'
-                : 'border-white/[0.07] bg-[#111116]/95 hover:border-white/[0.14]'
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2 text-[12px]">
-                <span className="text-zinc-400">
-                  {item.nicheLabel} · {item.city}
-                </span>
+      <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+        {cases.map((item) => {
+          const domain = extractDomain(item.liveUrl);
+          return (
+            <article
+              key={item.id}
+              className={`group flex flex-col overflow-hidden rounded-3xl border shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-all duration-200 hover:-translate-y-0.5 ${
+                item.isUserProject
+                  ? 'border-white/[0.22] bg-white/[0.05] hover:border-white/[0.3]'
+                  : 'border-white/[0.08] bg-white/[0.03] hover:border-white/[0.18] hover:bg-white/[0.045]'
+              }`}
+            >
+              {/* 16:9 Website Preview Frame */}
+              <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-white/[0.08] bg-[#0B0B0E]">
+                {/* Monochrome Apple Dark Glass browser fallback preview */}
+                <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-br from-[#141418] via-[#0B0B0E] to-[#050507] p-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-white/20" />
+                      <span className="h-2 w-2 rounded-full bg-white/15" />
+                      <span className="h-2 w-2 rounded-full bg-white/10" />
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-black/50 px-2 py-0.5 font-mono text-[10.5px] text-neutral-300">
+                      <Globe className="h-3 w-3 text-neutral-400" />
+                      {domain}
+                    </span>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium text-neutral-400">
+                      {item.nicheLabel}
+                    </p>
+                    <p className="mt-1 font-display text-[17px] font-bold text-white">
+                      {item.clientName}
+                    </p>
+                  </div>
+                </div>
+
+                {item.previewImage && (
+                  <img
+                    src={item.previewImage}
+                    alt={`Превью сайта ${item.clientName}`}
+                    referrerPolicy="no-referrer"
+                    className="relative z-10 h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
+                )}
+
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-20 bg-gradient-to-t from-[#0A0A0D] via-transparent to-black/25"
+                />
+
                 {item.isUserProject && (
-                  <span className="inline-flex items-center gap-1 font-medium text-[#7DD3FC]">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Ваш кейс
+                  <span className="absolute left-3 top-3 z-30 inline-flex items-center gap-1 rounded-lg border border-white/20 bg-black/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+                    <ShieldCheck className="h-3.5 w-3.5 text-white" />
+                    Ваш подтверждённый кейс
                   </span>
                 )}
               </div>
 
-              <h2 className="mt-2 font-display text-[17px] font-semibold tracking-[-0.01em] text-white">
-                {item.clientName}
-              </h2>
-
-              <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-300">
-                {item.format}
-              </p>
-
-              <p className="mt-3 text-[12.5px] text-emerald-300/90">
-                {item.resultMetric}
-              </p>
-            </div>
-
-            <div className="mt-5 flex items-end justify-between gap-3 border-t border-white/[0.06] pt-4">
-              <div className="flex items-center gap-4">
+              {/* Card Body */}
+              <div className="flex flex-1 flex-col justify-between p-5">
                 <div>
-                  <p className="text-[11px] text-zinc-500">Чек</p>
-                  <p className="font-mono text-[14.5px] font-semibold tabular-nums text-white">
-                    {formatRub(item.checkAmount)}
+                  <p className="text-[12px] text-neutral-400">
+                    {item.nicheLabel} · {item.city}
+                  </p>
+
+                  <h2 className="mt-1.5 font-display text-[17.5px] font-semibold tracking-[-0.01em] text-white">
+                    {item.clientName}
+                  </h2>
+
+                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-neutral-300">
+                    {item.format}
+                  </p>
+
+                  <p className="mt-3 text-[12.5px] font-medium text-neutral-200">
+                    {item.resultMetric}
                   </p>
                 </div>
-                <div>
-                  <p className="text-[11px] text-zinc-500">Срок</p>
-                  <p className="font-mono text-[13.5px] tabular-nums text-zinc-300">
-                    {item.duration}
-                  </p>
+
+                <div className="mt-5 flex items-end justify-between gap-3 border-t border-white/[0.08] pt-4">
+                  <div className="flex items-center gap-4">
+                    <div>
+                      <p className="text-[11px] text-neutral-500">Чек</p>
+                      <p className="font-mono text-[14.5px] font-semibold tabular-nums text-white">
+                        {formatRub(item.checkAmount)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-neutral-500">Срок</p>
+                      <p className="font-mono text-[13.5px] tabular-nums text-neutral-300">
+                        {item.duration}
+                      </p>
+                    </div>
+                  </div>
+
+                  <a
+                    href={item.liveUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-white/[0.2] hover:bg-white/[0.12] hover:text-white whitespace-nowrap active:scale-[0.97]"
+                  >
+                    Сайт
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
                 </div>
               </div>
-
-              <a
-                href={item.liveUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-[12.5px] font-medium text-zinc-300 transition-colors hover:text-[#7DD3FC] whitespace-nowrap"
-              >
-                Сайт
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </a>
-            </div>
-          </article>
-        ))}
+            </article>
+          );
+        })}
       </div>
     </div>
   );

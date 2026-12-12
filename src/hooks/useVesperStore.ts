@@ -5,12 +5,13 @@ import {
   CustomScript,
   DealRecord,
   DealStage,
+  SupportMessage,
   UserProfile,
 } from '../types';
 import { PLATFORM_CASES } from '../data/offers';
 import { computeRankAndIncome, XP_PER_VERIFIED_SITE } from '../utils/vesperHelpers';
 
-const STORAGE_KEY = 'vesper_v2_state';
+const STORAGE_KEY = 'vesper_v25_state';
 
 interface PersistedState {
   profile: UserProfile;
@@ -18,6 +19,7 @@ interface PersistedState {
   deals: Record<string, DealRecord>;
   customScripts: CustomScript[];
   readNewsIds: string[];
+  supportMessages: SupportMessage[];
 }
 
 const DEFAULT_STATE: PersistedState = {
@@ -29,6 +31,7 @@ const DEFAULT_STATE: PersistedState = {
     joinedLabel: 'В Vesper с декабря 2026',
     senderRole: 'продуктовый дизайнер и веб-разработчик',
     portfolioUrl: 'https://morozov-web.ru',
+    monthlyGoal: 350000,
   },
   favorites: ['msk-kuzov-lab', 'sochi-more-coffee', 'ekb-linia-pilates'],
   deals: {
@@ -76,12 +79,20 @@ const DEFAULT_STATE: PersistedState = {
       createdAt: '2026-12-10T11:00:00.000Z',
     },
   ],
-  readNewsIds: ['news-4'],
+  readNewsIds: ['news-3'],
+  supportMessages: [
+    {
+      id: 'sup-welcome',
+      role: 'support',
+      text: 'Здравствуйте! Это поддержка Vesper. Пришлите вопрос, скриншот сайта клиента или файл КП — поможем разобрать точку роста, усилить оффер или подсказать по базе городов.',
+      createdAt: '2026-12-12T08:00:00.000Z',
+    },
+  ],
 };
 
 function loadState(): PersistedState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem('vesper_v2_state');
     if (!raw) return DEFAULT_STATE;
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
     return {
@@ -94,6 +105,10 @@ function loadState(): PersistedState {
       readNewsIds: Array.isArray(parsed.readNewsIds)
         ? parsed.readNewsIds
         : DEFAULT_STATE.readNewsIds,
+      supportMessages:
+        Array.isArray(parsed.supportMessages) && parsed.supportMessages.length > 0
+          ? parsed.supportMessages
+          : DEFAULT_STATE.supportMessages,
     };
   } catch {
     return DEFAULT_STATE;
@@ -113,7 +128,6 @@ export function useVesperStore() {
 
   const rankInfo = useMemo(() => computeRankAndIncome(state.deals), [state.deals]);
 
-  // Combine user's verified completed portfolio projects with platform Case Studies
   const allCases = useMemo<CaseStudy[]>(() => {
     const userCases: CaseStudy[] = Object.values(state.deals)
       .filter((d) => d.stage === 'completed' && Boolean(d.liveUrl))
@@ -302,6 +316,20 @@ export function useVesperStore() {
     }));
   }, []);
 
+  const appendSupportMessage = useCallback((msg: SupportMessage) => {
+    setState((prev) => ({
+      ...prev,
+      supportMessages: [...prev.supportMessages, msg].slice(-40),
+    }));
+  }, []);
+
+  const clearSupportMessages = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      supportMessages: DEFAULT_STATE.supportMessages,
+    }));
+  }, []);
+
   const updateProfile = useCallback((patch: Partial<UserProfile>) => {
     setState((prev) => ({
       ...prev,
@@ -318,6 +346,7 @@ export function useVesperStore() {
     deals: state.deals,
     customScripts: state.customScripts,
     readNewsIds: state.readNewsIds,
+    supportMessages: state.supportMessages,
     rankInfo,
     allCases,
     toggleFavorite,
@@ -330,6 +359,8 @@ export function useVesperStore() {
     addCustomScript,
     deleteCustomScript,
     markAllNewsRead,
+    appendSupportMessage,
+    clearSupportMessages,
     updateProfile,
   };
 }

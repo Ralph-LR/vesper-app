@@ -9,8 +9,8 @@
 @layer base {
   html {
     color-scheme: dark;
-    background-color: #08080A;
-    color: #F4F5F7;
+    background-color: #050507;
+    color: #F5F5F7;
     font-family: var(--font-sans);
     scroll-behavior: smooth;
   }
@@ -21,7 +21,7 @@
   }
 }
 
-/* Minimal scrollbar */
+/* Monochrome Apple Dark Glass scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -32,12 +32,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.28);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -48,27 +48,52 @@
   scrollbar-width: none;
 }
 
-/* Volna soft deep ambient glow */
-@keyframes vesper-orb-breathe {
-  0%, 100% {
-    transform: translate(-50%, -50%) scale(1) rotate(0deg);
-    opacity: 0.68;
+/* Monochrome frosted-silver shimmer for AI Enhance */
+@keyframes vesper-shimmer {
+  0% {
+    background-position: -220% 0;
   }
-  50% {
-    transform: translate(-50%, -50%) scale(1.1) rotate(10deg);
-    opacity: 0.88;
+  100% {
+    background-position: 220% 0;
   }
 }
 
-@keyframes vesper-orb-drift {
+.vesper-shimmer-bg {
+  background-image: linear-gradient(
+    110deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.16) 34%,
+    rgba(255, 255, 255, 0.34) 50%,
+    rgba(255, 255, 255, 0.16) 66%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  background-size: 220% 100%;
+  animation: vesper-shimmer 1.9s linear infinite;
+}
+
+/* Apple AirDrop / Find My monochrome concentric radar pulse */
+@keyframes vesper-orb-breathe {
   0%, 100% {
-    transform: translate(0px, 0px) scale(1);
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0.48;
   }
-  33% {
-    transform: translate(28px, -22px) scale(1.05);
+  50% {
+    transform: translate(-50%, -50%) scale(1.08);
+    opacity: 0.72;
   }
-  66% {
-    transform: translate(-24px, 18px) scale(0.96);
+}
+
+@keyframes vesper-radar-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.86);
+    opacity: 0;
+  }
+  28% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.24);
+    opacity: 0;
   }
 }
 
@@ -76,13 +101,14 @@
   animation: vesper-orb-breathe 9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-.animate-vesper-drift {
-  animation: vesper-orb-drift 13s ease-in-out infinite;
+.animate-vesper-radar {
+  animation: vesper-radar-pulse 7.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-vesper-orb,
-  .animate-vesper-drift {
+  .animate-vesper-radar,
+  .vesper-shimmer-bg {
     animation: none !important;
   }
 }

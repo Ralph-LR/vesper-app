@@ -2,9 +2,17 @@ export type SiteStatus = 'no_site' | 'broken_site' | 'weak_site' | 'running_ads'
 
 export type OfferTone = 'short' | 'expert' | 'soft';
 
-export type ActiveTab = 'search' | 'volna' | 'scripts' | 'cases' | 'profile';
+export type ActiveTab = 'search' | 'volna' | 'scripts' | 'cases' | 'support' | 'profile';
 
-export type ProfileTab = 'deals' | 'favorites' | 'my_scripts' | 'portfolio' | 'settings';
+export type ProfileTab =
+  | 'deals'
+  | 'favorites'
+  | 'my_scripts'
+  | 'portfolio'
+  | 'analytics'
+  | 'calculator'
+  | 'card'
+  | 'settings';
 
 export type DealStage = 'contacted' | 'negotiation' | 'in_progress' | 'completed';
 
@@ -12,8 +20,12 @@ export interface Business {
   id: string;
   name: string;
   monogram: string;
+  logoGradient: string;
   niche: string;
   nicheLabel: string;
+  sources: ('yandex' | '2gis')[];
+  hasMax: boolean;
+  outreachCount: number;
   keywords: string[];
   city: string;
   district?: string;
@@ -68,6 +80,7 @@ export interface CaseStudy {
   checkAmount: number;
   resultMetric: string;
   liveUrl: string;
+  previewImage?: string;
   isUserProject?: boolean;
   completedAt?: string;
 }
@@ -80,6 +93,23 @@ export interface NewsItem {
   description: string;
 }
 
+export interface SupportAttachment {
+  id: string;
+  name: string;
+  sizeLabel: string;
+  mimeType: string;
+  isImage: boolean;
+  dataUrl?: string;
+}
+
+export interface SupportMessage {
+  id: string;
+  role: 'user' | 'support';
+  text: string;
+  createdAt: string;
+  attachments?: SupportAttachment[];
+}
+
 export interface UserProfile {
   name: string;
   username: string;
@@ -88,4 +118,5 @@ export interface UserProfile {
   joinedLabel: string;
   senderRole: string;
   portfolioUrl: string;
+  monthlyGoal?: number;
 }

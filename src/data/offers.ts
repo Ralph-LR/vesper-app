@@ -31,7 +31,6 @@ export function generateInstantOffer(
     return `Здравствуйте! Посмотрел «${business.name}» в ${location} — отличная репутация (${business.rating.toFixed(1)} ★, ${business.reviewCount} отзывов), но сайт ${business.currentUrl ? `(${business.currentUrl}) ` : ''}сейчас не дотягивает до реального уровня компании и тормозит конверсию со смартфонов.\n\nЯ ${sender}, ${role}.${portfolioLine} Могу предложить формат «${business.recommendedFormat}» с быстрой записью в WhatsApp и Telegram. Если актуально обсудить обновление, скину пару релевантных кейсов.`;
   }
 
-  // soft tone
   return `Здравствуйте! Наткнулся на «${business.name}» в ${location} — сразу зацепили живые отзывы (${business.reviewCount} оценок и рейтинг ${business.rating.toFixed(1)}). Чувствуется, что вы сильно вкладываетесь в качество сервиса.\n\nЯ ${sender}, ${role}.${portfolioLine} У меня появилась пара аккуратных идей, как через ${business.recommendedFormat.toLowerCase()} привести к вам ещё больше клиентов из поиска без лишней нагрузки на администратора. Если не против, поделюсь коротким тезисом прямо здесь — без звонков и навязывания.`;
 }
 
@@ -77,7 +76,7 @@ export const LIBRARY_SCRIPTS: LibraryScript[] = [
     category: 'objection',
     title: '«У нас есть Telegram / VK / Карты, сайт не нужен»',
     trigger: 'Возражение про соцсети',
-    body: 'Соцсети и Карты отлично работают на тёплую аудиторию, и их точно нужно сохранять. Сайт закрывает другую задачу — забирает тех, кто ищет услугу прямо сейчас в Яндексе и сравнивает 3–4 компании по прайсу и примерам работ. Плюс сайт становится удобной точкой, куда можно вести рекламу и закрывать человека сразу в ваш Telegram или WhatsApp.',
+    body: 'Соцсети и Карты отлично работают на тёплую аудиторию, и их точно нужно сохранять. Сайт закрывает другую задачу — забирает тех, кто ищет услугу прямо сейчас в Яндексе и сравнивает 3–4 компании по прайсу и примерам работ. Плюс сайт становится удобной точкой, куда можно вести рекламу и закрывать человека сразу в ваш Telegram, WhatsApp или MAX.',
   },
   {
     id: 'obj-think',
@@ -106,6 +105,7 @@ export const PLATFORM_CASES: CaseStudy[] = [
     checkAmount: 165000,
     resultMetric: '+38 заявок в первый месяц с органики',
     liveUrl: 'https://apex-detailing-demo.ru',
+    previewImage: '/src/assets/images/case_detailing_web_1797095002863.jpg',
   },
   {
     id: 'case-2',
@@ -117,6 +117,7 @@ export const PLATFORM_CASES: CaseStudy[] = [
     checkAmount: 270000,
     resultMetric: 'Цена заявки из Директа снизилась на 34%',
     liveUrl: 'https://belykit-dent.ru',
+    previewImage: '/src/assets/images/case_dental_web_1797095004931.jpg',
   },
   {
     id: 'case-3',
@@ -128,6 +129,7 @@ export const PLATFORM_CASES: CaseStudy[] = [
     checkAmount: 120000,
     resultMetric: '6 новых корпоративных контрактов за 3 недели',
     liveUrl: 'https://volgaroast.ru',
+    previewImage: '/src/assets/images/case_coffee_web_1797095008246.jpg',
   },
   {
     id: 'case-4',
@@ -139,6 +141,7 @@ export const PLATFORM_CASES: CaseStudy[] = [
     checkAmount: 240000,
     resultMetric: 'Конверсия рекламы выросла с 1.4% до 4.2%',
     liveUrl: 'https://uralstroy-doma.ru',
+    previewImage: '/src/assets/images/case_houses_web_1797095006697.jpg',
   },
   {
     id: 'case-5',
@@ -150,6 +153,7 @@ export const PLATFORM_CASES: CaseStudy[] = [
     checkAmount: 135000,
     resultMetric: '410 000 ₽ продаж сертификатов за первый месяц',
     liveUrl: 'https://kedr-sochi.ru',
+    previewImage: '/src/assets/images/case_beauty_web_1797095005419.jpg',
   },
   {
     id: 'case-6',
@@ -161,40 +165,41 @@ export const PLATFORM_CASES: CaseStudy[] = [
     checkAmount: 185000,
     resultMetric: '19 выездов замерщика за 2 недели',
     liveUrl: 'https://skandi-kuhni-mo.ru',
+    previewImage: '/src/assets/images/case_kitchens_web_1797095007395.jpg',
   },
 ];
 
 export const VESPER_NEWS: NewsItem[] = [
   {
-    id: 'news-1',
+    id: 'news-5',
     dateLabel: 'Сегодня',
-    tag: 'База',
-    title: 'Добавлены свежие компании в Сочи, Самаре, Тюмени и Нижнем Новгороде',
+    tag: 'Платформа',
+    title: 'Vesper 2.5: поддержка мессенджера MAX, визуальные кейсы и PWA-установка',
     description:
-      'В каталоге теперь 24 проверенных локальных бизнеса из 12 городов РФ с автоматической сортировкой по приоритету.',
+      'Теперь можно проверять доступность бизнеса в MAX, отправлять скриншоты в «Поддержку» и установить Vesper как нативное приложение на ПК или телефон.',
+  },
+  {
+    id: 'news-1',
+    dateLabel: 'Вчера',
+    tag: 'База',
+    title: 'Обновлена база свежих компаний в Сочи, Самаре, Тюмени и Нижнем Новгороде',
+    description:
+      'В каталоге 24 проверенных локальных бизнеса из 12 городов РФ — все функции «Волны» и ИИ-ассистента полностью открыты.',
   },
   {
     id: 'news-2',
-    dateLabel: 'Вчера',
+    dateLabel: '11 декабря',
     tag: 'Платформа',
-    title: 'Запущен «ИИ-ассистент сделки» с переключением тона и усилением Gemini',
+    title: 'ИИ-ассистент сделки получил усиление оффера через Gemini',
     description:
-      'Выбирайте «Короткий», «Экспертный» или «Мягкий» стиль сообщения и дорабатывайте оффер в один клик прямо рядом со списком.',
+      'Переключайте тональность «Короткий / Экспертный / Мягкий» и дорабатывайте текст под конкретный бизнес с плавной анимацией.',
   },
   {
     id: 'news-3',
-    dateLabel: '10 декабря',
+    dateLabel: '9 декабря',
     tag: 'Скрипты',
-    title: 'Новые ответы на возражения клиентов в разделе «Скрипты»',
+    title: 'Новые ответы на частые возражения клиентов в разделе «Скрипты»',
     description:
-      'Добавлены живые формулировки на «дорого», «у нас есть соцсети» и «сейчас не до сайта» с копированием в один клик.',
-  },
-  {
-    id: 'news-4',
-    dateLabel: '8 декабря',
-    tag: 'Платформа',
-    title: 'Честная система из 10 рангов и защита портфолио от дублей',
-    description:
-      'Опыт (+300 XP) начисляется только после проверки уникальной ссылки https:// и названия клиента, а кейс сразу попадает в витрину.',
+      'Добавлены готовые спокойные ответы на «дорого», «у нас есть соцсети» и «сейчас не до сайта».',
   },
 ];

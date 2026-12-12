@@ -4,42 +4,85 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  Check,
+  Copy,
+  Flame,
   Heart,
-  MessageCircle,
+  Phone,
   RotateCcw,
-  Send,
   Star,
 } from 'lucide-react';
-import { Business, UserProfile } from '../types';
+import { Business, DealRecord, UserProfile } from '../types';
 import { computeLeadPriority, STATUS_META } from '../data/businesses';
 import { generateInstantOffer } from '../data/offers';
+import {
+  CompanyLogo,
+  MaxLogo,
+  SourceBadges,
+  TelegramLogo,
+  WhatsAppLogo,
+} from './BrandIcons';
 
 interface VolnaViewProps {
   businesses: Business[];
   favorites: string[];
+  deals: Record<string, DealRecord>;
   profile: UserProfile;
   onAddFavorite: (businessId: string) => void;
   onAddToDeals: (business: Business, note?: string) => void;
   onNotify: (message: string) => void;
 }
 
+const CITY_FILTERS = [
+  'Все города',
+  'Москва',
+  'Санкт-Петербург',
+  'Екатеринбург',
+  'Казань',
+  'Сочи',
+] as const;
+
+type CityFilter = (typeof CITY_FILTERS)[number];
+
 export const VolnaView: React.FC<VolnaViewProps> = ({
   businesses,
   favorites,
+  deals,
   profile,
   onAddFavorite,
   onAddToDeals,
   onNotify,
 }) => {
-  const queue = useMemo(
-    () => [...businesses].sort((a, b) => computeLeadPriority(b) - computeLeadPriority(a)),
-    [businesses]
-  );
-
+  const [selectedCity, setSelectedCity] = useState<CityFilter>('Все города');
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<'left' | 'right'>('right');
+  const [copiedPhone, setCopiedPhone] = useState(false);
+
+  const queue = useMemo(() => {
+    const filtered =
+      selectedCity === 'Все города'
+        ? businesses
+        : businesses.filter((b) => b.city.toLowerCase() === selectedCity.toLowerCase());
+
+    return [...filtered].sort((a, b) => {
+      const aFresh = !deals[a.id] && a.outreachCount === 0 ? 1 : 0;
+      const bFresh = !deals[b.id] && b.outreachCount === 0 ? 1 : 0;
+      if (bFresh !== aFresh) return bFresh - aFresh;
+      return computeLeadPriority(b) - computeLeadPriority(a);
+    });
+  }, [businesses, deals, selectedCity]);
 
   const current = queue[index] ?? null;
+
+  useEffect(() => {
+    setCopiedPhone(false);
+  }, [current?.id]);
+
+  const handleCitySelect = (city: CityFilter) => {
+    setSelectedCity(city);
+    setIndex(0);
+    setDirection('right');
+  };
 
   const handleFavorite = useCallback(() => {
     if (!current) return;
@@ -78,7 +121,19 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleFavorite, handleSkip]);
 
-  const handleQuickSend = async (channel: 'whatsapp' | 'telegram') => {
+  const handleCopyPhone = async () => {
+    if (!current) return;
+    try {
+      await navigator.clipboard.writeText(current.phone);
+      setCopiedPhone(true);
+      onNotify(`Номер ${current.phone} скопирован`);
+      window.setTimeout(() => setCopiedPhone(false), 1600);
+    } catch {
+      onNotify('Не удалось скопировать номер');
+    }
+  };
+
+  const handleQuickSend = async (channel: 'whatsapp' | 'telegram' | 'max') => {
     if (!current) return;
     const text = generateInstantOffer(current, 'short', profile);
     try {
@@ -87,12 +142,16 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       // ignore
     }
 
-    onAddToDeals(current, `Быстрый оффер из «Волны» в ${channel === 'whatsapp' ? 'WhatsApp' : 'Telegram'}.`);
+    const channelLabel =
+      channel === 'whatsapp' ? 'WhatsApp' : channel === 'telegram' ? 'Telegram' : 'MAX';
+    onAddToDeals(current, `Быстрый оффер из «Волны» в ${channelLabel}.`);
 
     const url =
       channel === 'whatsapp'
         ? `https://wa.me/${current.whatsappPhone}?text=${encodeURIComponent(text)}`
-        : `https://t.me/${current.telegramHandle}?text=${encodeURIComponent(text)}`;
+        : channel === 'telegram'
+          ? `https://t.me/${current.telegramHandle}?text=${encodeURIComponent(text)}`
+          : `https://max.ru/`;
 
     const a = document.createElement('a');
     a.href = url;
@@ -105,87 +164,153 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     onNotify(
       channel === 'whatsapp'
         ? `Оффер для «${current.name}» открыт в WhatsApp`
-        : `Оффер скопирован и открыт Telegram @${current.telegramHandle}`
+        : channel === 'telegram'
+          ? `Оффер скопирован и открыт Telegram @${current.telegramHandle}`
+          : `Оффер скопирован — открыт MAX для ${current.phone}`
     );
   };
 
-  const [glowPrimary, glowSecondary] = current ? current.auroraColors : ['#3B82F6', '#38BDF8'];
+  const isFreshLead = current ? !deals[current.id] && current.outreachCount === 0 : false;
 
   return (
-    <div className="relative flex min-h-[calc(100vh-56px)] flex-col items-center justify-between overflow-hidden px-4 pb-10 pt-8 sm:px-6">
-      {/* Soft Deep Ambient Glow */}
+    <div className="relative flex min-h-[calc(100vh-140px)] flex-col items-center justify-between overflow-hidden px-4 pb-10 pt-7 sm:px-6">
+      {/* Apple AirDrop / Find My Monochrome Frosted-Glass Radar Rings */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        {/* Soft silver frosted-glass ambient dome */}
         <div
-          className="animate-vesper-orb absolute left-1/2 top-[47%] h-[580px] w-[580px] rounded-full blur-[140px] transition-colors duration-1000"
+          className="animate-vesper-orb absolute left-1/2 top-[48%] h-[560px] w-[560px] rounded-full blur-[150px]"
           style={{
-            background: `radial-gradient(circle at 42% 40%, ${glowPrimary}48 0%, ${glowSecondary}24 45%, transparent 74%)`,
+            background:
+              'radial-gradient(circle, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0.02) 48%, transparent 74%)',
           }}
         />
+
+        {/* Static hairline concentric radar rings */}
+        <div className="absolute left-1/2 top-[48%] h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.06]" />
+        <div className="absolute left-1/2 top-[48%] h-[620px] w-[620px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.045]" />
+        <div className="absolute left-1/2 top-[48%] h-[840px] w-[840px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.03]" />
+        <div className="absolute left-1/2 top-[48%] h-[1080px] w-[1080px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.02]" />
+
+        {/* Slowly pulsing concentric glass waves */}
         <div
-          className="animate-vesper-drift absolute right-[24%] top-[44%] h-[340px] w-[340px] rounded-full blur-[120px] opacity-50 transition-colors duration-1000"
-          style={{
-            background: `radial-gradient(circle, ${glowSecondary}38 0%, transparent 72%)`,
-          }}
+          className="animate-vesper-radar absolute left-1/2 top-[48%] h-[520px] w-[520px] rounded-full border border-white/[0.12] bg-white/[0.008]"
+          style={{ animationDelay: '0s' }}
+        />
+        <div
+          className="animate-vesper-radar absolute left-1/2 top-[48%] h-[700px] w-[700px] rounded-full border border-white/[0.09]"
+          style={{ animationDelay: '2.5s' }}
+        />
+        <div
+          className="animate-vesper-radar absolute left-1/2 top-[48%] h-[880px] w-[880px] rounded-full border border-white/[0.06]"
+          style={{ animationDelay: '5s' }}
         />
       </div>
 
-      {/* Minimal Top Counter */}
-      <div className="relative z-10 text-center">
-        <p className="text-[13px] text-zinc-400">
+      {/* Top Bar: Compact Frosted-Glass City Filter Strip + Live Counter */}
+      <div className="relative z-10 flex w-full max-w-[720px] flex-col items-center gap-3">
+        <div
+          role="group"
+          aria-label="Фильтр потока по городам"
+          className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-white/[0.09] bg-white/[0.035] p-1 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
+        >
+          {CITY_FILTERS.map((city) => {
+            const active = selectedCity === city;
+            return (
+              <button
+                key={city}
+                type="button"
+                onClick={() => handleCitySelect(city)}
+                className={`rounded-xl px-3 py-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-all active:scale-[0.98] ${
+                  active
+                    ? 'bg-white text-black shadow-[0_2px_10px_rgba(255,255,255,0.14)]'
+                    : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                {city}
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="text-[12.5px] text-neutral-400">
           {current ? (
             <>
-              Горячий поток ·{' '}
-              <span className="font-mono tabular-nums text-zinc-200">
+              Поток «Волна» · {selectedCity} ·{' '}
+              <span className="font-mono tabular-nums text-white">
                 {index + 1} / {queue.length}
               </span>
             </>
           ) : (
-            'Поток завершён'
+            `Поток «${selectedCity}» завершён`
           )}
         </p>
       </div>
 
-      {/* Centered Focus Card */}
-      <div className="relative z-10 my-6 flex w-full max-w-[620px] flex-1 items-center justify-center">
+      {/* Centered Apple Dark Glass Focus Card with Smooth Left/Right Flip */}
+      <div className="relative z-10 my-5 flex w-full max-w-[660px] flex-1 items-center justify-center">
         <AnimatePresence mode="wait" custom={direction}>
           {current ? (
             <motion.div
-              key={current.id}
+              key={`${selectedCity}-${current.id}`}
               custom={direction}
-              initial={{ opacity: 0, scale: 0.96, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
+              initial={{
+                opacity: 0,
+                scale: 0.95,
+                x: direction === 'left' ? 36 : -36,
+              }}
+              animate={{ opacity: 1, scale: 1, x: 0, rotate: 0 }}
               exit={{
                 opacity: 0,
-                x: direction === 'left' ? -110 : 110,
-                rotate: direction === 'left' ? -2.5 : 2.5,
-                transition: { duration: 0.2, ease: [0.16, 1, 0.3, 1] },
+                x: direction === 'left' ? -140 : 140,
+                rotate: direction === 'left' ? -3.5 : 3.5,
+                scale: 0.96,
+                transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
               }}
-              transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-              className="w-full rounded-[26px] border border-white/[0.1] bg-[#111116]/82 p-7 shadow-[0_32px_90px_-24px_rgba(0,0,0,0.9)] backdrop-blur-2xl sm:p-8"
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="relative w-full overflow-hidden rounded-[28px] border border-white/[0.11] bg-[#0B0B0F]/82 p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_32px_90px_-24px_rgba(0,0,0,0.92)] backdrop-blur-2xl sm:p-8"
             >
+              {/* Fresh Lead Highlight Strip */}
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+                {isFreshLead ? (
+                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-white">
+                    <Flame className="h-3.5 w-3.5 text-neutral-300" />
+                    Свежий лид · 0 обращений · Шанс 100%
+                  </span>
+                ) : (
+                  <span className="text-[12.5px] font-medium text-neutral-400">
+                    Уже в ваших сделках
+                  </span>
+                )}
+                <SourceBadges sources={current.sources} />
+              </div>
+
+              {/* Company Header */}
               <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 text-[13px] text-zinc-400">
-                    <span>
-                      {current.city}
-                      {current.district ? `, ${current.district}` : ''}
-                    </span>
-                    <span aria-hidden="true" className="text-zinc-600">
-                      ·
-                    </span>
-                    <span>{current.nicheLabel}</span>
+                <div className="flex min-w-0 items-start gap-4">
+                  <CompanyLogo niche={current.niche} size="lg" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-[13px] text-neutral-400">
+                      <span>
+                        {current.city}
+                        {current.district ? `, ${current.district}` : ''}
+                      </span>
+                      <span aria-hidden="true" className="text-neutral-600">
+                        ·
+                      </span>
+                      <span>{current.nicheLabel}</span>
+                    </div>
+                    <h1 className="mt-1 font-display text-[23px] font-bold tracking-[-0.02em] text-white sm:text-[27px]">
+                      {current.name}
+                    </h1>
                   </div>
-                  <h1 className="mt-1.5 font-display text-[24px] font-bold tracking-[-0.02em] text-white sm:text-[28px]">
-                    {current.name}
-                  </h1>
                 </div>
 
                 <div className="shrink-0 text-right">
-                  <span className="inline-flex items-center gap-1 font-mono text-[14px] font-semibold tabular-nums text-white">
+                  <span className="inline-flex items-center gap-1 font-mono text-[14.5px] font-semibold tabular-nums text-white">
                     <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
                     {current.rating.toFixed(1)}
                   </span>
-                  <p className="font-mono text-[12px] tabular-nums text-zinc-500">
+                  <p className="font-mono text-[12px] tabular-nums text-neutral-400">
                     {current.reviewCount} отзывов
                   </p>
                 </div>
@@ -201,48 +326,75 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                   />
                   {STATUS_META[current.status].label}
                 </span>
-                <span className="font-mono tabular-nums text-zinc-300">
-                  Чек: {current.estimatedCheck}
+                <span className="font-mono text-[12.5px] font-medium tabular-nums text-neutral-300">
+                  Ориентир чека: {current.estimatedCheck}
                 </span>
               </div>
 
-              <div className="mt-5 border-t border-white/[0.07] pt-5">
-                <p className="text-[12px] font-medium text-[#7DD3FC]">Точка роста</p>
-                <p className="mt-1.5 text-[15px] leading-[1.6] text-zinc-200">
+              <div className="mt-5 border-t border-white/[0.08] pt-5">
+                <p className="text-[12px] font-medium text-neutral-400">Точка роста</p>
+                <p className="mt-1.5 text-[15px] leading-[1.6] text-neutral-200">
                   {current.growthBreakdown}
                 </p>
               </div>
 
-              {/* Instant Outreach Bar */}
-              <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-5">
-                <div className="flex items-center gap-2">
+              {/* Phone + Strict Dark-Glass Outreach Bar */}
+              <div className="mt-6 space-y-3 border-t border-white/[0.08] pt-5">
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => handleQuickSend('whatsapp')}
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/12 px-4 text-[13px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/22"
+                    className="inline-flex h-10.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98]"
                   >
-                    <MessageCircle className="h-4 w-4" />
-                    Оффер в WhatsApp
+                    <WhatsAppLogo className="h-4 w-4 text-[#25D366]" />
+                    WhatsApp
                   </button>
                   <button
                     type="button"
                     onClick={() => handleQuickSend('telegram')}
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#3B82F6] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#2563EB]"
+                    className="inline-flex h-10.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98]"
                   >
-                    <Send className="h-4 w-4" />
+                    <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
                     Telegram
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickSend('max')}
+                    className="inline-flex h-10.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98]"
+                  >
+                    <MaxLogo className="h-4 w-4" />
+                    <span>MAX</span>
+                    {current.hasMax && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    )}
                   </button>
                 </div>
 
-                <a
-                  href={current.yandexMapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[12.5px] text-zinc-400 transition-colors hover:text-white"
-                >
-                  Яндекс.Карты
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </a>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12.5px]">
+                  <button
+                    type="button"
+                    onClick={handleCopyPhone}
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 font-mono text-neutral-200 transition-colors hover:border-white/[0.2] hover:bg-white/[0.08] hover:text-white active:scale-[0.98]"
+                  >
+                    <Phone className="h-3.5 w-3.5 text-neutral-400" />
+                    <span>{current.phone}</span>
+                    {copiedPhone ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 text-neutral-400" />
+                    )}
+                  </button>
+
+                  <a
+                    href={current.yandexMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-neutral-400 transition-colors hover:text-white"
+                  >
+                    Открыть в Яндекс.Картах
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               </div>
             </motion.div>
           ) : (
@@ -250,44 +402,57 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
               key="volna-done"
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="w-full rounded-[26px] border border-white/[0.08] bg-[#111116]/85 p-10 text-center backdrop-blur-2xl"
+              className="w-full rounded-[28px] border border-white/[0.1] bg-[#0B0B0F]/85 p-10 text-center shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
             >
               <h2 className="font-display text-[22px] font-bold text-white">
-                Вы просмотрели все 24 компании
+                {selectedCity === 'Все города'
+                  ? `Вы просмотрели все ${queue.length} компаний`
+                  : `По городу «${selectedCity}» просмотрены все ${queue.length} компаний`}
               </h2>
-              <p className="mt-2 text-[14px] text-zinc-400">
-                Можно перезапустить поток сначала или перейти к сохранённым компаниям в «Профиле».
+              <p className="mt-2 text-[14px] text-neutral-400">
+                Переключите город сверху, перезапустите поток или перейдите к сохранённым компаниям в «Профиле».
               </p>
-              <button
-                type="button"
-                onClick={() => setIndex(0)}
-                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#3B82F6] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#2563EB]"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Начать заново
-              </button>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIndex(0)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[14px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Начать заново
+                </button>
+                {selectedCity !== 'Все города' && (
+                  <button
+                    type="button"
+                    onClick={() => handleCitySelect('Все города')}
+                    className="inline-flex items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.06] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-white/[0.12] active:scale-[0.98]"
+                  >
+                    Все города
+                  </button>
+                )}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
 
-      {/* Bottom Controls: ← В избранное / → Пропустить */}
-      <div className="relative z-10 flex w-full max-w-[620px] flex-col gap-3 sm:flex-row">
+      {/* Bottom Controls: ← В избранное (Pure White) / → Пропустить (Dark Glass) */}
+      <div className="relative z-10 flex w-full max-w-[660px] flex-col gap-3 sm:flex-row">
         <button
           type="button"
           disabled={!current}
           onClick={handleFavorite}
-          className="group flex h-13 flex-1 items-center justify-center gap-2.5 rounded-2xl border border-[#38BDF8]/35 bg-[#3B82F6]/18 px-6 font-display text-[14.5px] font-semibold text-white backdrop-blur-xl transition-all duration-150 hover:border-[#38BDF8]/60 hover:bg-[#3B82F6]/28 active:scale-[0.98] disabled:opacity-40"
+          className="group flex h-13 flex-1 items-center justify-center gap-2.5 rounded-2xl bg-white px-6 font-display text-[14.5px] font-semibold text-black transition-all duration-150 hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-40"
         >
           <Heart
             className={`h-4 w-4 ${
               current && favorites.includes(current.id)
-                ? 'fill-rose-400 text-rose-400'
-                : 'text-[#7DD3FC]'
+                ? 'fill-rose-500 text-rose-500'
+                : 'text-black'
             }`}
           />
           <span>В избранное</span>
-          <kbd className="inline-flex h-5 items-center rounded border border-white/[0.14] bg-white/[0.07] px-1.5 font-mono text-[11px] text-zinc-200">
+          <kbd className="inline-flex h-5 items-center rounded border border-black/15 bg-black/[0.07] px-1.5 font-mono text-[11px] text-black">
             <ArrowLeft className="h-3 w-3" />
           </kbd>
         </button>
@@ -296,10 +461,10 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
           type="button"
           disabled={!current}
           onClick={handleSkip}
-          className="group flex h-13 flex-1 items-center justify-center gap-2.5 rounded-2xl border border-white/[0.09] bg-[#111116]/85 px-6 font-display text-[14.5px] font-semibold text-zinc-200 backdrop-blur-xl transition-all duration-150 hover:border-white/[0.18] hover:text-white active:scale-[0.98] disabled:opacity-40"
+          className="group flex h-13 flex-1 items-center justify-center gap-2.5 rounded-2xl border border-white/[0.1] bg-white/[0.05] px-6 font-display text-[14.5px] font-semibold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-all duration-150 hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98] disabled:opacity-40"
         >
           <span>Пропустить</span>
-          <kbd className="inline-flex h-5 items-center rounded border border-white/[0.12] bg-white/[0.06] px-1.5 font-mono text-[11px] text-zinc-400">
+          <kbd className="inline-flex h-5 items-center rounded border border-white/[0.12] bg-white/[0.06] px-1.5 font-mono text-[11px] text-neutral-300">
             <ArrowRight className="h-3 w-3" />
           </kbd>
         </button>
