@@ -1,83 +1,124 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowUpRight,
   Briefcase,
   Check,
   CheckCircle2,
-  Clock,
+  Copy,
   Download,
-  ExternalLink,
+  FileText,
+  FolderCheck,
   Heart,
   Link2,
   Loader2,
   MapPin,
+  Plus,
   Settings,
   ShieldCheck,
   Trash2,
-  Trophy,
 } from 'lucide-react';
 import {
   Business,
+  CustomScript,
   DealRecord,
   DealStage,
-  HistoryEntry,
   ProfileTab,
   UserProfile,
 } from '../types';
 import {
   exportFavoritesToCsv,
-  formatRelativeDateRu,
-  LevelProgress,
-  validateSubmittedSiteUrl,
+  formatRub,
+  RANK_LADDER,
+  RankProgress,
+  validatePortfolioSubmission,
   XP_PER_VERIFIED_SITE,
 } from '../utils/vesperHelpers';
-import { BusinessCard } from './BusinessCard';
+import { STATUS_META } from '../data/businesses';
 
 interface ProfileViewProps {
   profile: UserProfile;
-  levelInfo: LevelProgress;
+  rankInfo: RankProgress;
   businesses: Business[];
   favorites: string[];
   deals: Record<string, DealRecord>;
-  history: HistoryEntry[];
-  onOpenBusiness: (business: Business) => void;
+  customScripts: CustomScript[];
   onToggleFavorite: (businessId: string) => void;
-  onCopyPhone: (phone: string, companyName: string) => void;
-  onOpenOffer: (business: Business, channel: 'whatsapp' | 'telegram') => void;
-  onSetDealStage: (businessId: string, stage: DealStage, note?: string) => void;
-  onCompleteDeal: (businessId: string, liveUrl: string, note?: string) => void;
+  onAddBusinessToDeals: (business: Business) => void;
+  onUpdateDealStage: (businessId: string, stage: DealStage) => void;
+  onUpdateDealAmount: (businessId: string, amount: number) => void;
+  onCompleteDealVerified: (params: {
+    businessId: string;
+    clientName: string;
+    city: string;
+    nicheLabel: string;
+    liveUrl: string;
+    amount: number;
+    durationDays?: number;
+    note?: string;
+  }) => void;
   onRemoveDeal: (businessId: string) => void;
+  onAddCustomScript: (title: string, category: 'outreach' | 'objection', body: string) => void;
+  onDeleteCustomScript: (id: string) => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
-  onClearHistory: () => void;
   onNotify: (message: string) => void;
 }
 
 const DEFAULT_AVATAR = '/src/assets/images/vesper_user_avatar_1797088028531.jpg';
 
+const DEAL_STAGES: { id: DealStage; label: string }[] = [
+  { id: 'contacted', label: 'Написал' },
+  { id: 'negotiation', label: 'Переговоры' },
+  { id: 'in_progress', label: 'В работе' },
+  { id: 'completed', label: 'Сдано' },
+];
+
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
-  levelInfo,
+  rankInfo,
   businesses,
   favorites,
   deals,
-  history,
-  onOpenBusiness,
+  customScripts,
   onToggleFavorite,
-  onCopyPhone,
-  onOpenOffer,
-  onSetDealStage,
-  onCompleteDeal,
+  onAddBusinessToDeals,
+  onUpdateDealStage,
+  onUpdateDealAmount,
+  onCompleteDealVerified,
   onRemoveDeal,
+  onAddCustomScript,
+  onDeleteCustomScript,
   onUpdateProfile,
-  onClearHistory,
   onNotify,
 }) => {
-  const [activeTab, setActiveTab] = useState<ProfileTab>('favorites');
-  const [completingBusinessId, setCompletingBusinessId] = useState<string | null>(null);
-  const [completeUrlInput, setCompleteUrlInput] = useState('');
-  const [completeUrlError, setCompleteUrlError] = useState<string | null>(null);
-  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<ProfileTab>('deals');
 
-  // Account settings form state
+  // Inline deal completion modal/drawer state inside «Сделки»
+  const [completingId, setCompletingId] = useState<string | null>(null);
+  const [completeClientName, setCompleteClientName] = useState('');
+  const [completeUrl, setCompleteUrl] = useState('');
+  const [completeAmount, setCompleteAmount] = useState('');
+  const [completeDuration, setCompleteDuration] = useState('14');
+  const [completeError, setCompleteError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+
+  // Portfolio standalone add-project form state
+  const [showAddPortfolio, setShowAddPortfolio] = useState(false);
+  const [pfClient, setPfClient] = useState('');
+  const [pfCity, setPfCity] = useState(profile.city);
+  const [pfNiche, setPfNiche] = useState('Локальный бизнес');
+  const [pfUrl, setPfUrl] = useState('');
+  const [pfAmount, setPfAmount] = useState('150000');
+  const [pfDays, setPfDays] = useState('14');
+  const [pfNote, setPfNote] = useState('');
+  const [pfError, setPfError] = useState<string | null>(null);
+
+  // Custom script form state
+  const [newScriptTitle, setNewScriptTitle] = useState('');
+  const [newScriptCategory, setNewScriptCategory] = useState<'outreach' | 'objection'>('outreach');
+  const [newScriptBody, setNewScriptBody] = useState('');
+  const [copiedScriptId, setCopiedScriptId] = useState<string | null>(null);
+
+  // Settings form state
   const [formName, setFormName] = useState(profile.name);
   const [formUsername, setFormUsername] = useState(profile.username);
   const [formCity, setFormCity] = useState(profile.city);
@@ -100,53 +141,107 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     [favorites, businessMap]
   );
 
-  const activeDeals = useMemo(
+  const allDealsList = useMemo(
     () =>
-      Object.values(deals)
-        .filter((d) => d.stage === 'contacted' || d.stage === 'in_progress')
-        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
+      Object.values(deals).sort(
+        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+      ),
     [deals]
   );
 
-  const completedDeals = useMemo(
+  const completedPortfolio = useMemo(
     () =>
-      Object.values(deals)
-        .filter((d) => d.stage === 'completed' && Boolean(d.liveUrl))
-        .sort(
-          (a, b) =>
-            new Date(b.completedAt ?? b.updatedAt).getTime() -
-            new Date(a.completedAt ?? a.updatedAt).getTime()
-        ),
-    [deals]
+      allDealsList.filter((d) => d.stage === 'completed' && Boolean(d.liveUrl)),
+    [allDealsList]
   );
 
-  const handleExportCsv = () => {
-    if (favoriteBusinesses.length === 0) {
-      onNotify('Добавьте хотя бы одну компанию в избранное перед экспортом');
-      return;
-    }
-    exportFavoritesToCsv(favoriteBusinesses);
-    onNotify(`Экспортировано ${favoriteBusinesses.length} компаний в CSV`);
+  const openCompleteFormForDeal = (deal: DealRecord) => {
+    setCompletingId(deal.businessId);
+    setCompleteClientName(deal.clientName);
+    setCompleteUrl(deal.liveUrl ?? '');
+    setCompleteAmount(String(deal.amount || 140000));
+    setCompleteDuration(String(deal.durationDays ?? 14));
+    setCompleteError(null);
   };
 
-  const handleVerifyAndComplete = (businessId: string) => {
-    const check = validateSubmittedSiteUrl(completeUrlInput);
-    if (!check.valid || !check.normalized) {
-      setCompleteUrlError(check.error ?? 'Укажите корректный URL сайта');
+  const handleConfirmDealCompletion = (deal: DealRecord) => {
+    const check = validatePortfolioSubmission({
+      rawUrl: completeUrl,
+      clientName: completeClientName,
+      existingDeals: deals,
+      currentBusinessId: deal.businessId,
+    });
+    if (!check.valid || !check.normalizedUrl) {
+      setCompleteError(check.error ?? 'Проверьте данные сдачи проекта.');
       return;
     }
-    setCompleteUrlError(null);
-    setVerifyingId(businessId);
+
+    setCompleteError(null);
+    setVerifying(true);
     window.setTimeout(() => {
-      onCompleteDeal(businessId, check.normalized!);
-      setVerifyingId(null);
-      setCompletingBusinessId(null);
-      setCompleteUrlInput('');
-      onNotify(`Сайт подтверждён! +${XP_PER_VERIFIED_SITE} XP начислено в уровень профиля.`);
-    }, 550);
+      onCompleteDealVerified({
+        businessId: deal.businessId,
+        clientName: completeClientName,
+        city: deal.city,
+        nicheLabel: deal.nicheLabel,
+        liveUrl: check.normalizedUrl!,
+        amount: Number(completeAmount) || deal.amount,
+        durationDays: Math.max(1, Number(completeDuration) || 14),
+        note: deal.note,
+      });
+      setVerifying(false);
+      setCompletingId(null);
+      onNotify(`Проект подтверждён! +${XP_PER_VERIFIED_SITE} XP начислено и кейс опубликован.`);
+    }, 450);
   };
 
-  const handleSaveAccount = (e: React.FormEvent) => {
+  const handleSubmitStandalonePortfolio = (e: React.FormEvent) => {
+    e.preventDefault();
+    const check = validatePortfolioSubmission({
+      rawUrl: pfUrl,
+      clientName: pfClient,
+      existingDeals: deals,
+    });
+    if (!check.valid || !check.normalizedUrl) {
+      setPfError(check.error ?? 'Проверьте название клиента и ссылку https://');
+      return;
+    }
+
+    setPfError(null);
+    setVerifying(true);
+    window.setTimeout(() => {
+      onCompleteDealVerified({
+        businessId: `custom-${Date.now()}`,
+        clientName: pfClient,
+        city: pfCity || profile.city,
+        nicheLabel: pfNiche || 'Локальный бизнес',
+        liveUrl: check.normalizedUrl!,
+        amount: Number(pfAmount) || 120000,
+        durationDays: Math.max(1, Number(pfDays) || 14),
+        note: pfNote.trim() || 'Разработка и запуск современного сайта',
+      });
+      setVerifying(false);
+      setShowAddPortfolio(false);
+      setPfClient('');
+      setPfUrl('');
+      setPfNote('');
+      onNotify(`Сайт добавлен в портфолио и «Кейсы» (+${XP_PER_VERIFIED_SITE} XP)`);
+    }, 450);
+  };
+
+  const handleCreateScript = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newScriptTitle.trim() || !newScriptBody.trim()) {
+      onNotify('Заполните название и текст скрипта');
+      return;
+    }
+    onAddCustomScript(newScriptTitle, newScriptCategory, newScriptBody);
+    setNewScriptTitle('');
+    setNewScriptBody('');
+    onNotify('Скрипт сохранён');
+  };
+
+  const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateProfile({
       name: formName.trim() || 'Алексей Морозов',
@@ -157,40 +252,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       avatarUrl: formAvatar.trim() || DEFAULT_AVATAR,
     });
     setSavedNotice(true);
-    onNotify('Настройки профиля сохранены');
-    window.setTimeout(() => setSavedNotice(false), 2000);
+    onNotify('Настройки профиля обновлены');
+    window.setTimeout(() => setSavedNotice(false), 1800);
+  };
+
+  const handleExportCsv = () => {
+    if (favoriteBusinesses.length === 0) {
+      onNotify('В избранном пока нет компаний');
+      return;
+    }
+    exportFavoritesToCsv(favoriteBusinesses);
+    onNotify(`Экспортировано ${favoriteBusinesses.length} компаний в CSV`);
   };
 
   const tabs: { id: ProfileTab; label: string; count?: number; icon: React.ReactNode }[] = [
-    {
-      id: 'favorites',
-      label: 'Избранное',
-      count: favoriteBusinesses.length,
-      icon: <Heart className="h-4 w-4" />,
-    },
-    {
-      id: 'deals',
-      label: 'Мои сделки',
-      count: activeDeals.length,
-      icon: <Briefcase className="h-4 w-4" />,
-    },
-    {
-      id: 'history',
-      label: 'История просмотров',
-      count: history.length,
-      icon: <Clock className="h-4 w-4" />,
-    },
-    {
-      id: 'completed',
-      label: 'Завершённые проекты',
-      count: completedDeals.length,
-      icon: <Trophy className="h-4 w-4" />,
-    },
-    {
-      id: 'account',
-      label: 'Аккаунт',
-      icon: <Settings className="h-4 w-4" />,
-    },
+    { id: 'deals', label: 'Сделки', count: allDealsList.length, icon: <Briefcase className="h-4 w-4" /> },
+    { id: 'favorites', label: 'Избранное', count: favoriteBusinesses.length, icon: <Heart className="h-4 w-4" /> },
+    { id: 'my_scripts', label: 'Мои скрипты', count: customScripts.length, icon: <FileText className="h-4 w-4" /> },
+    { id: 'portfolio', label: 'Портфолио', count: completedPortfolio.length, icon: <FolderCheck className="h-4 w-4" /> },
+    { id: 'settings', label: 'Настройки', icon: <Settings className="h-4 w-4" /> },
   ];
 
   const initials = profile.name
@@ -200,19 +280,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     .join('');
 
   return (
-    <div className="mx-auto max-w-[1240px] px-4 pb-20 pt-7 sm:px-6 lg:px-8">
-      {/* Telegram-Style Profile Header */}
-      <section className="relative overflow-hidden rounded-[28px] border border-white/[0.08] bg-[#111116]/95 p-6 sm:p-8">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#3B82F6]/16 blur-3xl"
-        />
-
-        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          {/* Left Identity */}
-          <div className="flex flex-col items-start gap-5 sm:flex-row sm:items-center">
-            <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-[#38BDF8]/40 bg-gradient-to-br from-[#1E293B] to-[#0F172A] shadow-[0_0_32px_rgba(59,130,246,0.28)]">
-              <div className="absolute inset-0 flex items-center justify-center font-display text-[22px] font-bold text-white">
+    <div className="mx-auto max-w-[1160px] px-4 pb-20 pt-8 sm:px-6 lg:px-8">
+      {/* Telegram-Style Profile Header + Monthly Income + 10-Rank XP Bar */}
+      <section className="rounded-3xl border border-white/[0.07] bg-[#111116] p-6 sm:p-7">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          {/* Identity */}
+          <div className="flex items-center gap-4">
+            <div className="relative h-18 w-18 shrink-0 overflow-hidden rounded-full border border-white/[0.14] bg-zinc-900">
+              <div className="absolute inset-0 flex items-center justify-center font-display text-[20px] font-bold text-white">
                 {initials || 'V'}
               </div>
               <img
@@ -228,20 +303,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="font-display text-[24px] font-bold tracking-[-0.02em] text-white sm:text-[28px]">
+                <h1 className="font-display text-[23px] font-bold tracking-[-0.02em] text-white sm:text-[26px]">
                   {profile.name}
                 </h1>
-                <span className="rounded-lg bg-[#3B82F6]/18 px-2.5 py-0.5 font-mono text-[12.5px] font-semibold tabular-nums text-[#7DD3FC]">
-                  Ур. {levelInfo.level}
+                <span className="font-mono text-[12.5px] font-semibold text-[#7DD3FC]">
+                  Ур. {rankInfo.level} · {rankInfo.rankTitle}
                 </span>
               </div>
-
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px] text-zinc-400">
-                <span className="font-mono text-[#7DD3FC]">@{profile.username}</span>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-zinc-400">
+                <span className="font-mono text-zinc-300">@{profile.username}</span>
                 <span aria-hidden="true" className="text-zinc-600">
                   ·
                 </span>
-                <span className="inline-flex items-center gap-1 text-zinc-300">
+                <span className="inline-flex items-center gap-1">
                   <MapPin className="h-3.5 w-3.5 text-zinc-500" />
                   {profile.city}
                 </span>
@@ -253,35 +327,47 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           </div>
 
-          {/* Right Level Progress Bar (XP ONLY from verified delivered sites) */}
-          <div className="w-full rounded-2xl border border-white/[0.08] bg-[#0B0C10]/90 p-4 lg:w-[390px]">
-            <div className="flex items-center justify-between gap-2 text-[13px]">
-              <span className="font-medium text-white">
-                Уровень {levelInfo.level} · {levelInfo.rankTitle}
-              </span>
-              <span className="font-mono text-[12px] tabular-nums text-[#7DD3FC]">
-                {levelInfo.xp} / {levelInfo.nextLevelXp} XP
-              </span>
+          {/* Right Metrics: Monthly Income + XP Progress */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
+            <div className="rounded-2xl border border-white/[0.07] bg-[#0B0C10] px-5 py-3.5 sm:min-w-[200px]">
+              <p className="text-[12px] text-zinc-500">Доход за месяц</p>
+              <p className="mt-1 font-mono text-[22px] font-bold tabular-nums text-white">
+                {formatRub(rankInfo.monthlyIncome)}
+              </p>
+              <p className="mt-0.5 text-[11.5px] text-zinc-500">
+                По закрытым сделкам
+              </p>
             </div>
 
-            <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[#3B82F6] to-[#38BDF8] transition-all duration-500"
-                style={{ width: `${Math.max(6, levelInfo.progressPercent)}%` }}
-              />
-            </div>
+            <div className="rounded-2xl border border-white/[0.07] bg-[#0B0C10] px-5 py-3.5 sm:w-[310px]">
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="font-medium text-zinc-200">
+                  Ранг {rankInfo.level} из {RANK_LADDER.length}
+                </span>
+                <span className="font-mono tabular-nums text-[#7DD3FC]">
+                  {rankInfo.xp} {rankInfo.nextRankTitle ? `/ ${rankInfo.nextRankXp} XP` : 'XP (Макс.)'}
+                </span>
+              </div>
 
-            <p className="mt-2.5 text-[12px] leading-snug text-zinc-400">
-              Очки начисляются только за подтверждённые сданные сайты с проверкой ссылки (
-              <span className="font-mono text-zinc-300">+{XP_PER_VERIFIED_SITE} XP</span> за проект).
-              Сдано: <strong className="font-mono text-white">{levelInfo.completedCount}</strong>
-            </p>
+              <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#3B82F6] to-[#38BDF8] transition-all duration-500"
+                  style={{ width: `${Math.max(5, rankInfo.progressPercent)}%` }}
+                />
+              </div>
+
+              <p className="mt-2 text-[11.5px] text-zinc-500">
+                {rankInfo.nextRankTitle
+                  ? `До ранга «${rankInfo.nextRankTitle}»: +${XP_PER_VERIFIED_SITE} XP за каждый уникальный сданный сайт`
+                  : 'Достигнут высший ранг «Агентство»'}
+              </p>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Cabinet Tab Navigation */}
-      <div className="no-scrollbar mt-6 flex items-center gap-1.5 overflow-x-auto border-b border-white/[0.08] pb-3">
+      {/* Profile Tabs */}
+      <div className="no-scrollbar mt-6 flex items-center gap-1 overflow-x-auto border-b border-white/[0.06] pb-3">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -289,7 +375,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-all duration-150 ${
+              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 isActive
                   ? 'bg-white text-[#08080A]'
                   : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
@@ -311,25 +397,220 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         })}
       </div>
 
-      {/* Tab Content Panels */}
+      {/* TAB CONTENT */}
       <div className="mt-6">
-        {/* TAB 1: ИЗБРАННОЕ (+ CSV Export) */}
-        {activeTab === 'favorites' && (
-          <div>
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-[19px] font-semibold text-white">
-                  Избранные компании
-                </h2>
-                <p className="text-[13.5px] text-zinc-400">
-                  Сохранённые бизнесы из «Витрины» и «Волны» — можно выгрузить в таблицу для прозвона.
+        {/* 1. СДЕЛКИ */}
+        {activeTab === 'deals' && (
+          <div className="space-y-3">
+            {allDealsList.length === 0 ? (
+              <div className="rounded-2xl border border-white/[0.06] bg-[#111116]/60 p-12 text-center">
+                <p className="font-display text-[16px] font-semibold text-white">
+                  Сделок пока нет
+                </p>
+                <p className="mt-1 text-[13.5px] text-zinc-400">
+                  Нажмите «В сделки» в ИИ-ассистенте на экране «Поиск», чтобы начать вести клиента.
                 </p>
               </div>
+            ) : (
+              allDealsList.map((deal) => {
+                const isCompleting = completingId === deal.businessId;
+                return (
+                  <div
+                    key={deal.businessId}
+                    className="rounded-2xl border border-white/[0.07] bg-[#111116] p-5"
+                  >
+                    <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-display text-[16px] font-semibold text-white">
+                            {deal.clientName}
+                          </h3>
+                          <span className="text-[12.5px] text-zinc-500">
+                            {deal.city} · {deal.nicheLabel}
+                          </span>
+                        </div>
+                        {deal.note && (
+                          <p className="mt-1 text-[13px] text-zinc-400">{deal.note}</p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        {/* Editable Deal Amount */}
+                        <div className="flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#090A0E] px-3 py-1.5">
+                          <span className="text-[11.5px] text-zinc-500">Чек:</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={5000}
+                            value={deal.amount}
+                            onChange={(e) =>
+                              onUpdateDealAmount(deal.businessId, Number(e.target.value) || 0)
+                            }
+                            aria-label="Сумма чека в рублях"
+                            className="w-24 bg-transparent font-mono text-[13px] font-medium tabular-nums text-white focus:outline-none"
+                          />
+                          <span className="font-mono text-[12px] text-zinc-500">₽</span>
+                        </div>
+
+                        {/* 4-Stage Funnel Switcher */}
+                        <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-[#090A0E] p-1">
+                          {DEAL_STAGES.map((st) => {
+                            const active = deal.stage === st.id && !isCompleting;
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => {
+                                  if (st.id === 'completed') {
+                                    if (deal.stage === 'completed' && deal.liveUrl) return;
+                                    openCompleteFormForDeal(deal);
+                                  } else {
+                                    setCompletingId(null);
+                                    onUpdateDealStage(deal.businessId, st.id);
+                                  }
+                                }}
+                                className={`rounded-lg px-2.5 py-1 text-[12px] font-medium whitespace-nowrap transition-colors ${
+                                  active
+                                    ? st.id === 'completed'
+                                      ? 'bg-emerald-500/20 text-emerald-300'
+                                      : 'bg-[#3B82F6] text-white'
+                                    : st.id === 'completed' && isCompleting
+                                      ? 'bg-emerald-500/25 text-emerald-300'
+                                      : 'text-zinc-400 hover:text-zinc-100'
+                                }`}
+                              >
+                                {st.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onRemoveDeal(deal.businessId);
+                            onNotify(`Сделка «${deal.clientName}» удалена`);
+                          }}
+                          aria-label="Удалить сделку"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-rose-400"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Verified Link Indicator for completed deals */}
+                    {deal.stage === 'completed' && deal.liveUrl && (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[12.5px]">
+                        <a
+                          href={deal.liveUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-mono text-[#7DD3FC] hover:text-white"
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          {deal.liveUrl}
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </a>
+                        <span className="inline-flex items-center gap-1 font-mono text-emerald-300">
+                          <ShieldCheck className="h-3.5 w-3.5" />+
+                          {deal.xpAwarded ?? XP_PER_VERIFIED_SITE} XP подтверждено
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Strict Anti-Fraud Completion Drawer */}
+                    {isCompleting && (
+                      <div className="mt-4 rounded-2xl border border-emerald-400/25 bg-[#0A1311] p-4">
+                        <p className="text-[13px] font-medium text-emerald-200">
+                          Подтверждение сдачи сайта (+{XP_PER_VERIFIED_SITE} XP и публикация в «Кейсы»)
+                        </p>
+                        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                          <input
+                            type="text"
+                            value={completeClientName}
+                            onChange={(e) => setCompleteClientName(e.target.value)}
+                            placeholder="Название клиента"
+                            className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 text-[13px] text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            value={completeUrl}
+                            onChange={(e) => {
+                              setCompleteUrl(e.target.value);
+                              if (completeError) setCompleteError(null);
+                            }}
+                            placeholder="https://client-site.ru"
+                            className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 font-mono text-[13px] text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            value={completeAmount}
+                            onChange={(e) => setCompleteAmount(e.target.value)}
+                            placeholder="Чек в ₽"
+                            className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 font-mono text-[13px] text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            value={completeDuration}
+                            onChange={(e) => setCompleteDuration(e.target.value)}
+                            placeholder="Срок (дней)"
+                            className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 font-mono text-[13px] text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+                          />
+                        </div>
+                        {completeError && (
+                          <p className="mt-2 text-[12.5px] text-rose-400">{completeError}</p>
+                        )}
+                        <div className="mt-3 flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={verifying}
+                            onClick={() => handleConfirmDealCompletion(deal)}
+                            className="inline-flex h-9 items-center gap-2 rounded-xl bg-emerald-500 px-4 text-[13px] font-semibold text-[#04140D] transition-colors hover:bg-emerald-400 disabled:opacity-60"
+                          >
+                            {verifying ? (
+                              <>
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                                Проверяем ссылку...
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="h-4 w-4" />
+                                Подтвердить сдачу
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCompletingId(null)}
+                            className="h-9 rounded-xl px-3 text-[12.5px] text-zinc-400 hover:text-white"
+                          >
+                            Отмена
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {/* 2. ИЗБРАННОЕ (+ CSV Export) */}
+        {activeTab === 'favorites' && (
+          <div>
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <p className="text-[13.5px] text-zinc-400">
+                Сохранённые компании из «Поиска» и «Волны».
+              </p>
               <button
                 type="button"
                 onClick={handleExportCsv}
                 disabled={favoriteBusinesses.length === 0}
-                className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.12] bg-[#111116] px-4 text-[13.5px] font-medium text-white transition-colors hover:border-[#38BDF8]/45 hover:bg-[#161A26] disabled:opacity-40"
+                className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.1] bg-[#111116] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-[#38BDF8]/40 disabled:opacity-40"
               >
                 <Download className="h-4 w-4 text-[#38BDF8]" />
                 Экспорт в CSV
@@ -337,475 +618,462 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             {favoriteBusinesses.length === 0 ? (
-              <div className="rounded-3xl border border-white/[0.08] bg-[#111116]/70 p-12 text-center">
+              <div className="rounded-2xl border border-white/[0.06] bg-[#111116]/60 p-12 text-center">
                 <p className="font-display text-[16px] font-semibold text-white">
-                  В избранном пока пусто
+                  Избранное пусто
                 </p>
                 <p className="mt-1 text-[13.5px] text-zinc-400">
-                  Нажимайте на сердечко в «Витрине» или свайпайте влево в «Волне», чтобы собрать личную базу.
+                  Отмечайте перспективные компании сердечком, чтобы собрать базу для прозвона.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <div className="divide-y divide-white/[0.06] overflow-hidden rounded-2xl border border-white/[0.07] bg-[#111116]">
                 {favoriteBusinesses.map((biz) => (
-                  <BusinessCard
+                  <div
                     key={biz.id}
-                    business={biz}
-                    isFavorite
-                    deal={deals[biz.id]}
-                    onOpen={onOpenBusiness}
-                    onToggleFavorite={onToggleFavorite}
-                    onCopyPhone={onCopyPhone}
-                    onOpenOffer={(b, ch) => onOpenOffer(b, ch)}
-                  />
+                    className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-display text-[15px] font-semibold text-white">
+                          {biz.name}
+                        </span>
+                        <span className="text-[12.5px] text-zinc-500">
+                          {biz.city} · {STATUS_META[biz.status].label}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-[13px] text-zinc-400">
+                        {biz.taskSummary}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAddBusinessToDeals(biz);
+                          onNotify(`«${biz.name}» добавлена в сделки`);
+                        }}
+                        className="h-8 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 text-[12px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.1] hover:text-white"
+                      >
+                        В сделки
+                      </button>
+                      <a
+                        href={biz.yandexMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/[0.08] px-2.5 text-[12px] text-zinc-400 hover:text-white"
+                      >
+                        Карты
+                        <ArrowUpRight className="h-3 w-3" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavorite(biz.id)}
+                        aria-label="Убрать из избранного"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-rose-500/10"
+                      >
+                        <Heart className="h-4 w-4 fill-rose-400" />
+                      </button>
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
           </div>
         )}
 
-        {/* TAB 2: МОИ СДЕЛКИ (Написал / В работе / Завершить со ссылкой) */}
-        {activeTab === 'deals' && (
-          <div>
-            <div className="mb-5">
-              <h2 className="font-display text-[19px] font-semibold text-white">
-                Активные сделки
+        {/* 3. МОИ СКРИПТЫ */}
+        {activeTab === 'my_scripts' && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.35fr] lg:items-start">
+            <form
+              onSubmit={handleCreateScript}
+              className="rounded-2xl border border-white/[0.07] bg-[#111116] p-5"
+            >
+              <h2 className="font-display text-[16px] font-semibold text-white">
+                Новый шаблон
               </h2>
-              <p className="text-[13.5px] text-zinc-400">
-                Переводите компании между этапами и прикрепляйте ссылку на готовый сайт после сдачи.
-              </p>
-            </div>
-
-            {activeDeals.length === 0 ? (
-              <div className="rounded-3xl border border-white/[0.08] bg-[#111116]/70 p-12 text-center">
-                <p className="font-display text-[16px] font-semibold text-white">
-                  Активных сделок пока нет
-                </p>
-                <p className="mt-1 text-[13.5px] text-zinc-400">
-                  Отправьте оффер в WhatsApp или Telegram, либо отметьте этап на странице любой компании.
-                </p>
+              <div className="mt-4 space-y-3">
+                <input
+                  type="text"
+                  value={newScriptTitle}
+                  onChange={(e) => setNewScriptTitle(e.target.value)}
+                  placeholder="Название (например, Заход в стоматологии)"
+                  className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#090A0E] px-3.5 text-[13.5px] text-white placeholder:text-zinc-500 focus:border-[#38BDF8]/45 focus:outline-none"
+                />
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setNewScriptCategory('outreach')}
+                    className={`flex-1 rounded-lg py-1.5 text-[12.5px] font-medium transition-colors ${
+                      newScriptCategory === 'outreach'
+                        ? 'bg-white/[0.12] text-white'
+                        : 'border border-white/[0.07] text-zinc-400'
+                    }`}
+                  >
+                    Первое сообщение
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNewScriptCategory('objection')}
+                    className={`flex-1 rounded-lg py-1.5 text-[12.5px] font-medium transition-colors ${
+                      newScriptCategory === 'objection'
+                        ? 'bg-white/[0.12] text-white'
+                        : 'border border-white/[0.07] text-zinc-400'
+                    }`}
+                  >
+                    Возражение
+                  </button>
+                </div>
+                <textarea
+                  rows={5}
+                  value={newScriptBody}
+                  onChange={(e) => setNewScriptBody(e.target.value)}
+                  placeholder="Текст вашего шаблона..."
+                  className="w-full resize-none rounded-xl border border-white/[0.09] bg-[#090A0E] p-3.5 text-[13.5px] text-white placeholder:text-zinc-500 focus:border-[#38BDF8]/45 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#3B82F6] text-[13.5px] font-medium text-white transition-colors hover:bg-[#2563EB]"
+                >
+                  <Plus className="h-4 w-4" />
+                  Сохранить скрипт
+                </button>
               </div>
-            ) : (
-              <div className="space-y-3.5">
-                {activeDeals.map((deal) => {
-                  const biz = businessMap.get(deal.businessId);
-                  if (!biz) return null;
-                  const isCompleting = completingBusinessId === biz.id;
+            </form>
 
-                  return (
-                    <div
-                      key={biz.id}
-                      className="rounded-2xl border border-white/[0.08] bg-[#111116]/95 p-5"
-                    >
-                      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-                        <div
-                          onClick={() => onOpenBusiness(biz)}
-                          className="flex cursor-pointer items-center gap-3.5"
-                        >
-                          <div
-                            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.1] bg-gradient-to-br ${biz.accentGradient} font-display text-[14px] font-bold text-white`}
-                          >
-                            {biz.monogram}
-                          </div>
-                          <div>
-                            <h3 className="font-display text-[16px] font-semibold text-white hover:text-[#7DD3FC]">
-                              {biz.name}
-                            </h3>
-                            <p className="text-[12.5px] text-zinc-400">
-                              {biz.city}
-                              {biz.district ? `, ${biz.district}` : ''} · {biz.nicheLabel} · Обновлено{' '}
-                              {formatRelativeDateRu(deal.updatedAt)}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#0B0C10] p-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSetDealStage(biz.id, 'contacted');
-                                setCompletingBusinessId(null);
-                              }}
-                              className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                                deal.stage === 'contacted' && !isCompleting
-                                  ? 'bg-[#3B82F6] text-white'
-                                  : 'text-zinc-400 hover:text-white'
-                              }`}
-                            >
-                              Написал
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSetDealStage(biz.id, 'in_progress');
-                                setCompletingBusinessId(null);
-                              }}
-                              className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                                deal.stage === 'in_progress' && !isCompleting
-                                  ? 'bg-[#3B82F6] text-white'
-                                  : 'text-zinc-400 hover:text-white'
-                              }`}
-                            >
-                              В работе
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCompletingBusinessId(isCompleting ? null : biz.id);
-                                setCompleteUrlInput('');
-                                setCompleteUrlError(null);
-                              }}
-                              className={`rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors ${
-                                isCompleting
-                                  ? 'bg-emerald-500/25 text-emerald-300'
-                                  : 'text-emerald-300/80 hover:bg-emerald-500/12 hover:text-emerald-300'
-                              }`}
-                            >
-                              Завершить
-                            </button>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onRemoveDeal(biz.id);
-                              onNotify(`Сделка «${biz.name}» удалена`);
-                            }}
-                            aria-label="Удалить сделку"
-                            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] text-zinc-500 transition-colors hover:border-rose-500/30 hover:text-rose-400"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
+            <div className="space-y-3">
+              {customScripts.length === 0 ? (
+                <div className="rounded-2xl border border-white/[0.06] bg-[#111116]/60 p-10 text-center text-[13.5px] text-zinc-400">
+                  У вас пока нет личных скриптов. Создайте свой слева или сохраните готовый из раздела «Скрипты».
+                </div>
+              ) : (
+                customScripts.map((script) => (
+                  <div
+                    key={script.id}
+                    className="rounded-2xl border border-white/[0.07] bg-[#111116] p-5"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="text-[11.5px] font-medium text-[#7DD3FC]">
+                          {script.category === 'outreach' ? 'Первое сообщение' : 'Возражение'}
+                        </span>
+                        <h3 className="mt-0.5 font-display text-[15.5px] font-semibold text-white">
+                          {script.title}
+                        </h3>
                       </div>
-
-                      {deal.note && (
-                        <p className="mt-3 rounded-xl bg-white/[0.03] px-3.5 py-2.5 text-[13px] text-zinc-300">
-                          {deal.note}
-                        </p>
-                      )}
-
-                      {isCompleting && (
-                        <div className="mt-4 rounded-2xl border border-emerald-400/25 bg-[#0C1412] p-4">
-                          <label className="block text-[12.5px] font-medium text-emerald-200">
-                            Прикрепите ссылку на сданный сайт для проверки и начисления +{XP_PER_VERIFIED_SITE} XP
-                          </label>
-                          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                            <input
-                              type="text"
-                              value={completeUrlInput}
-                              onChange={(e) => {
-                                setCompleteUrlInput(e.target.value);
-                                if (completeUrlError) setCompleteUrlError(null);
-                              }}
-                              placeholder="https://client-project.ru"
-                              className="h-10 flex-1 rounded-xl border border-white/[0.12] bg-[#08080A] px-3.5 font-mono text-[13px] text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              disabled={verifyingId === biz.id}
-                              onClick={() => handleVerifyAndComplete(biz.id)}
-                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 text-[13px] font-semibold text-[#04140D] transition-colors hover:bg-emerald-400 disabled:opacity-60 whitespace-nowrap"
-                            >
-                              {verifyingId === biz.id ? (
-                                <>
-                                  <Loader2 className="h-4 w-4 animate-spin" />
-                                  Проверяем...
-                                </>
-                              ) : (
-                                <>
-                                  <CheckCircle2 className="h-4 w-4" />
-                                  Сдать и получить XP
-                                </>
-                              )}
-                            </button>
-                          </div>
-                          {completeUrlError && (
-                            <p className="mt-1.5 text-[12px] text-rose-400">{completeUrlError}</p>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(script.body);
+                              setCopiedScriptId(script.id);
+                              onNotify('Скрипт скопирован');
+                              window.setTimeout(() => setCopiedScriptId(null), 1600);
+                            } catch {
+                              onNotify('Не удалось скопировать');
+                            }
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/[0.09] px-2.5 text-[12px] text-zinc-300 hover:text-white"
+                        >
+                          {copiedScriptId === script.id ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
                           )}
-                        </div>
-                      )}
+                          Копировать
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteCustomScript(script.id)}
+                          aria-label="Удалить скрипт"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-white/[0.05] hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <p className="mt-2.5 text-[13.5px] leading-relaxed text-zinc-300">
+                      {script.body}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         )}
 
-        {/* TAB 3: ИСТОРИЯ ПРОСМОТРОВ */}
-        {activeTab === 'history' && (
+        {/* 4. ПОРТФОЛИО (Strict URL + Client Name + No Duplicate URL Verification) */}
+        {activeTab === 'portfolio' && (
           <div>
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-[19px] font-semibold text-white">
-                  История просмотров
-                </h2>
                 <p className="text-[13.5px] text-zinc-400">
-                  Компании, карточки которых вы недавно открывали.
+                  Каждый сданный сайт проходит проверку ссылки <span className="font-mono text-zinc-300">https://</span>, названия клиента и уникальности домена — после этого начисляется{' '}
+                  <span className="font-mono text-emerald-300">+{XP_PER_VERIFIED_SITE} XP</span> и кейс попадает в «Кейсы».
                 </p>
               </div>
-              {history.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClearHistory();
-                    onNotify('История просмотров очищена');
-                  }}
-                  className="rounded-xl border border-white/[0.09] px-3.5 py-2 text-[12.5px] text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-white"
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddPortfolio((prev) => !prev);
+                  setPfError(null);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#3B82F6] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#2563EB] whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                Сдать проект
+              </button>
+            </div>
+
+            {showAddPortfolio && (
+              <form
+                onSubmit={handleSubmitStandalonePortfolio}
+                className="mb-6 rounded-2xl border border-[#38BDF8]/30 bg-[#0D111A] p-5"
+              >
+                <h3 className="font-display text-[15.5px] font-semibold text-white">
+                  Добавить подтверждённый сданный сайт
+                </h3>
+                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <input
+                    type="text"
+                    value={pfClient}
+                    onChange={(e) => setPfClient(e.target.value)}
+                    placeholder="Название клиента *"
+                    className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 text-[13px] text-white placeholder:text-zinc-500 focus:border-[#38BDF8] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={pfUrl}
+                    onChange={(e) => {
+                      setPfUrl(e.target.value);
+                      if (pfError) setPfError(null);
+                    }}
+                    placeholder="https://client-site.ru *"
+                    className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 font-mono text-[13px] text-white placeholder:text-zinc-500 focus:border-[#38BDF8] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={pfCity}
+                    onChange={(e) => setPfCity(e.target.value)}
+                    placeholder="Город"
+                    className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 text-[13px] text-white placeholder:text-zinc-500 focus:border-[#38BDF8] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={pfNiche}
+                    onChange={(e) => setPfNiche(e.target.value)}
+                    placeholder="Ниша (например, Стоматология)"
+                    className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 text-[13px] text-white placeholder:text-zinc-500 focus:border-[#38BDF8] focus:outline-none"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={pfAmount}
+                    onChange={(e) => setPfAmount(e.target.value)}
+                    placeholder="Итоговый чек (₽)"
+                    className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 font-mono text-[13px] text-white placeholder:text-zinc-500 focus:border-[#38BDF8] focus:outline-none"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={pfDays}
+                    onChange={(e) => setPfDays(e.target.value)}
+                    placeholder="Срок (дней)"
+                    className="h-10 rounded-xl border border-white/[0.1] bg-[#08080A] px-3 font-mono text-[13px] text-white placeholder:text-zinc-500 focus:border-[#38BDF8] focus:outline-none"
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={pfNote}
+                  onChange={(e) => setPfNote(e.target.value)}
+                  placeholder="Кратко: что сделали (например, Лендинг + калькулятор и запись в WhatsApp)"
+                  className="mt-3 h-10 w-full rounded-xl border border-white/[0.1] bg-[#08080A] px-3 text-[13px] text-white placeholder:text-zinc-500 focus:border-[#38BDF8] focus:outline-none"
+                />
+                {pfError && (
+                  <p className="mt-2.5 text-[12.5px] text-rose-400">{pfError}</p>
+                )}
+                <div className="mt-4 flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={verifying}
+                    className="inline-flex h-9 items-center gap-2 rounded-xl bg-emerald-500 px-4 text-[13px] font-semibold text-[#04140D] hover:bg-emerald-400 disabled:opacity-60"
+                  >
+                    {verifying ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Проверяем уникальность...
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="h-4 w-4" />
+                        Подтвердить и получить +{XP_PER_VERIFIED_SITE} XP
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddPortfolio(false)}
+                    className="h-9 px-3 text-[12.5px] text-zinc-400 hover:text-white"
+                  >
+                    Отмена
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {completedPortfolio.map((proj) => (
+                <div
+                  key={proj.businessId}
+                  className="rounded-2xl border border-white/[0.08] bg-[#111116] p-5"
                 >
-                  Очистить историю
-                </button>
-              )}
-            </div>
-
-            {history.length === 0 ? (
-              <div className="rounded-3xl border border-white/[0.08] bg-[#111116]/70 p-12 text-center">
-                <p className="font-display text-[16px] font-semibold text-white">
-                  История пока пуста
-                </p>
-                <p className="mt-1 text-[13.5px] text-zinc-400">
-                  Откройте любую компанию на «Витрине», и она появится здесь.
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-white/[0.07] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111116]/95">
-                {history.map((entry) => {
-                  const biz = businessMap.get(entry.businessId);
-                  if (!biz) return null;
-                  return (
-                    <button
-                      key={`${entry.businessId}-${entry.viewedAt}`}
-                      type="button"
-                      onClick={() => onOpenBusiness(biz)}
-                      className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-white/[0.03]"
-                    >
-                      <div className="flex min-w-0 items-center gap-3.5">
-                        <div
-                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.09] bg-gradient-to-br ${biz.accentGradient} font-display text-[13px] font-bold text-white`}
-                        >
-                          {biz.monogram}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate font-display text-[15px] font-semibold text-white">
-                            {biz.name}
-                          </p>
-                          <p className="truncate text-[12.5px] text-zinc-400">
-                            {biz.city}
-                            {biz.district ? `, ${biz.district}` : ''} · {biz.nicheLabel}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="shrink-0 font-mono text-[12px] tabular-nums text-zinc-500">
-                        {formatRelativeDateRu(entry.viewedAt)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 4: ЗАВЕРШЁННЫЕ ПРОЕКТЫ */}
-        {activeTab === 'completed' && (
-          <div>
-            <div className="mb-5">
-              <h2 className="font-display text-[19px] font-semibold text-white">
-                Завершённые проекты
-              </h2>
-              <p className="text-[13.5px] text-zinc-400">
-                Подтверждённые сданные сайты, которые формируют ваш уровень и репутацию в Vesper.
-              </p>
-            </div>
-
-            {completedDeals.length === 0 ? (
-              <div className="rounded-3xl border border-white/[0.08] bg-[#111116]/70 p-12 text-center">
-                <p className="font-display text-[16px] font-semibold text-white">
-                  Сданных проектов пока нет
-                </p>
-                <p className="mt-1 text-[13.5px] text-zinc-400">
-                  Завершите сделку и прикрепите ссылку на готовый сайт — проект появится здесь и начислит XP.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {completedDeals.map((deal) => {
-                  const biz = businessMap.get(deal.businessId);
-                  if (!biz) return null;
-                  return (
-                    <div
-                      key={biz.id}
-                      className="rounded-2xl border border-emerald-400/22 bg-[#111116]/95 p-5"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.1] bg-gradient-to-br ${biz.accentGradient} font-display text-[14px] font-bold text-white`}
-                          >
-                            {biz.monogram}
-                          </div>
-                          <div>
-                            <button
-                              type="button"
-                              onClick={() => onOpenBusiness(biz)}
-                              className="text-left font-display text-[16px] font-semibold text-white hover:text-[#7DD3FC]"
-                            >
-                              {biz.name}
-                            </button>
-                            <p className="text-[12.5px] text-zinc-400">
-                              {biz.city} · {biz.nicheLabel}
-                            </p>
-                          </div>
-                        </div>
-
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 font-mono text-[12px] font-semibold text-emerald-300">
-                          <ShieldCheck className="h-3.5 w-3.5" />+
-                          {deal.xpAwarded ?? XP_PER_VERIFIED_SITE} XP
-                        </span>
-                      </div>
-
-                      {deal.note && (
-                        <p className="mt-3 text-[13.5px] leading-relaxed text-zinc-300">
-                          {deal.note}
-                        </p>
-                      )}
-
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3.5">
-                        <a
-                          href={deal.liveUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 font-mono text-[12.5px] text-[#7DD3FC] hover:text-white"
-                        >
-                          <Link2 className="h-3.5 w-3.5" />
-                          {deal.liveUrl}
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                        {deal.completedAt && (
-                          <span className="font-mono text-[11.5px] text-zinc-500">
-                            {new Date(deal.completedAt).toLocaleDateString('ru-RU', {
-                              day: 'numeric',
-                              month: 'long',
-                              year: 'numeric',
-                            })}
-                          </span>
-                        )}
-                      </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-[16px] font-semibold text-white">
+                        {proj.clientName}
+                      </h3>
+                      <p className="text-[12.5px] text-zinc-500">
+                        {proj.city} · {proj.nicheLabel}
+                      </p>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <span className="inline-flex items-center gap-1 font-mono text-[12px] font-semibold text-emerald-300">
+                      <ShieldCheck className="h-3.5 w-3.5" />+
+                      {proj.xpAwarded ?? XP_PER_VERIFIED_SITE} XP
+                    </span>
+                  </div>
+
+                  {proj.note && (
+                    <p className="mt-2.5 text-[13.5px] leading-relaxed text-zinc-300">
+                      {proj.note}
+                    </p>
+                  )}
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3.5 text-[12.5px]">
+                    <a
+                      href={proj.liveUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 font-mono text-[#7DD3FC] hover:text-white"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      {proj.liveUrl}
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </a>
+                    <span className="font-mono font-semibold tabular-nums text-white">
+                      {formatRub(proj.amount)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
-        {/* TAB 5: АККАУНТ */}
-        {activeTab === 'account' && (
+        {/* 5. НАСТРОЙКИ */}
+        {activeTab === 'settings' && (
           <form
-            onSubmit={handleSaveAccount}
-            className="max-w-[680px] rounded-3xl border border-white/[0.08] bg-[#111116]/95 p-6 sm:p-8"
+            onSubmit={handleSaveSettings}
+            className="max-w-[660px] rounded-2xl border border-white/[0.07] bg-[#111116] p-6"
           >
-            <h2 className="font-display text-[19px] font-semibold text-white">
-              Редактирование профиля
+            <h2 className="font-display text-[17px] font-semibold text-white">
+              Настройки профиля и автоподстановки
             </h2>
-            <p className="mt-1 text-[13.5px] text-zinc-400">
-              Имя и специализация автоматически подставляются в ваши офферы для WhatsApp и Telegram.
+            <p className="mt-1 text-[13px] text-zinc-400">
+              Имя, специализация и ссылка на портфолио автоматически подставляются в офферы ИИ-ассистента.
             </p>
 
-            <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-[12.5px] font-medium text-zinc-400">
+                <label className="block text-[12px] font-medium text-zinc-400">
                   Имя и фамилия
                 </label>
                 <input
                   type="text"
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
-                  className="mt-1.5 h-11 w-full rounded-xl border border-white/[0.09] bg-[#0B0C10] px-3.5 text-[14px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.09] bg-[#090A0E] px-3.5 text-[13.5px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-[12.5px] font-medium text-zinc-400">
-                  Username в Vesper
-                </label>
+                <label className="block text-[12px] font-medium text-zinc-400">Username</label>
                 <div className="relative mt-1.5">
-                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-[14px] text-zinc-500">
+                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-[13.5px] text-zinc-500">
                     @
                   </span>
                   <input
                     type="text"
                     value={formUsername}
                     onChange={(e) => setFormUsername(e.target.value.replace(/^@/, ''))}
-                    className="h-11 w-full rounded-xl border border-white/[0.09] bg-[#0B0C10] pl-8 pr-3.5 font-mono text-[13.5px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#090A0E] pl-8 pr-3.5 font-mono text-[13px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[12.5px] font-medium text-zinc-400">Город</label>
+                <label className="block text-[12px] font-medium text-zinc-400">Город</label>
                 <input
                   type="text"
                   value={formCity}
                   onChange={(e) => setFormCity(e.target.value)}
-                  className="mt-1.5 h-11 w-full rounded-xl border border-white/[0.09] bg-[#0B0C10] px-3.5 text-[14px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.09] bg-[#090A0E] px-3.5 text-[13.5px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-[12.5px] font-medium text-zinc-400">
-                  Портфолио / сайт
+                <label className="block text-[12px] font-medium text-zinc-400">
+                  Ссылка на портфолио (в офферы)
                 </label>
                 <input
                   type="text"
                   value={formPortfolio}
                   onChange={(e) => setFormPortfolio(e.target.value)}
                   placeholder="https://my-studio.ru"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-white/[0.09] bg-[#0B0C10] px-3.5 font-mono text-[13px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.09] bg-[#090A0E] px-3.5 font-mono text-[13px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-[12.5px] font-medium text-zinc-400">
-                  Роль для автоподстановки в офферах
+                <label className="block text-[12px] font-medium text-zinc-400">
+                  Роль / специализация (в офферы)
                 </label>
                 <input
                   type="text"
                   value={formRole}
                   onChange={(e) => setFormRole(e.target.value)}
                   placeholder="продуктовый дизайнер и веб-разработчик"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-white/[0.09] bg-[#0B0C10] px-3.5 text-[14px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.09] bg-[#090A0E] px-3.5 text-[13.5px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
                 />
               </div>
 
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between">
-                  <label className="block text-[12.5px] font-medium text-zinc-400">
-                    Ссылка на аватарку (изображение или GIF)
+                  <label className="block text-[12px] font-medium text-zinc-400">
+                    Аватар (URL изображения или GIF)
                   </label>
                   <button
                     type="button"
                     onClick={() => setFormAvatar(DEFAULT_AVATAR)}
                     className="text-[12px] text-[#7DD3FC] hover:text-white"
                   >
-                    Вернуть стандартную
+                    Стандартная
                   </button>
                 </div>
                 <input
                   type="text"
                   value={formAvatar}
                   onChange={(e) => setFormAvatar(e.target.value)}
-                  className="mt-1.5 h-11 w-full rounded-xl border border-white/[0.09] bg-[#0B0C10] px-3.5 font-mono text-[12.5px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.09] bg-[#090A0E] px-3.5 font-mono text-[12.5px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="mt-6 flex items-center gap-3">
+            <div className="mt-5 flex items-center gap-3">
               <button
                 type="submit"
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#3B82F6] px-6 text-[14px] font-medium text-white transition-colors hover:bg-[#2563EB]"
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#3B82F6] px-5 text-[13.5px] font-medium text-white transition-colors hover:bg-[#2563EB]"
               >
                 {savedNotice ? (
                   <>
@@ -813,11 +1081,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     Сохранено
                   </>
                 ) : (
-                  'Сохранить изменения'
+                  'Сохранить настройки'
                 )}
               </button>
-              <span className="text-[12.5px] text-zinc-500">
-                Хранится локально в вашем браузере
+              <span className="text-[12px] text-zinc-500">
+                Сохраняется локально в браузере
               </span>
             </div>
           </form>

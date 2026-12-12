@@ -1,101 +1,200 @@
-import { Business, OfferTemplate, UserProfile } from '../types';
+import { Business, CaseStudy, NewsItem, OfferTone, UserProfile } from '../types';
 
-export const OFFER_TEMPLATES: OfferTemplate[] = [
+export function generateInstantOffer(
+  business: Business,
+  tone: OfferTone,
+  profile: UserProfile
+): string {
+  const sender = profile.name.trim().split(/\s+/)[0] || 'Алексей';
+  const role = profile.senderRole.trim() || 'веб-дизайнер и разработчик';
+  const portfolio = profile.portfolioUrl.trim();
+  const location = business.district ? `${business.city} (${business.district})` : business.city;
+  const portfolioLine = portfolio ? ` Примеры моих работ: ${portfolio}.` : '';
+
+  if (tone === 'short') {
+    if (business.status === 'no_site') {
+      return `Добрый день! Видел «${business.name}» в ${business.city} — отличный рейтинг ${business.rating.toFixed(1)} и ${business.reviewCount} отзывов, но нет своего сайта. Я ${sender}, делаю ${business.recommendedFormat.toLowerCase()}. Могу бесплатно набросать концепт первого экрана под вас — подскажите, куда лучше отправить?`;
+    }
+    if (business.status === 'running_ads') {
+      return `Здравствуйте! Увидел рекламу «${business.name}» в ${business.city} и посмотрел сайт (${business.currentUrl}). Вы платите за трафик, но на мобильном теряется часть заявок. Я ${sender}, ${role} — могу прислать короткий разбор 3 точек роста конверсии. Актуально?`;
+    }
+    return `Добрый день! Пишу по «${business.name}» (${business.city}). Сильные отзывы (${business.rating.toFixed(1)} ★), но текущий сайт сейчас проигрывает уровню сервиса. Я ${sender}, специализируюсь на ${business.recommendedFormat.toLowerCase()}. Подскажите, планируете обновление в ближайший месяц?`;
+  }
+
+  if (tone === 'expert') {
+    if (business.status === 'no_site') {
+      return `Здравствуйте! Изучил карточку «${business.name}» в ${location}: ${business.reviewCount} отзывов и рейтинг ${business.rating.toFixed(1)} — очень сильное доверие, но из-за отсутствия сайта часть горячего спроса в Яндексе уходит к конкурентам с прайсом и записью.\n\nМеня зовут ${sender}, я ${role}.${portfolioLine} Для «${business.name}» оптимально сработает ${business.recommendedFormat.toLowerCase()} — могу за 48 часов показать интерактивный прототип первого экрана и ориентир по срокам. Кому лучше направить?`;
+    }
+    if (business.status === 'running_ads') {
+      return `Добрый день! Проанализировал связку рекламы и сайта «${business.name}» (${business.currentUrl}) в ${business.city}. Трафик из Директа целевой, но посадочная страница замедляет путь до заявки и завышает цену лида.\n\nЯ ${sender}, ${role}.${portfolioLine} Могу записать 2-минутный разбор, как пересобрать первый экран и форму под «${business.name}», чтобы получать больше обращений с того же рекламного бюджета. Отправить сюда?`;
+    }
+    return `Здравствуйте! Посмотрел «${business.name}» в ${location} — отличная репутация (${business.rating.toFixed(1)} ★, ${business.reviewCount} отзывов), но сайт ${business.currentUrl ? `(${business.currentUrl}) ` : ''}сейчас не дотягивает до реального уровня компании и тормозит конверсию со смартфонов.\n\nЯ ${sender}, ${role}.${portfolioLine} Могу предложить формат «${business.recommendedFormat}» с быстрой записью в WhatsApp и Telegram. Если актуально обсудить обновление, скину пару релевантных кейсов.`;
+  }
+
+  // soft tone
+  return `Здравствуйте! Наткнулся на «${business.name}» в ${location} — сразу зацепили живые отзывы (${business.reviewCount} оценок и рейтинг ${business.rating.toFixed(1)}). Чувствуется, что вы сильно вкладываетесь в качество сервиса.\n\nЯ ${sender}, ${role}.${portfolioLine} У меня появилась пара аккуратных идей, как через ${business.recommendedFormat.toLowerCase()} привести к вам ещё больше клиентов из поиска без лишней нагрузки на администратора. Если не против, поделюсь коротким тезисом прямо здесь — без звонков и навязывания.`;
+}
+
+export interface LibraryScript {
+  id: string;
+  category: 'outreach' | 'objection';
+  title: string;
+  trigger: string;
+  body: string;
+}
+
+export const LIBRARY_SCRIPTS: LibraryScript[] = [
   {
-    id: 'no-site-warm',
-    title: 'Сильный рейтинг без сайта',
-    tag: 'Нет сайта',
-    bestFor: 'no_site',
-    description: 'Мягкий заход через похвалу рейтинга на Картах и понятную выгоду запуска лендинга.',
-    body: `Здравствуйте! Нашёл «{{company}}» в {{location}} — впечатлил рейтинг {{rating}} и {{reviews}} отзывов на Картах.
-
-Заметил, что у вас пока нет своего сайта: часть клиентов из Яндекс Поиска и вечерних запросов просто уходит к конкурентам с готовым прайсом и записью.
-
-Я {{role}} — {{sender}}. Могу за 2 дня собрать для «{{company}}» бесплатный интерактивный прототип первого экрана под ваш формат ({{format}}), чтобы вы вживую увидели, как это может работать. Подскажите, кому лучше отправить превью?`,
+    id: 'outreach-no-site',
+    category: 'outreach',
+    title: 'Первый заход: нет сайта, сильные Карты',
+    trigger: 'Для компаний с рейтингом 4.8+ и 100+ отзывов',
+    body: 'Здравствуйте! Видел «[Компания]» в [Город] — сильный рейтинг [4.9] и [200+] отзывов, но своего сайта пока нет. Часть клиентов, которые ищут услугу в Яндексе вечером, уходят к конкурентам с готовым прайсом. Могу за пару дней собрать бесплатный прототип первого экрана под ваш бизнес, чтобы вы увидели подачу вживую. Подскажите, куда отправить превью?',
   },
   {
-    id: 'ads-conversion',
-    title: 'Оптимизация сайта под рекламу',
-    tag: 'Льёт трафик',
-    bestFor: 'running_ads',
-    description: 'Точечный оффер для компаний, которые уже платят за Яндекс Директ, но теряют заявки.',
-    body: `Добрый день! Увидел рекламу «{{company}}» в поиске по {{city}} и посмотрел текущий сайт{{currentUrlLine}}.
-
-Вы уже привлекаете целевой трафик, но на мобильном экране теряется часть заявок: {{mainIssue}}
-
-Меня зовут {{sender}}, я {{role}}. Могу записать короткий 2-минутный разбор с 3 конкретными точками роста конверсии для «{{company}}» — без воды и обязательств. Отправить сюда?`,
+    id: 'outreach-ads',
+    category: 'outreach',
+    title: 'Первый заход: льют рекламу в Директ',
+    trigger: 'Когда бизнес уже тратит бюджет на клики',
+    body: 'Добрый день! Увидел рекламу «[Компания]» в поиске по [Город] и зашёл с телефона на сайт. Вы привлекаете тёплый трафик, но на первом экране сложно быстро рассчитать цену и оставить заявку — из-за этого часть кликов сгорает. Могу записать короткий 2-минутный разбор с 3 конкретными правками, которые поднимут конверсию. Отправить сюда?',
   },
   {
-    id: 'redesign-broken',
-    title: 'Обновление слабого / сломанного сайта',
-    tag: 'Редизайн',
-    bestFor: 'weak_site',
-    description: 'Деликатное предложение обновить устаревший или неработающий сайт без критики в лоб.',
-    body: `Здравствуйте! Посмотрел карточку «{{company}}» ({{location}}) — отличная репутация, {{rating}} ★ и {{reviews}} отзывов.
-
-Перешёл на сайт{{currentUrlLine}}, и со смартфона он сейчас проигрывает реальному уровню вашего сервиса: {{mainIssue}}
-
-Я {{sender}}, {{role}}. Специализируюсь на аккуратных современных сайтах для локального бизнеса ({{format}}). Если актуально обновить подачу и добавить быструю запись в WhatsApp/Telegram — могу показать пару похожих кейсов и ориентир по срокам.`,
+    id: 'outreach-broken',
+    category: 'outreach',
+    title: 'Первый заход: сайт не открывается или сломан SSL',
+    trigger: 'Самый быстрый отклик от владельца',
+    body: 'Здравствуйте! Зашёл на карточку «[Компания]» на Яндекс Картах, перешёл по ссылке на сайт — а на телефоне сейчас выдаёт ошибку безопасности. Решил предупредить, потому что вы теряете часть клиентов прямо на входе. Я веб-разработчик: могу оперативно перенести и обновить сайт на чистой современной базе за 7–10 дней. Актуально обсудить?',
   },
   {
-    id: 'short-ping',
-    title: 'Короткий пинг в мессенджер',
-    tag: 'Быстрый старт',
-    bestFor: 'any',
-    description: 'Лаконичное сообщение на 3 строки с высокой долей ответов в WhatsApp и Telegram.',
-    body: `Добрый день! Пишу по поводу «{{company}}» в {{city}}. Видел ваш рейтинг {{rating}} на Картах — классные отзывы.
-
-Подскажите, вы сейчас рассматриваете запуск или обновление сайта ({{format}})? Я {{sender}}, могу прислать короткую идею и 2 примера работ под вашу нишу.`,
+    id: 'obj-expensive',
+    category: 'objection',
+    title: '«Дорого, нам предлагали за 25 тысяч»',
+    trigger: 'Возражение по цене',
+    body: 'Понимаю вас — шаблон за 25 тысяч действительно можно собрать за вечер. Разница в том, что дешёвый сайт просто «висит для галочки», а наша задача — чтобы он окупался заявками с поиска и рекламы. При вашем среднем чеке достаточно 2–3 новых клиентов с сайта, чтобы он полностью вернул вложения. Если важно стартовать мягче, можем начать с одного сильного лендинга под самую маржинальную услугу.',
+  },
+  {
+    id: 'obj-socials',
+    category: 'objection',
+    title: '«У нас есть Telegram / VK / Карты, сайт не нужен»',
+    trigger: 'Возражение про соцсети',
+    body: 'Соцсети и Карты отлично работают на тёплую аудиторию, и их точно нужно сохранять. Сайт закрывает другую задачу — забирает тех, кто ищет услугу прямо сейчас в Яндексе и сравнивает 3–4 компании по прайсу и примерам работ. Плюс сайт становится удобной точкой, куда можно вести рекламу и закрывать человека сразу в ваш Telegram или WhatsApp.',
+  },
+  {
+    id: 'obj-think',
+    category: 'objection',
+    title: '«Спасибо, мы подумаем»',
+    trigger: 'Вежливый уход в паузу',
+    body: 'Конечно, решение должно быть взвешенным. Чтобы было проще ориентироваться, подскажите: сейчас сомнение больше по срокам, бюджету или пока просто не в приоритете? Могу прислать короткую структуру будущего сайта на 1 страницу — посмотрите в удобное время, и без давления вернёмся к вопросу через неделю.',
+  },
+  {
+    id: 'obj-busy',
+    category: 'objection',
+    title: '«Сейчас завал, не до сайта и текстов»',
+    trigger: 'Возражение про нехватку времени',
+    body: 'От вас почти не потребуется времени — я сам соберу фактуру из ваших отзывов, Карт и прайса, проведу одно 20-минутное интервью голосом и подготовлю тексты с прототипом. Вы просто посмотрите готовый вариант с телефона и дадите правки. Так сайт запустится параллельно вашей основной работе.',
   },
 ];
 
-export function selectBestTemplateForBusiness(business: Business): OfferTemplate {
-  if (business.status === 'no_site') {
-    return OFFER_TEMPLATES[0];
-  }
-  if (business.status === 'running_ads') {
-    return OFFER_TEMPLATES[1];
-  }
-  if (business.status === 'broken_site' || business.status === 'weak_site') {
-    return OFFER_TEMPLATES[2];
-  }
-  return OFFER_TEMPLATES[3];
-}
+export const PLATFORM_CASES: CaseStudy[] = [
+  {
+    id: 'case-1',
+    clientName: 'Детейлинг-центр «Апекс»',
+    city: 'Москва, ЮАО',
+    nicheLabel: 'Автосервис и детейлинг',
+    format: 'Лендинг + калькулятор оклейки',
+    duration: '12 дней',
+    checkAmount: 165000,
+    resultMetric: '+38 заявок в первый месяц с органики',
+    liveUrl: 'https://apex-detailing-demo.ru',
+  },
+  {
+    id: 'case-2',
+    clientName: 'Клиника «Белый Кит»',
+    city: 'Санкт-Петербург',
+    nicheLabel: 'Стоматология',
+    format: 'Многостраничный сайт + запись',
+    duration: '21 день',
+    checkAmount: 270000,
+    resultMetric: 'Цена заявки из Директа снизилась на 34%',
+    liveUrl: 'https://belykit-dent.ru',
+  },
+  {
+    id: 'case-3',
+    clientName: 'Ростерия «Волга Кофе»',
+    city: 'Казань',
+    nicheLabel: 'Кофейня и обжарка',
+    format: 'Витрина зерна + B2B-кейтеринг',
+    duration: '10 дней',
+    checkAmount: 120000,
+    resultMetric: '6 новых корпоративных контрактов за 3 недели',
+    liveUrl: 'https://volgaroast.ru',
+  },
+  {
+    id: 'case-4',
+    clientName: 'Артель «УралСтрой»',
+    city: 'Екатеринбург',
+    nicheLabel: 'Загородное строительство',
+    format: 'Каталог проектов + ипотечный калькулятор',
+    duration: '18 дней',
+    checkAmount: 240000,
+    resultMetric: 'Конверсия рекламы выросла с 1.4% до 4.2%',
+    liveUrl: 'https://uralstroy-doma.ru',
+  },
+  {
+    id: 'case-5',
+    clientName: 'Студия «Кедр Эстетика»',
+    city: 'Сочи',
+    nicheLabel: 'Бьюти и уход',
+    format: 'Имиджевый сайт + подарочные сертификаты',
+    duration: '9 дней',
+    checkAmount: 135000,
+    resultMetric: '410 000 ₽ продаж сертификатов за первый месяц',
+    liveUrl: 'https://kedr-sochi.ru',
+  },
+  {
+    id: 'case-6',
+    clientName: 'Мастерская «Сканди Кухни»',
+    city: 'Красногорск',
+    nicheLabel: 'Мебель на заказ',
+    format: 'Каталог кухонь + квиз замера',
+    duration: '15 дней',
+    checkAmount: 185000,
+    resultMetric: '19 выездов замерщика за 2 недели',
+    liveUrl: 'https://skandi-kuhni-mo.ru',
+  },
+];
 
-export function renderOfferText(
-  template: OfferTemplate,
-  business: Business | null,
-  profile: UserProfile
-): string {
-  const company = business ? business.name : 'Студия Детейлинга';
-  const city = business ? business.city : 'Москве';
-  const location = business
-    ? business.district
-      ? `${business.city}, р-н ${business.district}`
-      : business.city
-    : 'Москве (Даниловский)';
-  const rating = business ? business.rating.toFixed(1) : '4.9';
-  const reviews = business ? String(business.reviewCount) : '189';
-  const format = business
-    ? business.recommendedFormat.toLowerCase()
-    : 'лендинг с прайсом и онлайн-записью';
-  const currentUrlLine = business?.currentUrl ? ` (${business.currentUrl})` : '';
-  const mainIssue = business?.auditPoints[0]
-    ? `${business.auditPoints[0].title.toLowerCase()} — ${business.auditPoints[0].detail.charAt(0).toLowerCase()}${business.auditPoints[0].detail.slice(1)}`
-    : 'на мобильном устройстве сложно быстро оставить заявку и посмотреть цены.';
-
-  const role = profile.senderRole?.trim() || 'веб-дизайнер и разработчик';
-  const sender = profile.name?.trim() || 'Алексей';
-
-  return template.body
-    .replaceAll('{{company}}', company)
-    .replaceAll('{{city}}', city)
-    .replaceAll('{{location}}', location)
-    .replaceAll('{{rating}}', rating)
-    .replaceAll('{{reviews}}', reviews)
-    .replaceAll('{{format}}', format)
-    .replaceAll('{{currentUrlLine}}', currentUrlLine)
-    .replaceAll('{{mainIssue}}', mainIssue)
-    .replaceAll('{{role}}', role)
-    .replaceAll('{{sender}}', sender);
-}
+export const VESPER_NEWS: NewsItem[] = [
+  {
+    id: 'news-1',
+    dateLabel: 'Сегодня',
+    tag: 'База',
+    title: 'Добавлены свежие компании в Сочи, Самаре, Тюмени и Нижнем Новгороде',
+    description:
+      'В каталоге теперь 24 проверенных локальных бизнеса из 12 городов РФ с автоматической сортировкой по приоритету.',
+  },
+  {
+    id: 'news-2',
+    dateLabel: 'Вчера',
+    tag: 'Платформа',
+    title: 'Запущен «ИИ-ассистент сделки» с переключением тона и усилением Gemini',
+    description:
+      'Выбирайте «Короткий», «Экспертный» или «Мягкий» стиль сообщения и дорабатывайте оффер в один клик прямо рядом со списком.',
+  },
+  {
+    id: 'news-3',
+    dateLabel: '10 декабря',
+    tag: 'Скрипты',
+    title: 'Новые ответы на возражения клиентов в разделе «Скрипты»',
+    description:
+      'Добавлены живые формулировки на «дорого», «у нас есть соцсети» и «сейчас не до сайта» с копированием в один клик.',
+  },
+  {
+    id: 'news-4',
+    dateLabel: '8 декабря',
+    tag: 'Платформа',
+    title: 'Честная система из 10 рангов и защита портфолио от дублей',
+    description:
+      'Опыт (+300 XP) начисляется только после проверки уникальной ссылки https:// и названия клиента, а кейс сразу попадает в витрину.',
+  },
+];

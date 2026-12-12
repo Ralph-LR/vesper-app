@@ -1,90 +1,83 @@
 export type SiteStatus = 'no_site' | 'broken_site' | 'weak_site' | 'running_ads';
 
-export type NicheId =
-  | 'all'
-  | 'auto'
-  | 'medicine'
-  | 'construction'
-  | 'beauty'
-  | 'food'
-  | 'sport'
-  | 'legal'
-  | 'realestate'
-  | 'retail';
+export type OfferTone = 'short' | 'expert' | 'soft';
 
-export type RegionFilter = 'all' | 'moscow' | 'mo' | 'spb' | 'custom';
+export type ActiveTab = 'search' | 'volna' | 'scripts' | 'cases' | 'profile';
 
-export type MoscowOkrugId =
-  | 'all'
-  | 'ЦАО'
-  | 'САО'
-  | 'СВАО'
-  | 'ВАО'
-  | 'ЮВАО'
-  | 'ЮАО'
-  | 'ЮЗАО'
-  | 'ЗАО'
-  | 'СЗАО';
+export type ProfileTab = 'deals' | 'favorites' | 'my_scripts' | 'portfolio' | 'settings';
 
-export interface SiteAuditPoint {
-  title: string;
-  detail: string;
-  impact: 'high' | 'medium';
-}
+export type DealStage = 'contacted' | 'negotiation' | 'in_progress' | 'completed';
 
 export interface Business {
   id: string;
   name: string;
   monogram: string;
-  accentGradient: string;
-  niche: Exclude<NicheId, 'all'>;
+  niche: string;
   nicheLabel: string;
-  sources: ('yandex' | '2gis')[];
+  keywords: string[];
+  city: string;
+  district?: string;
+  address: string;
   rating: number;
   reviewCount: number;
   status: SiteStatus;
   currentUrl?: string;
   adChannel?: string;
-  howToHelp: string;
+  taskSummary: string;
+  growthBreakdown: string;
   recommendedFormat: string;
   estimatedCheck: string;
-  auditPoints: SiteAuditPoint[];
-  region: 'moscow' | 'mo' | 'spb' | 'regions';
-  city: string;
-  okrug?: Exclude<MoscowOkrugId, 'all'>;
-  district?: string;
-  metro?: string;
-  address: string;
-  coordinates: [number, number];
+  estimatedCheckNumber: number;
   phone: string;
-  phoneClean: string;
   whatsappPhone: string;
   telegramHandle: string;
-  socials: {
-    vk?: string;
-    telegram?: string;
-    yandexMaps: string;
-    twoGis?: string;
-  };
-  workingHours: string;
-  foundedYear: number;
+  yandexMapsUrl: string;
+  auroraColors: [string, string];
 }
-
-export type DealStage = 'contacted' | 'in_progress' | 'completed';
 
 export interface DealRecord {
   businessId: string;
+  clientName: string;
+  city: string;
+  nicheLabel: string;
   stage: DealStage;
+  amount: number;
   updatedAt: string;
   note?: string;
   liveUrl?: string;
   completedAt?: string;
+  durationDays?: number;
   xpAwarded?: number;
 }
 
-export interface HistoryEntry {
-  businessId: string;
-  viewedAt: string;
+export interface CustomScript {
+  id: string;
+  title: string;
+  category: 'outreach' | 'objection';
+  body: string;
+  createdAt: string;
+}
+
+export interface CaseStudy {
+  id: string;
+  clientName: string;
+  city: string;
+  nicheLabel: string;
+  format: string;
+  duration: string;
+  checkAmount: number;
+  resultMetric: string;
+  liveUrl: string;
+  isUserProject?: boolean;
+  completedAt?: string;
+}
+
+export interface NewsItem {
+  id: string;
+  dateLabel: string;
+  tag: 'База' | 'Скрипты' | 'Платформа';
+  title: string;
+  description: string;
 }
 
 export interface UserProfile {
@@ -96,16 +89,3 @@ export interface UserProfile {
   senderRole: string;
   portfolioUrl: string;
 }
-
-export interface OfferTemplate {
-  id: string;
-  title: string;
-  tag: string;
-  bestFor: SiteStatus | 'any';
-  description: string;
-  body: string;
-}
-
-export type ActiveTab = 'vitrina' | 'volna' | 'profile';
-export type VitrinaViewMode = 'cards' | 'split';
-export type ProfileTab = 'favorites' | 'deals' | 'history' | 'completed' | 'account';

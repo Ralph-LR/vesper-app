@@ -3,108 +3,190 @@ import { STATUS_META } from '../data/businesses';
 
 export const XP_PER_VERIFIED_SITE = 300;
 
-export interface LevelProgress {
-  level: number;
-  xp: number;
-  currentLevelFloor: number;
-  nextLevelXp: number;
-  progressPercent: number;
-  completedCount: number;
-  rankTitle: string;
-}
-
-const LEVEL_THRESHOLDS = [0, 250, 600, 1050, 1600, 2250, 3000];
-const RANK_TITLES = [
-  'Новичок витрины',
-  'Практик B2B',
-  'Резидент Vesper',
-  'Профи запуска',
-  'Ведущая студия',
-  'Мастер конверсии',
-  'Легенда Vesper',
+/**
+ * Fixed 10-rank progression ladder from «Стажёр» to «Агентство».
+ * Each verified unique delivered project awards exactly +300 XP.
+ */
+export const RANK_LADDER: { level: number; title: string; minXp: number }[] = [
+  { level: 1, title: 'Стажёр', minXp: 0 },
+  { level: 2, title: 'Джуниор', minXp: 300 },
+  { level: 3, title: 'Фрилансер', minXp: 600 },
+  { level: 4, title: 'Практик', minXp: 900 },
+  { level: 5, title: 'Мастер', minXp: 1200 },
+  { level: 6, title: 'Профи', minXp: 1500 },
+  { level: 7, title: 'Арт-директор', minXp: 1800 },
+  { level: 8, title: 'Лид-студия', minXp: 2100 },
+  { level: 9, title: 'Партнёр', minXp: 2400 },
+  { level: 10, title: 'Агентство', minXp: 2700 },
 ];
 
-export function computeLevelFromDeals(deals: Record<string, DealRecord>): LevelProgress {
-  const completedDeals = Object.values(deals).filter(
+export interface RankProgress {
+  level: number;
+  rankTitle: string;
+  nextRankTitle: string | null;
+  xp: number;
+  currentFloorXp: number;
+  nextRankXp: number;
+  progressPercent: number;
+  completedCount: number;
+  monthlyIncome: number;
+  totalIncome: number;
+}
+
+export function computeRankAndIncome(deals: Record<string, DealRecord>): RankProgress {
+  const completed = Object.values(deals).filter(
     (d) => d.stage === 'completed' && Boolean(d.liveUrl)
   );
-  const xp = completedDeals.reduce((sum, d) => sum + (d.xpAwarded ?? XP_PER_VERIFIED_SITE), 0);
+  const xp = completed.reduce((acc, d) => acc + (d.xpAwarded ?? XP_PER_VERIFIED_SITE), 0);
 
-  let level = 1;
-  for (let i = 0; i < LEVEL_THRESHOLDS.length; i++) {
-    if (xp >= LEVEL_THRESHOLDS[i]) {
-      level = i + 1;
+  let current = RANK_LADDER[0];
+  for (const r of RANK_LADDER) {
+    if (xp >= r.minXp) current = r;
+  }
+
+  const nextRank = RANK_LADDER.find((r) => r.level === current.level + 1) ?? null;
+  const currentFloorXp = current.minXp;
+  const nextRankXp = nextRank ? nextRank.minXp : current.minXp;
+  const progressPercent = nextRank
+    ? Math.min(100, Math.round(((xp - currentFloorXp) / Math.max(1, nextRankXp - currentFloorXp)) * 100))
+    : 100;
+
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth();
+
+  let monthlyIncome = 0;
+  let totalIncome = 0;
+
+  for (const deal of completed) {
+    const amount = Number.isFinite(deal.amount) ? Math.max(0, deal.amount) : 0;
+    totalIncome += amount;
+    const completedDate = new Date(deal.completedAt ?? deal.updatedAt);
+    if (
+      completedDate.getFullYear() === currentYear &&
+      completedDate.getMonth() === currentMonth
+    ) {
+      monthlyIncome += amount;
     }
   }
 
-  const currentLevelFloor = LEVEL_THRESHOLDS[Math.min(level - 1, LEVEL_THRESHOLDS.length - 1)];
-  const nextLevelXp =
-    level < LEVEL_THRESHOLDS.length
-      ? LEVEL_THRESHOLDS[level]
-      : currentLevelFloor + 900;
-
-  const span = Math.max(1, nextLevelXp - currentLevelFloor);
-  const progressPercent = Math.min(100, Math.round(((xp - currentLevelFloor) / span) * 100));
-
   return {
-    level,
+    level: current.level,
+    rankTitle: current.title,
+    nextRankTitle: nextRank ? nextRank.title : null,
     xp,
-    currentLevelFloor,
-    nextLevelXp,
+    currentFloorXp,
+    nextRankXp,
     progressPercent,
-    completedCount: completedDeals.length,
-    rankTitle: RANK_TITLES[Math.min(level - 1, RANK_TITLES.length - 1)],
+    completedCount: completed.length,
+    monthlyIncome,
+    totalIncome,
   };
 }
 
-export function validateSubmittedSiteUrl(raw: string): {
+export function normalizeSiteUrl(raw: string): string {
+  const trimmed = raw.trim();
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const parsed = new URL(withProto);
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  return `https://${host}${cleanPath}`;
+}
+
+/**
+ * Strict anti-fraud validation for completing a deal into Portfolio:
+ * 1. Client name must be present (>= 2 chars)
+ * 2. URL must explicitly start with https:// (or valid domain normalized to https://) with a real public TLD
+ * 3. URL must NOT duplicate any already submitted completed project URL
+ */
+export function validatePortfolioSubmission(params: {
+  rawUrl: string;
+  clientName: string;
+  existingDeals: Record<string, DealRecord>;
+  currentBusinessId?: string;
+}): {
   valid: boolean;
-  normalized?: string;
+  normalizedUrl?: string;
   error?: string;
 } {
-  const trimmed = raw.trim();
+  const client = params.clientName.trim();
+  if (client.length < 2) {
+    return { valid: false, error: 'Укажите название клиента (минимум 2 символа).' };
+  }
+
+  const trimmed = params.rawUrl.trim();
   if (!trimmed) {
-    return { valid: false, error: 'Укажите ссылку на готовый сайт' };
+    return { valid: false, error: 'Укажите ссылку на сданный сайт (https://...).' };
+  }
+  if (!/^https:\/\//i.test(trimmed)) {
+    return { valid: false, error: 'Ссылка должна начинаться с https:// (например, https://client-site.ru).' };
   }
   if (/\s/.test(trimmed)) {
-    return { valid: false, error: 'Ссылка не должна содержать пробелов' };
+    return { valid: false, error: 'Ссылка не должна содержать пробелов.' };
   }
-  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+
+  let normalizedUrl: string;
   try {
-    const parsed = new URL(withProtocol);
+    const parsed = new URL(trimmed);
     const host = parsed.hostname.toLowerCase();
     if (
       !host.includes('.') ||
       host.startsWith('.') ||
       host.endsWith('.') ||
       host === 'localhost' ||
-      host.endsWith('.local')
+      host.endsWith('.local') ||
+      host.endsWith('.example')
     ) {
-      return { valid: false, error: 'Нужен реальный домен, например https://studio-site.ru' };
+      return { valid: false, error: 'Нужен реальный публичный домен, например https://studio-site.ru.' };
     }
-    const tld = host.split('.').pop() || '';
+    const tld = host.split('.').pop() ?? '';
     if (tld.length < 2) {
-      return { valid: false, error: 'Проверьте доменную зону (например, .ru, .рф, .com)' };
+      return { valid: false, error: 'Проверьте доменную зону (.ru, .рф, .com и т.д.).' };
     }
-    return { valid: true, normalized: parsed.toString().replace(/\/$/, '') };
+    normalizedUrl = normalizeSiteUrl(trimmed);
   } catch {
-    return { valid: false, error: 'Некорректный формат ссылки' };
+    return { valid: false, error: 'Некорректный формат ссылки.' };
   }
+
+  // Block duplicate liveUrl across completed projects
+  const duplicate = Object.values(params.existingDeals).find((d) => {
+    if (d.stage !== 'completed' || !d.liveUrl) return false;
+    if (params.currentBusinessId && d.businessId === params.currentBusinessId) return false;
+    try {
+      return normalizeSiteUrl(d.liveUrl) === normalizedUrl;
+    } catch {
+      return d.liveUrl.toLowerCase() === normalizedUrl.toLowerCase();
+    }
+  });
+
+  if (duplicate) {
+    return {
+      valid: false,
+      error: `Эта ссылка уже сдана в проекте «${duplicate.clientName}». Повторное начисление XP за один сайт запрещено.`,
+    };
+  }
+
+  return { valid: true, normalizedUrl };
+}
+
+export function formatRub(amount: number): string {
+  return `${new Intl.NumberFormat('ru-RU').format(Math.max(0, Math.round(amount)))} ₽`;
 }
 
 export function exportFavoritesToCsv(businesses: Business[]): void {
   const headers = [
     'Компания',
-    'Ниша',
     'Город',
     'Район',
-    'Адрес',
+    'Ниша',
     'Рейтинг',
     'Отзывы',
     'Статус сайта',
+    'Ориентир чека',
     'Телефон',
     'Telegram',
-    'Чем помочь бизнесу',
+    'Суть задачи',
+    'Яндекс Карты',
   ];
 
   const escapeCell = (value: string | number | undefined) => {
@@ -115,16 +197,17 @@ export function exportFavoritesToCsv(businesses: Business[]): void {
   const rows = businesses.map((b) =>
     [
       b.name,
-      b.nicheLabel,
       b.city,
-      b.district ? `${b.okrug ? `${b.okrug}, ` : ''}${b.district}` : '—',
-      b.address,
+      b.district ?? '—',
+      b.nicheLabel,
       b.rating.toFixed(1),
       b.reviewCount,
       STATUS_META[b.status].label,
+      b.estimatedCheck,
       b.phone,
       `@${b.telegramHandle}`,
-      b.howToHelp,
+      b.taskSummary,
+      b.yandexMapsUrl,
     ]
       .map(escapeCell)
       .join(';')
@@ -140,16 +223,4 @@ export function exportFavoritesToCsv(businesses: Business[]): void {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
-}
-
-export function formatRelativeDateRu(isoDate: string): string {
-  const date = new Date(isoDate);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return 'Только что';
-  if (diffMin < 60) return `${diffMin} мин назад`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours} ч назад`;
-  return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 }
