@@ -143,17 +143,19 @@ export const TopBar: React.FC<TopBarProps> = ({
             >
               <span className="relative flex h-6.5 w-6.5 items-center justify-center overflow-hidden rounded-full bg-neutral-900 text-[10px] font-bold text-neutral-200 ring-1 ring-white/12">
                 <span>{initials || 'V'}</span>
-                <img
-                  src={profile.avatarUrl}
-                  alt={profile.name}
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 h-full w-full object-cover"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).style.display = 'none';
-                  }}
-                />
+                {profile.avatarUrl && (
+                  <img
+                    src={profile.avatarUrl}
+                    alt={profile.name}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 h-full w-full object-cover"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
+                )}
               </span>
-              <span className="max-w-[84px] truncate text-[12.5px] font-medium">{firstName}</span>
+              <span className="max-w-[96px] truncate text-[12.5px] font-medium">{firstName}</span>
               <span className="font-mono text-[11px] text-neutral-400">Ур. {level}</span>
             </button>
           </div>
@@ -245,10 +247,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               <div className="border-t border-white/[0.06] bg-white/[0.02] px-6 py-4">
                 <div className="flex items-center gap-2 text-[12px] font-medium text-neutral-300">
                   <Globe2 className="h-4 w-4 text-neutral-400" />
-                  <span>Мониторинг 12 городов РФ · Яндекс Карты и 2ГИС</span>
+                  <span>Облачная база Vesper · Realtime</span>
                 </div>
                 <p className="mt-1 text-[12px] text-neutral-500">
-                  Москва, Химки, Красногорск, Санкт-Петербург, Казань, Екатеринбург, Новосибирск, Краснодар, Сочи, Самара, Тюмень, Нижний Новгород.
+                  Профили, компании парсера, кейсы, статьи и сообщения синхронизируются автоматически.
                 </p>
               </div>
             </motion.aside>

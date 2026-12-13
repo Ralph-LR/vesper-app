@@ -1,243 +1,1085 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Session, User } from '@supabase/supabase-js';
 import {
   Article,
   ArticleTag,
   Business,
   CaseStudy,
-  CommunityMessage,
   CustomScript,
   DealRecord,
   DealStage,
-  DirectMessage,
+  PlatformUser,
+  RealtimeChatMessage,
+  SupportAttachment,
   SupportMessage,
   UserProfile,
 } from '../types';
-import { PLATFORM_CASES } from '../data/offers';
-import { SEED_ARTICLES, SEED_DIRECT_THREADS } from '../data/community';
-import { computeRankAndIncome, XP_PER_VERIFIED_SITE } from '../utils/vesperHelpers';
+import {
+  computeRankAndIncome,
+  XP_PER_VERIFIED_SITE,
+} from '../utils/vesperHelpers';
+import {
+  encodeMessagePayload,
+  GENERAL_ROOM_ID,
+  isSchemaColumnError,
+  mapArticleRow,
+  mapCaseRow,
+  mapCompanyRow,
+  mapMessageRow,
+  mapProfileRow,
+  normalizeUsername,
+  safeHref,
+  supabase,
+  uploadMediaOrFallback,
+} from '../lib/supabase';
 
-const STORAGE_KEY = 'vesper_v30_state';
-
-interface PersistedState {
-  profile: UserProfile;
+interface LocalWorkspaceState {
   favorites: string[];
   deals: Record<string, DealRecord>;
   customScripts: CustomScript[];
   readNewsIds: string[];
   supportMessages: SupportMessage[];
-  communityMessages: CommunityMessage[];
-  friendUsernames: string[];
-  directThreads: Record<string, DirectMessage[]>;
-  userArticles: Article[];
+  pinnedRoomIds: string[];
+  monthlyGoal: number;
 }
 
-const DEFAULT_STATE: PersistedState = {
-  profile: {
-    name: 'Алексей Морозов',
-    username: 'alex_vesper',
-    city: 'Москва',
-    avatarUrl: '/src/assets/images/vesper_user_avatar_1797088028531.jpg',
-    joinedLabel: 'В Vesper с декабря 2026',
-    senderRole: 'продуктовый дизайнер и веб-разработчик',
-    portfolioUrl: 'https://morozov-web.ru',
-    monthlyGoal: 350000,
-  },
-  favorites: ['msk-kuzov-lab', 'sochi-more-coffee', 'ekb-linia-pilates'],
-  deals: {
-    'msk-nord-dent': {
-      businessId: 'msk-nord-dent',
-      clientName: 'Клиника NordDent',
-      city: 'Москва',
-      nicheLabel: 'Стоматология',
-      stage: 'negotiation',
-      amount: 65000,
-      updatedAt: '2026-12-12T08:40:00.000Z',
-      note: 'Управляющая посмотрела разбор мобильной формы, обсуждаем смету.',
-    },
-    'khimki-vag-profi': {
-      businessId: 'khimki-vag-profi',
-      clientName: 'Техцентр VAG-Профи Химки',
-      city: 'Химки',
-      nicheLabel: 'Автосервис',
-      stage: 'in_progress',
-      amount: 55000,
-      updatedAt: '2026-12-12T10:15:00.000Z',
-      note: 'Собираем прототип калькулятора ТО и форму отправки VIN.',
-    },
-    'spb-mayak-bistro': {
-      businessId: 'spb-mayak-bistro',
-      clientName: 'Бистро «Маяк на Рубинштейна»',
-      city: 'Санкт-Петербург',
-      nicheLabel: 'Ресторан и винотека',
-      stage: 'completed',
-      amount: 52000,
-      updatedAt: '2026-12-09T17:30:00.000Z',
-      completedAt: '2026-12-09T17:30:00.000Z',
-      durationDays: 11,
-      liveUrl: 'https://mayak-rubinshteina.ru',
-      note: 'Перенесли сайт на быстрый стек, добавили мобильное меню и бронь столов.',
-      xpAwarded: XP_PER_VERIFIED_SITE,
-    },
-  },
-  customScripts: [
-    {
-      id: 'cs-1',
-      title: 'Мой быстрый пинг для автосервисов',
-      category: 'outreach',
-      body: 'Добрый день! Посмотрел вашу карточку на Картах — сильные отзывы. Я собираю быстрые сайты для автосервисов с калькулятором ТО и записью по VIN в WhatsApp. Могу показать 2 похожих запуска и прикинуть сроки?',
-      createdAt: '2026-12-10T11:00:00.000Z',
-    },
-  ],
-  readNewsIds: ['news-3'],
-  supportMessages: [
-    {
-      id: 'sup-welcome',
-      role: 'support',
-      text: 'Здравствуйте! Это поддержка Vesper. Пришлите вопрос, скриншот сайта клиента или файл КП — поможем разобрать точку роста, усилить оффер или подсказать по базе городов.',
-      createdAt: '2026-12-12T08:00:00.000Z',
-    },
-  ],
-  communityMessages: [
-    {
-      id: 'com-1',
-      authorUsername: 'dmitry_sokolov',
-      authorName: 'Дмитрий Соколов',
-      authorRole: 'веб-дизайнер · Тильда и React',
-      authorCity: 'Екатеринбург',
-      authorLevel: 6,
-      text: 'Ребята, вчера закрыл детейлинг из «Волны» на 60 000 ₽ за лендинг с калькулятором оклейки. Сработал короткий заход в MAX + прикрепил быстрый набросок первого экрана, владелец ответил через 15 минут.',
-      createdAt: '2026-12-12T07:25:00.000Z',
-    },
-    {
-      id: 'com-2',
-      authorUsername: 'alina_ui',
-      authorName: 'Алина Кравцова',
-      authorRole: 'продуктовый дизайнер',
-      authorCity: 'Санкт-Петербург',
-      authorLevel: 6,
-      text: 'Подтверждаю по MAX — у локальных клиник и автосервисов там почти нет спама, поэтому отвечают намного охотнее, чем в холодной почте. Главное не слать полотно текста на 4 абзаца.',
-      createdAt: '2026-12-12T08:04:00.000Z',
-    },
-    {
-      id: 'com-3',
-      authorUsername: 'max_dev',
-      authorName: 'Максим Орлов',
-      authorRole: 'фронтенд-разработчик',
-      authorCity: 'Казань',
-      authorLevel: 5,
-      text: 'Кто сейчас работает со стоматологиями и бьюти в регионах — на какой чек заходите за 1-страничник с записью в WhatsApp? Я ставлю 45 000 – 55 000 ₽ с запуском за 7 дней, соглашаются без торга.',
-      createdAt: '2026-12-12T08:42:00.000Z',
-    },
-    {
-      id: 'com-4',
-      authorUsername: 'egor_studio',
-      authorName: 'Егор Власов',
-      authorRole: 'основатель бутик-студии',
-      authorCity: 'Краснодар',
-      authorLevel: 7,
-      text: 'Если у клиента уже крутится Директ, сразу показываю 2 скриншота их мобильной формы с телефона и рядом короткую смету из калькулятора КП — конверсия в созвон держится около 40%.',
-      createdAt: '2026-12-12T09:15:00.000Z',
-    },
-  ],
-  friendUsernames: ['alina_ui', 'max_dev'],
-  directThreads: SEED_DIRECT_THREADS,
-  userArticles: [],
+const DEFAULT_SUPPORT_MESSAGE: SupportMessage = {
+  id: 'sup-welcome',
+  role: 'support',
+  text: 'Здравствуйте! Это поддержка Vesper. Задайте любой вопрос по работе платформы, поиску клиентов, сделкам или чатам — поможем быстро.',
+  createdAt: new Date().toISOString(),
 };
 
-function loadState(): PersistedState {
-  try {
-    const raw =
-      localStorage.getItem(STORAGE_KEY) ??
-      localStorage.getItem('vesper_v25_state') ??
-      localStorage.getItem('vesper_v2_state');
-    if (!raw) return DEFAULT_STATE;
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    const normalizedCommunity: CommunityMessage[] =
-      Array.isArray(parsed.communityMessages) && parsed.communityMessages.length > 0
-        ? parsed.communityMessages.map((m) => ({
-            ...m,
-            authorUsername:
-              m.authorUsername ||
-              (m.isCurrentUser ? parsed.profile?.username || 'alex_vesper' : 'vesper_member'),
-          }))
-        : DEFAULT_STATE.communityMessages;
+function createDefaultWorkspace(): LocalWorkspaceState {
+  return {
+    favorites: [],
+    deals: {},
+    customScripts: [],
+    readNewsIds: [],
+    supportMessages: [DEFAULT_SUPPORT_MESSAGE],
+    pinnedRoomIds: ['support', GENERAL_ROOM_ID],
+    monthlyGoal: 300000,
+  };
+}
 
+function loadLocalWorkspace(userId: string): LocalWorkspaceState {
+  if (typeof window === 'undefined' || !userId) return createDefaultWorkspace();
+  try {
+    const raw = window.localStorage.getItem(`vesper_ws_${userId}`);
+    if (!raw) return createDefaultWorkspace();
+    const parsed = JSON.parse(raw) as Partial<LocalWorkspaceState>;
     return {
-      profile: { ...DEFAULT_STATE.profile, ...(parsed.profile ?? {}) },
-      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : DEFAULT_STATE.favorites,
-      deals: parsed.deals && typeof parsed.deals === 'object' ? parsed.deals : DEFAULT_STATE.deals,
-      customScripts: Array.isArray(parsed.customScripts)
-        ? parsed.customScripts
-        : DEFAULT_STATE.customScripts,
-      readNewsIds: Array.isArray(parsed.readNewsIds)
-        ? parsed.readNewsIds
-        : DEFAULT_STATE.readNewsIds,
+      favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+      deals: parsed.deals && typeof parsed.deals === 'object' ? parsed.deals : {},
+      customScripts: Array.isArray(parsed.customScripts) ? parsed.customScripts : [],
+      readNewsIds: Array.isArray(parsed.readNewsIds) ? parsed.readNewsIds : [],
       supportMessages:
         Array.isArray(parsed.supportMessages) && parsed.supportMessages.length > 0
           ? parsed.supportMessages
-          : DEFAULT_STATE.supportMessages,
-      communityMessages: normalizedCommunity,
-      friendUsernames: Array.isArray(parsed.friendUsernames)
-        ? parsed.friendUsernames
-        : DEFAULT_STATE.friendUsernames,
-      directThreads:
-        parsed.directThreads && typeof parsed.directThreads === 'object'
-          ? { ...DEFAULT_STATE.directThreads, ...parsed.directThreads }
-          : DEFAULT_STATE.directThreads,
-      userArticles: Array.isArray(parsed.userArticles) ? parsed.userArticles : [],
+          : [DEFAULT_SUPPORT_MESSAGE],
+      pinnedRoomIds: Array.isArray(parsed.pinnedRoomIds)
+        ? parsed.pinnedRoomIds
+        : ['support', GENERAL_ROOM_ID],
+      monthlyGoal:
+        typeof parsed.monthlyGoal === 'number' && parsed.monthlyGoal >= 50000
+          ? parsed.monthlyGoal
+          : 300000,
     };
   } catch {
-    return DEFAULT_STATE;
+    return createDefaultWorkspace();
   }
 }
 
+function formatJoinedLabel(iso?: string): string {
+  try {
+    const d = iso ? new Date(iso) : new Date();
+    const label = d.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
+    return `В Vesper с ${label}`;
+  } catch {
+    return 'В Vesper';
+  }
+}
+
+function buildFallbackProfileFromAuth(user: User, monthlyGoal = 300000): UserProfile {
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const rawName = String(meta.name ?? meta.full_name ?? meta.user_name ?? '').trim();
+  const emailLocal = (user.email ?? 'member').split('@')[0] ?? 'member';
+  const name = rawName || emailLocal;
+  const rawUser =
+    normalizeUsername(String(meta.username ?? meta.preferred_username ?? meta.user_name ?? '')) ||
+    normalizeUsername(emailLocal) ||
+    `user_${user.id.slice(0, 6)}`;
+
+  return {
+    id: user.id,
+    email: user.email,
+    name,
+    username: rawUser,
+    city: String(meta.city ?? 'Россия'),
+    avatarUrl: String(meta.avatar_url ?? meta.picture ?? ''),
+    joinedLabel: formatJoinedLabel(user.created_at),
+    senderRole: String(meta.specialization ?? meta.role ?? 'Веб-дизайнер и разработчик'),
+    portfolioUrl: String(meta.portfolio_url ?? ''),
+    bio: String(meta.bio ?? ''),
+    monthlyGoal,
+  };
+}
+
+async function upsertProfileResilient(params: {
+  id: string;
+  username: string;
+  name: string;
+  city: string;
+  specialization: string;
+  avatarUrl?: string;
+  portfolioUrl?: string;
+  bio?: string;
+  level?: number;
+}): Promise<{ error?: string }> {
+  const attempts: Record<string, unknown>[] = [
+    {
+      id: params.id,
+      username: params.username,
+      name: params.name,
+      city: params.city,
+      specialization: params.specialization,
+      avatar_url: params.avatarUrl || null,
+      portfolio_url: params.portfolioUrl || null,
+      bio: params.bio || null,
+      level: params.level ?? 1,
+    },
+    {
+      id: params.id,
+      username: params.username,
+      full_name: params.name,
+      city: params.city,
+      role: params.specialization,
+      avatar_url: params.avatarUrl || null,
+      portfolio_url: params.portfolioUrl || null,
+      bio: params.bio || null,
+      level: params.level ?? 1,
+    },
+    {
+      id: params.id,
+      username: params.username,
+      name: params.name,
+      city: params.city,
+      role: params.specialization,
+      avatar_url: params.avatarUrl || null,
+      level: params.level ?? 1,
+    },
+    {
+      id: params.id,
+      username: params.username,
+      full_name: params.name,
+      city: params.city,
+      specialization: params.specialization,
+    },
+    {
+      id: params.id,
+      username: params.username,
+      name: params.name,
+    },
+  ];
+
+  let lastMessage = 'Не удалось сохранить профиль в базе данных.';
+  for (const payload of attempts) {
+    const { error } = await supabase
+      .from('profiles')
+      .upsert(payload, { onConflict: 'id' });
+    if (!error) return {};
+    lastMessage = error.message;
+    if (!isSchemaColumnError(error)) {
+      if (error.code === '23505') {
+        return { error: `Никнейм @${params.username} уже занят другим пользователем.` };
+      }
+      return { error: error.message };
+    }
+  }
+  return { error: lastMessage };
+}
+
 export function useVesperStore() {
-  const [state, setState] = useState<PersistedState>(loadState);
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [dataLoading, setDataLoading] = useState(false);
+
+  const [companies, setCompanies] = useState<Business[]>([]);
+  const [rawProfiles, setRawProfiles] = useState<Record<string, unknown>[]>([]);
+  const [friendIds, setFriendIds] = useState<string[]>([]);
+  const [rawCases, setRawCases] = useState<Record<string, unknown>[]>([]);
+  const [rawArticles, setRawArticles] = useState<Record<string, unknown>[]>([]);
+  const [rawMessages, setRawMessages] = useState<Record<string, unknown>[]>([]);
+
+  const [workspace, setWorkspace] = useState<LocalWorkspaceState>(createDefaultWorkspace);
+
+  const currentUserId = session?.user?.id ?? '';
+
+  // 1. Bootstrap & listen to Supabase Auth session
+  useEffect(() => {
+    let active = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        setSession(data.session ?? null);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        if (active) setAuthLoading(false);
+      });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      setSession(nextSession ?? null);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      active = false;
+      authSub.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Load user-scoped local workspace whenever authenticated user changes
+  useEffect(() => {
+    if (!currentUserId) {
+      setWorkspace(createDefaultWorkspace());
+      return;
+    }
+    setWorkspace(loadLocalWorkspace(currentUserId));
+  }, [currentUserId]);
+
+  // Persist user-scoped local workspace
+  useEffect(() => {
+    if (!currentUserId || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(`vesper_ws_${currentUserId}`, JSON.stringify(workspace));
+    } catch {
+      // ignore storage quota
+    }
+  }, [currentUserId, workspace]);
+
+  // 2. Fetch all cloud tables from Supabase when authenticated
+  const refreshCloudData = useCallback(async (activeSession: Session | null) => {
+    const user = activeSession?.user;
+    if (!user) {
+      setCompanies([]);
+      setRawProfiles([]);
+      setFriendIds([]);
+      setRawCases([]);
+      setRawArticles([]);
+      setRawMessages([]);
+      return;
+    }
+
+    setDataLoading(true);
+    try {
+      // Ensure the signed-in user has a profile row (especially after OAuth first login)
+      const { data: existingProfile } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      if (!existingProfile) {
+        const fb = buildFallbackProfileFromAuth(user);
+        const upsertRes = await upsertProfileResilient({
+          id: user.id,
+          username: fb.username,
+          name: fb.name,
+          city: fb.city,
+          specialization: fb.senderRole,
+          avatarUrl: fb.avatarUrl,
+          level: 1,
+        });
+        if (upsertRes.error && upsertRes.error.includes('уже занят')) {
+          const uniqueUsername = `${fb.username.slice(0, 18)}_${user.id.slice(0, 4)}`;
+          await upsertProfileResilient({
+            id: user.id,
+            username: uniqueUsername,
+            name: fb.name,
+            city: fb.city,
+            specialization: fb.senderRole,
+            avatarUrl: fb.avatarUrl,
+            level: 1,
+          });
+        }
+      }
+
+      const [companiesRes, profilesRes, friendsRes, casesRes, articlesRes, messagesRes] =
+        await Promise.all([
+          supabase.from('companies').select('*'),
+          supabase.from('profiles').select('*'),
+          supabase
+            .from('friendships')
+            .select('*')
+            .or(`user_id.eq.${user.id},friend_id.eq.${user.id}`),
+          supabase.from('cases').select('*').order('created_at', { ascending: false }),
+          supabase.from('articles').select('*').order('created_at', { ascending: false }),
+          supabase
+            .from('messages')
+            .select('*')
+            .order('created_at', { ascending: true })
+            .limit(400),
+        ]);
+
+      if (companiesRes.data && Array.isArray(companiesRes.data)) {
+        setCompanies(
+          companiesRes.data.map((r) => mapCompanyRow(r as Record<string, unknown>))
+        );
+      } else {
+        setCompanies([]);
+      }
+
+      if (profilesRes.data && Array.isArray(profilesRes.data)) {
+        setRawProfiles(profilesRes.data as Record<string, unknown>[]);
+      }
+
+      if (friendsRes.data && Array.isArray(friendsRes.data)) {
+        const ids = new Set<string>();
+        friendsRes.data.forEach((row: Record<string, unknown>) => {
+          const uid = String(row.user_id ?? '');
+          const fid = String(row.friend_id ?? '');
+          if (uid === user.id && fid) ids.add(fid);
+          else if (fid === user.id && uid) ids.add(uid);
+        });
+        setFriendIds(Array.from(ids));
+      } else {
+        setFriendIds([]);
+      }
+
+      if (casesRes.data && Array.isArray(casesRes.data)) {
+        setRawCases(casesRes.data as Record<string, unknown>[]);
+      } else if (casesRes.error && isSchemaColumnError(casesRes.error)) {
+        const retry = await supabase.from('cases').select('*');
+        setRawCases((retry.data ?? []) as Record<string, unknown>[]);
+      }
+
+      if (articlesRes.data && Array.isArray(articlesRes.data)) {
+        setRawArticles(articlesRes.data as Record<string, unknown>[]);
+      } else if (articlesRes.error && isSchemaColumnError(articlesRes.error)) {
+        const retry = await supabase.from('articles').select('*');
+        setRawArticles((retry.data ?? []) as Record<string, unknown>[]);
+      }
+
+      if (messagesRes.data && Array.isArray(messagesRes.data)) {
+        setRawMessages(messagesRes.data as Record<string, unknown>[]);
+      } else if (messagesRes.error && isSchemaColumnError(messagesRes.error)) {
+        const retry = await supabase.from('messages').select('*').limit(400);
+        setRawMessages((retry.data ?? []) as Record<string, unknown>[]);
+      }
+    } finally {
+      setDataLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [state]);
+    if (authLoading) return;
+    void refreshCloudData(session);
+  }, [authLoading, session, refreshCloudData]);
 
-  const rankInfo = useMemo(() => computeRankAndIncome(state.deals), [state.deals]);
+  // 3. Supabase Realtime subscription on public.messages and public.profiles
+  useEffect(() => {
+    if (!currentUserId) return;
 
-  const allCases = useMemo<CaseStudy[]>(() => {
-    const userCases: CaseStudy[] = Object.values(state.deals)
-      .filter((d) => d.stage === 'completed' && Boolean(d.liveUrl))
-      .sort(
-        (a, b) =>
-          new Date(b.completedAt ?? b.updatedAt).getTime() -
-          new Date(a.completedAt ?? a.updatedAt).getTime()
+    const channel = supabase
+      .channel(`vesper-realtime-${currentUserId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
+        (payload) => {
+          const nextRow = payload.new as Record<string, unknown> | undefined;
+          if (!nextRow || !nextRow.id) return;
+          setRawMessages((prev) => {
+            if (prev.some((m) => String(m.id) === String(nextRow.id))) {
+              return prev;
+            }
+            return [...prev, nextRow];
+          });
+        }
       )
-      .map((d) => ({
-        id: `user-case-${d.businessId}`,
-        clientName: d.clientName,
-        city: d.city,
-        nicheLabel: d.nicheLabel,
-        format: d.note?.trim() || 'Разработка и запуск сайта',
-        duration: `${d.durationDays ?? 14} дн.`,
-        checkAmount: d.amount,
-        resultMetric: 'Подтверждённый проект из портфолио',
-        liveUrl: d.liveUrl!,
-        isUserProject: true,
-        completedAt: d.completedAt ?? d.updatedAt,
-        authorUsername: state.profile.username,
-        authorName: state.profile.name,
-      }));
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'profiles' },
+        (payload) => {
+          const nextRow = payload.new as Record<string, unknown> | undefined;
+          if (!nextRow || !nextRow.id) return;
+          setRawProfiles((prev) => {
+            if (prev.some((p) => String(p.id) === String(nextRow.id))) {
+              return prev.map((p) =>
+                String(p.id) === String(nextRow.id) ? nextRow : p
+              );
+            }
+            return [...prev, nextRow];
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'profiles' },
+        (payload) => {
+          const nextRow = payload.new as Record<string, unknown> | undefined;
+          if (!nextRow || !nextRow.id) return;
+          setRawProfiles((prev) =>
+            prev.map((p) => (String(p.id) === String(nextRow.id) ? nextRow : p))
+          );
+        }
+      )
+      .subscribe();
 
-    return [...userCases, ...PLATFORM_CASES];
-  }, [state.deals, state.profile.name, state.profile.username]);
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [currentUserId]);
 
-  const allArticles = useMemo<Article[]>(
-    () => [...state.userArticles, ...SEED_ARTICLES],
-    [state.userArticles]
+  // Derived maps & normalized domain lists
+  const casesCountByAuthor = useMemo(() => {
+    const map = new Map<string, number>();
+    rawCases.forEach((c) => {
+      const aid = c.author_id ? String(c.author_id) : '';
+      if (aid) map.set(aid, (map.get(aid) ?? 0) + 1);
+    });
+    return map;
+  }, [rawCases]);
+
+  const platformUsers = useMemo<PlatformUser[]>(() => {
+    const list = rawProfiles.map((r) => mapProfileRow(r, casesCountByAuthor));
+    // Ensure current user is always present in map even if initial profile fetch lags
+    if (session?.user && !list.some((u) => u.id === session.user.id)) {
+      const fb = buildFallbackProfileFromAuth(session.user, workspace.monthlyGoal);
+      list.unshift({
+        id: fb.id,
+        username: fb.username,
+        name: fb.name,
+        role: fb.senderRole,
+        city: fb.city,
+        level: 1,
+        rankTitle: 'Новичок',
+        casesCount: casesCountByAuthor.get(fb.id) ?? 0,
+        bio: fb.bio ?? '',
+        skills: fb.senderRole ? [fb.senderRole] : [],
+        avatarUrl: fb.avatarUrl || undefined,
+        portfolioUrl: fb.portfolioUrl || undefined,
+        online: true,
+      });
+    }
+    return list;
+  }, [rawProfiles, casesCountByAuthor, session, workspace.monthlyGoal]);
+
+  const profileMap = useMemo(() => {
+    const map = new Map<string, PlatformUser>();
+    platformUsers.forEach((u) => map.set(u.id, u));
+    return map;
+  }, [platformUsers]);
+
+  const profileMapRef = useRef(profileMap);
+  profileMapRef.current = profileMap;
+
+  const profile = useMemo<UserProfile>(() => {
+    if (!session?.user) {
+      return {
+        id: '',
+        name: '',
+        username: '',
+        city: '',
+        avatarUrl: '',
+        joinedLabel: '',
+        senderRole: '',
+        portfolioUrl: '',
+        monthlyGoal: workspace.monthlyGoal,
+      };
+    }
+    const cloud = profileMap.get(session.user.id);
+    const fallback = buildFallbackProfileFromAuth(session.user, workspace.monthlyGoal);
+    if (!cloud) return fallback;
+    return {
+      id: cloud.id,
+      email: session.user.email,
+      name: cloud.name || fallback.name,
+      username: cloud.username || fallback.username,
+      city: cloud.city || fallback.city,
+      avatarUrl: cloud.avatarUrl ?? '',
+      joinedLabel: fallback.joinedLabel,
+      senderRole: cloud.role || fallback.senderRole,
+      portfolioUrl: cloud.portfolioUrl ?? '',
+      bio: cloud.bio ?? '',
+      monthlyGoal: workspace.monthlyGoal,
+    };
+  }, [session, profileMap, workspace.monthlyGoal]);
+
+  const allCases = useMemo<CaseStudy[]>(
+    () =>
+      rawCases.map((row) => mapCaseRow(row, profileMap, currentUserId)),
+    [rawCases, profileMap, currentUserId]
   );
 
+  const allArticles = useMemo<Article[]>(
+    () =>
+      rawArticles.map((row) => mapArticleRow(row, profileMap, currentUserId)),
+    [rawArticles, profileMap, currentUserId]
+  );
+
+  const roomMessages = useMemo<Record<string, RealtimeChatMessage[]>>(() => {
+    const grouped: Record<string, RealtimeChatMessage[]> = {};
+    rawMessages.forEach((row) => {
+      const msg = mapMessageRow(row, profileMap, currentUserId);
+      if (!grouped[msg.roomId]) grouped[msg.roomId] = [];
+      grouped[msg.roomId].push(msg);
+    });
+    Object.keys(grouped).forEach((roomId) => {
+      grouped[roomId].sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      );
+    });
+    return grouped;
+  }, [rawMessages, profileMap, currentUserId]);
+
+  const friendUsernames = useMemo(
+    () =>
+      friendIds
+        .map((id) => profileMap.get(id)?.username)
+        .filter((u): u is string => Boolean(u)),
+    [friendIds, profileMap]
+  );
+
+  const rankInfo = useMemo(() => {
+    const mergedDeals: Record<string, DealRecord> = { ...workspace.deals };
+    allCases
+      .filter((c) => c.authorId === currentUserId)
+      .forEach((c) => {
+        const key = `cloud-case-${c.id}`;
+        const alreadyTracked = Object.values(mergedDeals).some(
+          (d) => d.liveUrl && d.liveUrl === c.liveUrl
+        );
+        if (!alreadyTracked) {
+          mergedDeals[key] = {
+            businessId: key,
+            clientName: c.clientName,
+            city: c.city,
+            nicheLabel: c.nicheLabel,
+            stage: 'completed',
+            amount: c.checkAmount,
+            updatedAt: c.completedAt ?? new Date().toISOString(),
+            completedAt: c.completedAt ?? new Date().toISOString(),
+            liveUrl: c.liveUrl,
+            xpAwarded: XP_PER_VERIFIED_SITE,
+          };
+        }
+      });
+    return computeRankAndIncome(mergedDeals);
+  }, [allCases, currentUserId, workspace.deals]);
+
+  // 4. Auth actions
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) {
+      if (error.message.toLowerCase().includes('invalid login')) {
+        return { error: 'Неверный email или пароль.' };
+      }
+      if (error.message.toLowerCase().includes('email not confirmed')) {
+        return { error: 'Подтвердите email по ссылке из письма, затем войдите.' };
+      }
+      return { error: error.message };
+    }
+    return {};
+  }, []);
+
+  const signUpWithEmail = useCallback(
+    async (params: {
+      email: string;
+      password: string;
+      name: string;
+      username: string;
+      city: string;
+      specialization: string;
+    }) => {
+      const cleanUsername = normalizeUsername(params.username);
+
+      // Check username uniqueness before signup
+      const { data: taken } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('username', cleanUsername)
+        .maybeSingle();
+
+      if (taken) {
+        return { error: `Никнейм @${cleanUsername} уже занят — выберите другой.` };
+      }
+
+      const { data, error } = await supabase.auth.signUp({
+        email: params.email,
+        password: params.password,
+        options: {
+          emailRedirectTo: window.location.origin,
+          data: {
+            name: params.name,
+            full_name: params.name,
+            username: cleanUsername,
+            city: params.city,
+            specialization: params.specialization,
+            role: params.specialization,
+          },
+        },
+      });
+
+      if (error) {
+        if (error.message.toLowerCase().includes('already registered')) {
+          return { error: 'Пользователь с этим Email уже зарегистрирован.' };
+        }
+        return { error: error.message };
+      }
+
+      if (data.user) {
+        const profileRes = await upsertProfileResilient({
+          id: data.user.id,
+          username: cleanUsername,
+          name: params.name,
+          city: params.city,
+          specialization: params.specialization,
+          level: 1,
+        });
+        if (profileRes.error && data.session) {
+          return { error: profileRes.error };
+        }
+      }
+
+      if (!data.session) {
+        return { needsEmailConfirmation: true };
+      }
+      return {};
+    },
+    []
+  );
+
+  const signInWithOAuth = useCallback(async (provider: 'google' | 'github') => {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+    if (error) return { error: error.message };
+    return {};
+  }, []);
+
+  const signOut = useCallback(async () => {
+    await supabase.auth.signOut();
+    setSession(null);
+    setCompanies([]);
+    setRawProfiles([]);
+    setFriendIds([]);
+    setRawCases([]);
+    setRawArticles([]);
+    setRawMessages([]);
+  }, []);
+
+  // 5. Cloud mutations
+  const toggleFriend = useCallback(
+    async (usernameOrId: string): Promise<{ isNowFriend: boolean; error?: string }> => {
+      if (!currentUserId) return { isNowFriend: false, error: 'Нужна авторизация' };
+
+      const targetUser =
+        profileMapRef.current.get(usernameOrId) ??
+        Array.from(profileMapRef.current.values()).find(
+          (u) => u.username.toLowerCase() === usernameOrId.replace(/^@/, '').toLowerCase()
+        );
+
+      if (!targetUser || targetUser.id === currentUserId) {
+        return { isNowFriend: false, error: 'Пользователь не найден' };
+      }
+
+      const targetId = targetUser.id;
+      const currentlyFriend = friendIds.includes(targetId);
+
+      // Optimistic update
+      setFriendIds((prev) =>
+        currentlyFriend ? prev.filter((id) => id !== targetId) : [targetId, ...prev]
+      );
+
+      if (currentlyFriend) {
+        const { error } = await supabase
+          .from('friendships')
+          .delete()
+          .or(
+            `and(user_id.eq.${currentUserId},friend_id.eq.${targetId}),and(user_id.eq.${targetId},friend_id.eq.${currentUserId})`
+          );
+
+        if (error) {
+          setFriendIds((prev) => [targetId, ...prev]);
+          return { isNowFriend: true, error: error.message };
+        }
+        return { isNowFriend: false };
+      }
+
+      let insertErr = (
+        await supabase.from('friendships').insert({
+          user_id: currentUserId,
+          friend_id: targetId,
+          status: 'accepted',
+        })
+      ).error;
+
+      if (insertErr && isSchemaColumnError(insertErr)) {
+        insertErr = (
+          await supabase.from('friendships').insert({
+            user_id: currentUserId,
+            friend_id: targetId,
+          })
+        ).error;
+      }
+
+      if (insertErr) {
+        setFriendIds((prev) => prev.filter((id) => id !== targetId));
+        return { isNowFriend: false, error: insertErr.message };
+      }
+
+      return { isNowFriend: true };
+    },
+    [currentUserId, friendIds]
+  );
+
+  const publishArticle = useCallback(
+    async (params: {
+      title: string;
+      tag: ArticleTag;
+      body: string;
+      imageFile?: File | null;
+      attachmentFile?: File | null;
+    }): Promise<{ error?: string }> => {
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+
+      let imageUrl: string | null = null;
+      let fileUrl: string | null = null;
+      let fileName: string | null = null;
+
+      try {
+        if (params.imageFile) {
+          imageUrl = await uploadMediaOrFallback(
+            params.imageFile,
+            `articles/${currentUserId}`,
+            params.imageFile.name,
+            3 * 1024 * 1024
+          );
+        }
+        if (params.attachmentFile) {
+          fileUrl = await uploadMediaOrFallback(
+            params.attachmentFile,
+            `articles/${currentUserId}`,
+            params.attachmentFile.name,
+            3 * 1024 * 1024
+          );
+          fileName = params.attachmentFile.name;
+        }
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Ошибка загрузки вложения' };
+      }
+
+      const words = params.body.trim().split(/\s+/).filter(Boolean).length;
+      const readMinutes = Math.max(1, Math.round(words / 160));
+
+      const payloads: Record<string, unknown>[] = [
+        {
+          author_id: currentUserId,
+          title: params.title.trim(),
+          tag: params.tag,
+          body: params.body.trim(),
+          image_url: imageUrl,
+          file_url: fileUrl,
+          file_name: fileName,
+          read_minutes: readMinutes,
+        },
+        {
+          author_id: currentUserId,
+          title: params.title.trim(),
+          tag: params.tag,
+          content: params.body.trim(),
+          image_url: imageUrl,
+          file_url: fileUrl,
+          file_name: fileName,
+          read_minutes: readMinutes,
+        },
+        {
+          author_id: currentUserId,
+          title: params.title.trim(),
+          tag: params.tag,
+          body: params.body.trim(),
+          image_url: imageUrl,
+          file_url: fileUrl,
+          file_name: fileName,
+        },
+        {
+          author_id: currentUserId,
+          title: params.title.trim(),
+          tag: params.tag,
+          content: params.body.trim(),
+          image_url: imageUrl,
+          file_url: fileUrl,
+          file_name: fileName,
+        },
+      ];
+
+      let lastErr = 'Не удалось опубликовать статью.';
+      for (const payload of payloads) {
+        const { data, error } = await supabase
+          .from('articles')
+          .insert(payload)
+          .select('*')
+          .single();
+
+        if (!error && data) {
+          setRawArticles((prev) => [data as Record<string, unknown>, ...prev]);
+          return {};
+        }
+        if (error) {
+          lastErr = error.message;
+          if (!isSchemaColumnError(error)) {
+            return { error: error.message };
+          }
+        }
+      }
+      return { error: lastErr };
+    },
+    [currentUserId]
+  );
+
+  const publishCase = useCallback(
+    async (params: {
+      clientName: string;
+      city: string;
+      nicheLabel: string;
+      format: string;
+      duration: string;
+      checkAmount: number;
+      resultMetric: string;
+      liveUrl: string;
+      previewFile?: File | null;
+    }): Promise<{ error?: string }> => {
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+
+      const validUrl = safeHref(params.liveUrl);
+      if (!validUrl) {
+        return { error: 'Укажите корректную ссылку на сайт (https://...).' };
+      }
+
+      let previewImage: string | null = null;
+      if (params.previewFile) {
+        try {
+          previewImage = await uploadMediaOrFallback(
+            params.previewFile,
+            `cases/${currentUserId}`,
+            params.previewFile.name,
+            3 * 1024 * 1024
+          );
+        } catch (err) {
+          return { error: err instanceof Error ? err.message : 'Ошибка загрузки превью' };
+        }
+      }
+
+      const payloads: Record<string, unknown>[] = [
+        {
+          author_id: currentUserId,
+          client_name: params.clientName.trim(),
+          city: params.city.trim() || profile.city || 'Россия',
+          niche_label: params.nicheLabel.trim() || 'Веб-разработка',
+          format: params.format.trim() || 'Разработка сайта',
+          duration: params.duration.trim() || '14 дней',
+          check_amount: Math.max(0, Math.round(params.checkAmount)),
+          result_metric: params.resultMetric.trim() || 'Сайт запущен на домене клиента',
+          live_url: validUrl,
+          preview_image: previewImage,
+        },
+        {
+          author_id: currentUserId,
+          client_name: params.clientName.trim(),
+          city: params.city.trim() || profile.city || 'Россия',
+          niche: params.nicheLabel.trim() || 'Веб-разработка',
+          format: params.format.trim() || 'Разработка сайта',
+          duration: params.duration.trim() || '14 дней',
+          check_amount: Math.max(0, Math.round(params.checkAmount)),
+          result_metric: params.resultMetric.trim() || 'Сайт запущен на домене клиента',
+          live_url: validUrl,
+          image_url: previewImage,
+        },
+      ];
+
+      let lastErr = 'Не удалось опубликовать кейс.';
+      for (const payload of payloads) {
+        const { data, error } = await supabase
+          .from('cases')
+          .insert(payload)
+          .select('*')
+          .single();
+
+        if (!error && data) {
+          setRawCases((prev) => [data as Record<string, unknown>, ...prev]);
+          return {};
+        }
+        if (error) {
+          lastErr = error.message;
+          if (!isSchemaColumnError(error)) {
+            return { error: error.message };
+          }
+        }
+      }
+
+      return { error: lastErr };
+    },
+    [currentUserId, profile.city]
+  );
+
+  const sendRoomMessage = useCallback(
+    async (params: {
+      roomId: string;
+      content: string;
+      attachments?: SupportAttachment[];
+      audioBlob?: Blob | null;
+      audioDuration?: number;
+    }): Promise<{ error?: string }> => {
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+
+      let audioUrl: string | undefined;
+      if (params.audioBlob) {
+        try {
+          audioUrl = await uploadMediaOrFallback(
+            params.audioBlob,
+            `voice/${currentUserId}`,
+            `voice_${Date.now()}.webm`,
+            3 * 1024 * 1024
+          );
+        } catch (err) {
+          return {
+            error: err instanceof Error ? err.message : 'Не удалось сохранить голосовое',
+          };
+        }
+      }
+
+      const attachments = params.attachments?.length ? params.attachments : undefined;
+      const firstImage = attachments?.find((a) => a.isImage);
+      const firstFile = attachments?.find((a) => !a.isImage);
+
+      const encodedContent = encodeMessagePayload({
+        text: params.content.trim(),
+        audioUrl,
+        audioDuration: params.audioDuration,
+        attachments,
+      });
+
+      const payloads: Record<string, unknown>[] = [
+        {
+          room_id: params.roomId,
+          sender_id: currentUserId,
+          content: params.content.trim(),
+          audio_url: audioUrl ?? null,
+          audio_duration: params.audioDuration ?? null,
+          image_url: firstImage?.dataUrl ?? null,
+          file_url: firstFile?.dataUrl ?? null,
+          file_name: firstFile?.name ?? firstImage?.name ?? null,
+        },
+        {
+          room_id: params.roomId,
+          sender_id: currentUserId,
+          content: encodedContent,
+        },
+        {
+          room_id: params.roomId,
+          sender_id: currentUserId,
+          text: encodedContent,
+        },
+      ];
+
+      let lastErr = 'Не удалось отправить сообщение.';
+      for (const payload of payloads) {
+        const { data, error } = await supabase
+          .from('messages')
+          .insert(payload)
+          .select('*')
+          .single();
+
+        if (!error && data) {
+          const inserted = data as Record<string, unknown>;
+          setRawMessages((prev) => {
+            if (prev.some((m) => String(m.id) === String(inserted.id))) return prev;
+            return [...prev, inserted];
+          });
+          return {};
+        }
+        if (error) {
+          lastErr = error.message;
+          if (!isSchemaColumnError(error)) {
+            return { error: error.message };
+          }
+        }
+      }
+
+      return { error: lastErr };
+    },
+    [currentUserId]
+  );
+
+  const updateProfile = useCallback(
+    async (patch: Partial<UserProfile>): Promise<{ error?: string }> => {
+      if (patch.monthlyGoal !== undefined) {
+        setWorkspace((prev) => ({
+          ...prev,
+          monthlyGoal: Math.max(50000, Math.round(patch.monthlyGoal!)),
+        }));
+      }
+
+      if (!currentUserId) return {};
+
+      const nextName = (patch.name ?? profile.name).trim();
+      const nextUsername = normalizeUsername(patch.username ?? profile.username) || profile.username;
+      const nextCity = (patch.city ?? profile.city).trim();
+      const nextRole = (patch.senderRole ?? profile.senderRole).trim();
+      const nextPortfolio = patch.portfolioUrl !== undefined ? patch.portfolioUrl.trim() : profile.portfolioUrl;
+      const nextAvatar = patch.avatarUrl !== undefined ? patch.avatarUrl.trim() : profile.avatarUrl;
+      const nextBio = patch.bio !== undefined ? patch.bio.trim() : profile.bio;
+
+      const res = await upsertProfileResilient({
+        id: currentUserId,
+        username: nextUsername,
+        name: nextName,
+        city: nextCity,
+        specialization: nextRole,
+        avatarUrl: nextAvatar,
+        portfolioUrl: nextPortfolio,
+        bio: nextBio,
+        level: rankInfo.level,
+      });
+
+      if (!res.error) {
+        setRawProfiles((prev) => {
+          const updatedRow: Record<string, unknown> = {
+            ...(prev.find((p) => String(p.id) === currentUserId) ?? {}),
+            id: currentUserId,
+            username: nextUsername,
+            name: nextName,
+            full_name: nextName,
+            city: nextCity,
+            specialization: nextRole,
+            role: nextRole,
+            avatar_url: nextAvatar || null,
+            portfolio_url: nextPortfolio || null,
+            bio: nextBio || null,
+            level: rankInfo.level,
+          };
+          if (prev.some((p) => String(p.id) === currentUserId)) {
+            return prev.map((p) => (String(p.id) === currentUserId ? updatedRow : p));
+          }
+          return [updatedRow, ...prev];
+        });
+      }
+
+      return res;
+    },
+    [currentUserId, profile, rankInfo.level]
+  );
+
+  // 6. Local workspace actions (favorites, CRM deals, custom scripts, AI support, pins)
   const toggleFavorite = useCallback((businessId: string) => {
-    setState((prev) => {
+    setWorkspace((prev) => {
       const exists = prev.favorites.includes(businessId);
       return {
         ...prev,
@@ -249,33 +1091,33 @@ export function useVesperStore() {
   }, []);
 
   const addFavorite = useCallback((businessId: string) => {
-    setState((prev) => {
+    setWorkspace((prev) => {
       if (prev.favorites.includes(businessId)) return prev;
-      return {
-        ...prev,
-        favorites: [businessId, ...prev.favorites],
-      };
+      return { ...prev, favorites: [businessId, ...prev.favorites] };
     });
   }, []);
 
   const upsertDealFromBusiness = useCallback(
-    (business: Business, stage: DealStage, note?: string) => {
-      setState((prev) => {
+    (business: Business, stage: DealStage = 'contacted', note?: string) => {
+      setWorkspace((prev) => {
         const existing = prev.deals[business.id];
         return {
           ...prev,
           deals: {
             ...prev.deals,
             [business.id]: {
-              ...existing,
               businessId: business.id,
-              clientName: existing?.clientName || business.name,
-              city: existing?.city || business.city,
-              nicheLabel: existing?.nicheLabel || business.nicheLabel,
-              stage,
+              clientName: existing?.clientName ?? business.name,
+              city: existing?.city ?? business.city,
+              nicheLabel: existing?.nicheLabel ?? business.nicheLabel,
+              stage: existing ? existing.stage : stage,
               amount: existing?.amount ?? business.estimatedCheckNumber,
               updatedAt: new Date().toISOString(),
-              note: note !== undefined ? note : existing?.note,
+              note: note ?? existing?.note ?? business.recommendedFormat,
+              liveUrl: existing?.liveUrl,
+              completedAt: existing?.completedAt,
+              durationDays: existing?.durationDays,
+              xpAwarded: existing?.xpAwarded,
             },
           },
         };
@@ -285,7 +1127,7 @@ export function useVesperStore() {
   );
 
   const updateDealStage = useCallback((businessId: string, stage: DealStage) => {
-    setState((prev) => {
+    setWorkspace((prev) => {
       const existing = prev.deals[businessId];
       if (!existing) return prev;
       return {
@@ -303,7 +1145,7 @@ export function useVesperStore() {
   }, []);
 
   const updateDealAmount = useCallback((businessId: string, amount: number) => {
-    setState((prev) => {
+    setWorkspace((prev) => {
       const existing = prev.deals[businessId];
       if (!existing) return prev;
       return {
@@ -331,9 +1173,9 @@ export function useVesperStore() {
       durationDays?: number;
       note?: string;
     }) => {
-      setState((prev) => {
+      const now = new Date().toISOString();
+      setWorkspace((prev) => {
         const existing = prev.deals[params.businessId];
-        const now = new Date().toISOString();
         return {
           ...prev,
           deals: {
@@ -356,12 +1198,24 @@ export function useVesperStore() {
           },
         };
       });
+
+      // Also publish directly into Supabase public.cases
+      void publishCase({
+        clientName: params.clientName,
+        city: params.city,
+        nicheLabel: params.nicheLabel,
+        format: params.note || 'Разработка и запуск сайта',
+        duration: `${params.durationDays ?? 14} дней`,
+        checkAmount: params.amount,
+        resultMetric: 'Подтверждённый запуск на домене клиента',
+        liveUrl: params.liveUrl,
+      });
     },
-    []
+    [publishCase]
   );
 
   const removeDeal = useCallback((businessId: string) => {
-    setState((prev) => {
+    setWorkspace((prev) => {
       const next = { ...prev.deals };
       delete next[businessId];
       return { ...prev, deals: next };
@@ -377,7 +1231,7 @@ export function useVesperStore() {
         body: body.trim(),
         createdAt: new Date().toISOString(),
       };
-      setState((prev) => ({
+      setWorkspace((prev) => ({
         ...prev,
         customScripts: [item, ...prev.customScripts],
       }));
@@ -386,114 +1240,74 @@ export function useVesperStore() {
   );
 
   const deleteCustomScript = useCallback((id: string) => {
-    setState((prev) => ({
+    setWorkspace((prev) => ({
       ...prev,
       customScripts: prev.customScripts.filter((s) => s.id !== id),
     }));
   }, []);
 
   const markAllNewsRead = useCallback((ids: string[]) => {
-    setState((prev) => ({
+    setWorkspace((prev) => ({
       ...prev,
       readNewsIds: Array.from(new Set([...prev.readNewsIds, ...ids])),
     }));
   }, []);
 
   const appendSupportMessage = useCallback((msg: SupportMessage) => {
-    setState((prev) => ({
+    setWorkspace((prev) => ({
       ...prev,
       supportMessages: [...prev.supportMessages, msg].slice(-40),
     }));
   }, []);
 
   const clearSupportMessages = useCallback(() => {
-    setState((prev) => ({
+    setWorkspace((prev) => ({
       ...prev,
-      supportMessages: DEFAULT_STATE.supportMessages,
+      supportMessages: [DEFAULT_SUPPORT_MESSAGE],
     }));
   }, []);
 
-  const appendCommunityMessage = useCallback((msg: CommunityMessage) => {
-    setState((prev) => ({
-      ...prev,
-      communityMessages: [...prev.communityMessages, msg].slice(-60),
-    }));
-  }, []);
-
-  const toggleFriend = useCallback((username: string) => {
-    setState((prev) => {
-      const exists = prev.friendUsernames.includes(username);
+  const togglePinRoom = useCallback((roomId: string) => {
+    setWorkspace((prev) => {
+      const exists = prev.pinnedRoomIds.includes(roomId);
       return {
         ...prev,
-        friendUsernames: exists
-          ? prev.friendUsernames.filter((u) => u !== username)
-          : [username, ...prev.friendUsernames],
+        pinnedRoomIds: exists
+          ? prev.pinnedRoomIds.filter((id) => id !== roomId)
+          : [roomId, ...prev.pinnedRoomIds],
       };
     });
-  }, []);
-
-  const appendDirectMessage = useCallback((peerUsername: string, msg: DirectMessage) => {
-    setState((prev) => {
-      const existing = prev.directThreads[peerUsername] ?? [];
-      return {
-        ...prev,
-        directThreads: {
-          ...prev.directThreads,
-          [peerUsername]: [...existing, msg].slice(-60),
-        },
-      };
-    });
-  }, []);
-
-  const addUserArticle = useCallback(
-    (params: { title: string; tag: ArticleTag; body: string }) => {
-      setState((prev) => {
-        const words = params.body.trim().split(/\s+/).filter(Boolean).length;
-        const readMinutes = Math.max(1, Math.round(words / 160));
-        const newArticle: Article = {
-          id: `art-u-${Date.now()}`,
-          title: params.title.trim(),
-          tag: params.tag,
-          body: params.body.trim(),
-          authorUsername: prev.profile.username,
-          authorName: prev.profile.name,
-          authorRole: `${prev.profile.senderRole} · ${prev.profile.city}`,
-          createdAt: new Date().toISOString(),
-          readMinutes,
-          isUserArticle: true,
-        };
-        return {
-          ...prev,
-          userArticles: [newArticle, ...prev.userArticles],
-        };
-      });
-    },
-    []
-  );
-
-  const updateProfile = useCallback((patch: Partial<UserProfile>) => {
-    setState((prev) => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        ...patch,
-      },
-    }));
   }, []);
 
   return {
-    profile: state.profile,
-    favorites: state.favorites,
-    deals: state.deals,
-    customScripts: state.customScripts,
-    readNewsIds: state.readNewsIds,
-    supportMessages: state.supportMessages,
-    communityMessages: state.communityMessages,
-    friendUsernames: state.friendUsernames,
-    directThreads: state.directThreads,
-    rankInfo,
+    session,
+    authLoading,
+    dataLoading,
+    profile,
+    companies,
+    platformUsers,
+    friendIds,
+    friendUsernames,
     allCases,
     allArticles,
+    roomMessages,
+    pinnedRoomIds: workspace.pinnedRoomIds,
+    favorites: workspace.favorites,
+    deals: workspace.deals,
+    customScripts: workspace.customScripts,
+    readNewsIds: workspace.readNewsIds,
+    supportMessages: workspace.supportMessages,
+    rankInfo,
+    signInWithEmail,
+    signUpWithEmail,
+    signInWithOAuth,
+    signOut,
+    refreshCloudData: () => refreshCloudData(session),
+    toggleFriend,
+    publishArticle,
+    publishCase,
+    sendRoomMessage,
+    updateProfile,
     toggleFavorite,
     addFavorite,
     upsertDealFromBusiness,
@@ -506,10 +1320,6 @@ export function useVesperStore() {
     markAllNewsRead,
     appendSupportMessage,
     clearSupportMessages,
-    appendCommunityMessage,
-    toggleFriend,
-    appendDirectMessage,
-    addUserArticle,
-    updateProfile,
+    togglePinRoom,
   };
 }

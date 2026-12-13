@@ -428,17 +428,21 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
               animate={{ opacity: 1, scale: 1 }}
               className="w-full rounded-[28px] border border-white/[0.1] bg-[#0B0B0F]/85 p-10 text-center shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
             >
-              <h2 className="font-display text-[22px] font-bold text-white">
-                {queue.length === 0
-                  ? `По городу «${trimmedCity}» пока нет компаний в потоке`
-                  : !trimmedCity
-                    ? `Вы просмотрели все ${queue.length} компаний`
-                    : `По запросу «${trimmedCity}» просмотрены все ${queue.length} компаний`}
+              <h2 className="font-display text-[21px] font-bold text-white">
+                {businesses.length === 0
+                  ? 'База компаний ожидает синхронизации парсера'
+                  : queue.length === 0
+                    ? `По городу «${trimmedCity}» пока нет компаний в потоке`
+                    : !trimmedCity
+                      ? `Вы просмотрели все ${queue.length} компаний`
+                      : `По запросу «${trimmedCity}» просмотрены все ${queue.length} компаний`}
               </h2>
               <p className="mt-2 text-[14px] text-neutral-400">
-                {queue.length === 0
-                  ? 'Попробуйте ввести другой город РФ или сбросьте фильтр, чтобы открыть всю базу.'
-                  : 'Введите другой город сверху, перезапустите поток или перейдите к сохранённым компаниям в «Профиле».'}
+                {businesses.length === 0
+                  ? 'Как только парсер добавит свежие локальные компании в облачную базу, они сразу появятся в ленте «Волна».'
+                  : queue.length === 0
+                    ? 'Попробуйте ввести другой город РФ или сбросьте фильтр, чтобы открыть всю базу.'
+                    : 'Введите другой город сверху, перезапустите поток или перейдите к сохранённым компаниям в «Профиле».'}
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                 {queue.length > 0 && (
@@ -451,7 +455,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                     Начать заново
                   </button>
                 )}
-                {trimmedCity && (
+                {trimmedCity && businesses.length > 0 && (
                   <button
                     type="button"
                     onClick={handleResetCity}

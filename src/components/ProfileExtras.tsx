@@ -425,7 +425,7 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
             type="text"
             value={clientName}
             onChange={(e) => setClientName(e.target.value)}
-            placeholder="Например, Kuzov Lab Детейлинг"
+            placeholder="Например, название компании клиента"
             className="mt-2 h-10 w-full rounded-xl border border-white/[0.1] bg-black/50 px-3.5 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
           />
         </div>

@@ -313,6 +313,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
             {matchedUsers.map((user) => {
+              const isSelf = user.id === profile.id;
               const isFriend = friendUsernames.includes(user.username);
               return (
                 <article
@@ -321,13 +322,16 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   className="vesper-glass vesper-glass-hover flex cursor-pointer flex-col justify-between rounded-2xl p-4"
                 >
                   <div className="flex items-start gap-3">
-                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.05] font-display text-[13px] font-semibold text-white">
-                      {getInitials(user.name)}
-                      {user.online && (
-                        <span
-                          aria-label="В сети"
-                          className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#070709]"
+                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.1] bg-white/[0.05] font-display text-[13px] font-semibold text-white">
+                      {user.avatarUrl ? (
+                        <img
+                          src={user.avatarUrl}
+                          alt={user.name}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
                         />
+                      ) : (
+                        getInitials(user.name)
                       )}
                     </div>
 
@@ -347,7 +351,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           {user.city}
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span>{user.rankTitle}</span>
+                        <span className="truncate">{user.role}</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums text-neutral-400">
                           {user.casesCount} кейсов
@@ -356,48 +360,48 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     </div>
                   </div>
 
-                  <div
-                    className="mt-4 flex items-center gap-2 border-t border-white/[0.06] pt-3"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onToggleFriend(user.username);
-                        onNotify(
+                  {!isSelf ? (
+                    <div
+                      className="mt-4 flex items-center gap-2 border-t border-white/[0.06] pt-3"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onToggleFriend(user.username)}
+                        className={`inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[12px] font-medium transition-colors active:scale-[0.98] ${
                           isFriend
-                            ? `@${user.username} удалён из друзей`
-                            : `@${user.username} добавлен в друзья`
-                        );
-                      }}
-                      className={`inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[12px] font-medium transition-colors active:scale-[0.98] ${
-                        isFriend
-                          ? 'border-white/[0.14] bg-white/[0.08] text-white hover:bg-white/[0.12]'
-                          : 'border-white/[0.08] bg-white/[0.04] text-neutral-200 hover:border-white/[0.18] hover:bg-white/[0.09] hover:text-white'
-                      }`}
-                    >
-                      {isFriend ? (
-                        <>
-                          <UserCheck className="h-3.5 w-3.5" />
-                          В друзьях
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus className="h-3.5 w-3.5" />
-                          Добавить в друзья
-                        </>
-                      )}
-                    </button>
+                            ? 'border-white/[0.14] bg-white/[0.08] text-white hover:bg-white/[0.12]'
+                            : 'border-white/[0.08] bg-white/[0.04] text-neutral-200 hover:border-white/[0.18] hover:bg-white/[0.09] hover:text-white'
+                        }`}
+                      >
+                        {isFriend ? (
+                          <>
+                            <UserCheck className="h-3.5 w-3.5" />
+                            В друзьях
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="h-3.5 w-3.5" />
+                            Добавить в друзья
+                          </>
+                        )}
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onMessageUser(user.username)}
-                      className="inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 text-[12px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-                    >
-                      <MessageSquare className="h-3.5 w-3.5" />
-                      Написать в чат
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => onMessageUser(user.username)}
+                        className="inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 text-[12px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        Написать в чат
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-[12px] text-neutral-500">
+                      <span>Ваш профиль</span>
+                      <span className="text-neutral-300">Открыть →</span>
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -406,12 +410,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       )}
 
       {/* Results Meta Line */}
-      {(!isAtMentionQuery || results.length > 0) && (
+      {(!isAtMentionQuery || results.length > 0) && businesses.length > 0 && (
         <div className="mt-7 flex items-center justify-between border-b border-white/[0.06] pb-3 text-[12.5px] text-neutral-400">
           <span>
             {trimmedQuery
               ? `Компании по запросу «${trimmedQuery}» · ${results.length}`
-              : `Приоритетная выдача по 12 городам РФ · ${results.length} компаний`}
+              : `Компании из облачной базы · ${results.length}`}
           </span>
           <span className="hidden sm:inline text-neutral-500">
             Сортировка: по приоритету сделки
@@ -419,14 +423,26 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
         </div>
       )}
 
-      {/* Main 55% / 45% Split Workspace */}
-      {totalMatches === 0 ? (
+      {/* Main 55% / 45% Split Workspace or Clean Empty States */}
+      {!isAtMentionQuery && businesses.length === 0 ? (
+        <div className="vesper-glass mt-10 flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.04] text-neutral-300">
+            <Briefcase className="h-5 w-5" />
+          </div>
+          <p className="mt-4 font-display text-[17.5px] font-semibold text-white">
+            База компаний ожидает синхронизации парсера
+          </p>
+          <p className="mt-1.5 max-w-md text-[13.5px] leading-relaxed text-neutral-400">
+            Как только парсер загрузит компании в облачную таблицу, они автоматически появятся здесь с разбором и быстрым переходом в мессенджеры. Поиск участников по @username уже работает.
+          </p>
+        </div>
+      ) : totalMatches === 0 ? (
         <div className="vesper-glass mt-10 flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
           <p className="font-display text-[17px] font-semibold text-white">
             По запросу «{trimmedQuery}» ничего не найдено
           </p>
           <p className="mt-1.5 max-w-md text-[13.5px] text-neutral-400">
-            Введите город, нишу компании или имя участника через @username (например, @alina_ui или @max_dev).
+            Введите город, нишу компании или найдите участника платформы по @username (или введите «@», чтобы увидеть зарегистрированных пользователей).
           </p>
           <button
             type="button"

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   BarChart3,
@@ -14,6 +14,7 @@ import {
   IdCard,
   Link2,
   Loader2,
+  LogOut,
   MapPin,
   Plus,
   Settings,
@@ -68,11 +69,10 @@ interface ProfileViewProps {
   onRemoveDeal: (businessId: string) => void;
   onAddCustomScript: (title: string, category: 'outreach' | 'objection', body: string) => void;
   onDeleteCustomScript: (id: string) => void;
-  onUpdateProfile: (patch: Partial<UserProfile>) => void;
+  onUpdateProfile: (patch: Partial<UserProfile>) => void | Promise<{ error?: string }>;
+  onSignOut: () => void;
   onNotify: (message: string) => void;
 }
-
-const DEFAULT_AVATAR = '/src/assets/images/vesper_user_avatar_1797088028531.jpg';
 
 const DEAL_STAGES: { id: DealStage; label: string }[] = [
   { id: 'contacted', label: 'Написал' },
@@ -97,6 +97,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onAddCustomScript,
   onDeleteCustomScript,
   onUpdateProfile,
+  onSignOut,
   onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<ProfileTab>('deals');
@@ -131,6 +132,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [formPortfolio, setFormPortfolio] = useState(profile.portfolioUrl);
   const [formAvatar, setFormAvatar] = useState(profile.avatarUrl);
   const [savedNotice, setSavedNotice] = useState(false);
+
+  useEffect(() => {
+    setFormName(profile.name);
+    setFormUsername(profile.username);
+    setFormCity(profile.city);
+    setFormRole(profile.senderRole);
+    setFormPortfolio(profile.portfolioUrl);
+    setFormAvatar(profile.avatarUrl);
+  }, [
+    profile.name,
+    profile.username,
+    profile.city,
+    profile.senderRole,
+    profile.portfolioUrl,
+    profile.avatarUrl,
+  ]);
 
   const businessMap = useMemo(() => {
     const map = new Map<string, Business>();
@@ -245,18 +262,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     onNotify('Скрипт сохранён');
   };
 
-  const handleSaveSettings = (e: React.FormEvent) => {
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateProfile({
-      name: formName.trim() || 'Алексей Морозов',
-      username: formUsername.trim().replace(/^@/, '') || 'alex_vesper',
-      city: formCity.trim() || 'Москва',
-      senderRole: formRole.trim() || 'веб-разработчик',
+    const res = await onUpdateProfile({
+      name: formName.trim() || profile.name,
+      username:
+        formUsername
+          .trim()
+          .replace(/^@/, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9_]/g, '') || profile.username,
+      city: formCity.trim() || profile.city,
+      senderRole: formRole.trim() || profile.senderRole,
       portfolioUrl: formPortfolio.trim(),
-      avatarUrl: formAvatar.trim() || DEFAULT_AVATAR,
+      avatarUrl: formAvatar.trim(),
     });
+    if (res && res.error) {
+      onNotify(res.error);
+      return;
+    }
     setSavedNotice(true);
-    onNotify('Настройки профиля обновлены');
+    onNotify('Настройки профиля сохранены в облаке');
     window.setTimeout(() => setSavedNotice(false), 1800);
   };
 
@@ -297,15 +323,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="absolute inset-0 flex items-center justify-center font-display text-[20px] font-bold text-white">
                 {initials || 'V'}
               </div>
-              <img
-                src={profile.avatarUrl}
-                alt={profile.name}
-                referrerPolicy="no-referrer"
-                className="relative z-10 h-full w-full object-cover"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).style.display = 'none';
-                }}
-              />
+              {profile.avatarUrl && (
+                <img
+                  src={profile.avatarUrl}
+                  alt={profile.name}
+                  referrerPolicy="no-referrer"
+                  className="relative z-10 h-full w-full object-cover"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = 'none';
+                  }}
+                />
+              )}
             </div>
 
             <div>
@@ -331,6 +359,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </span>
                 <span>{profile.joinedLabel}</span>
               </div>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[12px] font-medium text-neutral-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Выйти из аккаунта
+              </button>
             </div>
           </div>
 
@@ -1081,42 +1117,56 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="sm:col-span-2">
                 <div className="flex items-center justify-between">
                   <label className="block text-[12px] font-medium text-neutral-400">
-                    Аватар (URL изображения или GIF)
+                    Аватар (URL изображения, опционально)
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setFormAvatar(DEFAULT_AVATAR)}
-                    className="text-[12px] text-neutral-300 hover:text-white"
-                  >
-                    Стандартная
-                  </button>
+                  {formAvatar && (
+                    <button
+                      type="button"
+                      onClick={() => setFormAvatar('')}
+                      className="text-[12px] text-neutral-400 hover:text-white"
+                    >
+                      Убрать фото
+                    </button>
+                  )}
                 </div>
                 <input
                   type="text"
                   value={formAvatar}
                   onChange={(e) => setFormAvatar(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.1] bg-black/50 px-3.5 font-mono text-[12.5px] text-white focus:border-white/30 focus:outline-none"
+                  placeholder="https://..."
+                  className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.1] bg-black/50 px-3.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="mt-5 flex items-center gap-3">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-5">
+              <div className="flex items-center gap-3">
+                <button
+                  type="submit"
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-5 text-[13.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                >
+                  {savedNotice ? (
+                    <>
+                      <Check className="h-4 w-4" />
+                      Сохранено
+                    </>
+                  ) : (
+                    'Сохранить настройки'
+                  )}
+                </button>
+                <span className="text-[12px] text-neutral-500">
+                  Синхронизируется с облачным профилем
+                </span>
+              </div>
+
               <button
-                type="submit"
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-5 text-[13.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 text-[13px] font-medium text-neutral-300 transition-colors hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98]"
               >
-                {savedNotice ? (
-                  <>
-                    <Check className="h-4 w-4" />
-                    Сохранено
-                  </>
-                ) : (
-                  'Сохранить настройки'
-                )}
+                <LogOut className="h-4 w-4" />
+                Выйти из аккаунта
               </button>
-              <span className="text-[12px] text-neutral-500">
-                Сохраняется локально в браузере
-              </span>
             </div>
           </form>
         )}

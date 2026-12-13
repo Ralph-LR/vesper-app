@@ -95,6 +95,7 @@ export interface CustomScript {
 
 export interface CaseStudy {
   id: string;
+  authorId?: string;
   clientName: string;
   city: string;
   nicheLabel: string;
@@ -114,9 +115,13 @@ export type ArticleTag = 'Продажи' | 'Дизайн' | 'Разработк
 
 export interface Article {
   id: string;
+  authorId?: string;
   title: string;
   tag: ArticleTag;
   body: string;
+  imageUrl?: string;
+  fileUrl?: string;
+  fileName?: string;
   authorUsername: string;
   authorName: string;
   authorRole: string;
@@ -148,30 +153,31 @@ export interface SupportMessage {
   text: string;
   createdAt: string;
   attachments?: SupportAttachment[];
+  audioUrl?: string;
+  audioDuration?: number;
 }
 
-export interface CommunityMessage {
+export interface RealtimeChatMessage {
   id: string;
-  authorUsername: string;
-  authorName: string;
-  authorRole: string;
-  authorCity: string;
-  authorLevel: number;
-  isCurrentUser?: boolean;
-  text: string;
-  createdAt: string;
-  attachments?: SupportAttachment[];
-}
-
-export interface DirectMessage {
-  id: string;
+  roomId: string;
+  senderId: string;
   senderUsername: string;
-  text: string;
+  senderName: string;
+  senderRole: string;
+  senderCity: string;
+  senderLevel: number;
+  senderAvatarUrl?: string;
+  isCurrentUser?: boolean;
+  content: string;
   createdAt: string;
   attachments?: SupportAttachment[];
+  audioUrl?: string;
+  audioDuration?: number;
 }
 
 export interface UserProfile {
+  id: string;
+  email?: string;
   name: string;
   username: string;
   city: string;
@@ -179,5 +185,6 @@ export interface UserProfile {
   joinedLabel: string;
   senderRole: string;
   portfolioUrl: string;
+  bio?: string;
   monthlyGoal?: number;
 }

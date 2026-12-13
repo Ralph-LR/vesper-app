@@ -1,11 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Clock, PenSquare, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Clock,
+  Download,
+  FileText,
+  ImagePlus,
+  Loader2,
+  Paperclip,
+  PenSquare,
+  X,
+} from 'lucide-react';
 import { Article, ArticleTag } from '../types';
+import { safeMediaUrl } from '../lib/supabase';
 
 interface ArticlesViewProps {
   articles: Article[];
-  onPublishArticle: (params: { title: string; tag: ArticleTag; body: string }) => void;
+  onPublishArticle: (params: {
+    title: string;
+    tag: ArticleTag;
+    body: string;
+    imageFile?: File | null;
+    attachmentFile?: File | null;
+  }) => Promise<{ error?: string }>;
   onOpenUserProfile: (username: string) => void;
   onNotify: (message: string) => void;
 }
@@ -23,6 +41,12 @@ function formatDate(iso: string): string {
   }
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
 export const ArticlesView: React.FC<ArticlesViewProps> = ({
   articles,
   onPublishArticle,
@@ -36,7 +60,14 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
   const [title, setTitle] = useState('');
   const [tag, setTag] = useState<ArticleTag>('Продажи');
   const [body, setBody] = useState('');
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
 
   const visibleArticles = useMemo(() => {
     if (selectedTag === 'Все') return articles;
@@ -48,7 +79,44 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
     [articles, readingId]
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const resetEditor = () => {
+    setTitle('');
+    setTag('Продажи');
+    setBody('');
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setImagePreviewUrl(null);
+    setImageFile(null);
+    setAttachmentFile(null);
+    setFormError(null);
+  };
+
+  const handleSelectImage = (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFormError('Для обложки выберите изображение (PNG, JPG или WebP).');
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setFormError('Размер обложки не должен превышать 3 МБ.');
+      return;
+    }
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setImageFile(file);
+    setImagePreviewUrl(URL.createObjectURL(file));
+    setFormError(null);
+  };
+
+  const handleSelectAttachment = (file: File | null) => {
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) {
+      setFormError('Размер прикреплённого файла не должен превышать 3 МБ.');
+      return;
+    }
+    setAttachmentFile(file);
+    setFormError(null);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (title.trim().length < 5) {
       setFormError('Добавьте заголовок статьи (от 5 символов).');
@@ -59,76 +127,136 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
       return;
     }
 
-    onPublishArticle({ title, tag, body });
-    setTitle('');
-    setBody('');
-    setTag('Продажи');
+    setSubmitting(true);
     setFormError(null);
+    const res = await onPublishArticle({
+      title: title.trim(),
+      tag,
+      body: body.trim(),
+      imageFile,
+      attachmentFile,
+    });
+    setSubmitting(false);
+
+    if (res.error) {
+      setFormError(res.error);
+      return;
+    }
+
+    resetEditor();
     setEditorOpen(false);
     setSelectedTag('Все');
-    onNotify('Статья опубликована в ленте');
+    onNotify('Статья опубликована в ленте Vesper');
   };
 
+  // Full Article Reading View
   if (activeArticle) {
+    const paragraphs = activeArticle.body
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const safeCover = safeMediaUrl(activeArticle.imageUrl);
+    const safeFile = safeMediaUrl(activeArticle.fileUrl);
+
     return (
-      <div className="mx-auto max-w-[820px] px-4 pb-16 pt-8 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-[820px] px-4 pb-20 pt-8 sm:px-6">
         <button
           type="button"
           onClick={() => setReadingId(null)}
-          className="inline-flex items-center gap-1.5 text-[13px] text-neutral-400 transition-colors hover:text-white"
+          className="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2 text-[13px] font-medium text-neutral-300 transition-colors hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white active:scale-[0.98]"
         >
           <ArrowLeft className="h-4 w-4" />
           Все статьи
         </button>
 
-        <article className="vesper-glass mt-5 rounded-3xl p-6 sm:p-9">
-          <div className="flex flex-wrap items-center gap-2.5 text-[12px] text-neutral-400">
-            <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-medium text-neutral-200">
-              {activeArticle.tag}
-            </span>
-            <span className="inline-flex items-center gap-1 font-mono text-neutral-500">
-              <Clock className="h-3.5 w-3.5" />
-              {activeArticle.readMinutes} мин
-            </span>
-            <span aria-hidden="true" className="text-neutral-600">
-              ·
-            </span>
-            <span>{formatDate(activeArticle.createdAt)}</span>
-          </div>
-
-          <h1 className="mt-4 font-display text-[24px] font-bold leading-snug tracking-[-0.02em] text-white sm:text-[30px]">
-            {activeArticle.title}
-          </h1>
-
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-y border-white/[0.06] py-3.5 text-[13px]">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onOpenUserProfile(activeArticle.authorUsername)}
-                className="font-medium text-white hover:underline"
-              >
-                {activeArticle.authorName}
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenUserProfile(activeArticle.authorUsername)}
-                className="font-mono text-[12px] text-neutral-400 hover:text-white"
-              >
-                @{activeArticle.authorUsername}
-              </button>
-              <span aria-hidden="true" className="text-neutral-600">
-                ·
-              </span>
-              <span className="text-neutral-500">{activeArticle.authorRole}</span>
+        <article className="vesper-glass mt-5 overflow-hidden rounded-3xl">
+          {safeCover && (
+            <div className="aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-black/50">
+              <img
+                src={safeCover}
+                alt={activeArticle.title}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
             </div>
-          </div>
+          )}
 
-          <div className="mt-6 space-y-4 text-[15px] leading-[1.75] text-neutral-200">
-            {activeArticle.body.split('\n\n').map((paragraph, idx) => (
-              <p key={idx} className="whitespace-pre-line">
-                {paragraph}
-              </p>
-            ))}
+          <div className="p-6 sm:p-9">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-neutral-400">
+              <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-medium text-neutral-200">
+                {activeArticle.tag}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{formatDate(activeArticle.createdAt)}</span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1 font-mono">
+                <Clock className="h-3 w-3" />
+                {activeArticle.readMinutes} мин
+              </span>
+            </div>
+
+            <h1 className="mt-4 font-display text-[24px] font-bold leading-snug tracking-[-0.02em] text-white sm:text-[30px]">
+              {activeArticle.title}
+            </h1>
+
+            <div className="mt-5 flex items-center justify-between gap-3 border-y border-white/[0.06] py-3.5">
+              <div className="flex items-center gap-2.5 text-[13px]">
+                <span className="text-neutral-500">Автор:</span>
+                <button
+                  type="button"
+                  onClick={() => onOpenUserProfile(activeArticle.authorUsername)}
+                  className="font-medium text-white transition-colors hover:underline"
+                >
+                  {activeArticle.authorName}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenUserProfile(activeArticle.authorUsername)}
+                  className="font-mono text-[12px] text-neutral-400 transition-colors hover:text-white"
+                >
+                  @{activeArticle.authorUsername}
+                </button>
+              </div>
+              <span className="hidden text-[12px] text-neutral-500 sm:inline">
+                {activeArticle.authorRole}
+              </span>
+            </div>
+
+            <div className="mt-6 space-y-4 text-[15px] leading-[1.75] text-neutral-200">
+              {paragraphs.map((para, idx) => (
+                <p key={idx} className="whitespace-pre-line">
+                  {para}
+                </p>
+              ))}
+            </div>
+
+            {safeFile && (
+              <div className="mt-7 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-4 py-3.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.05] text-neutral-200">
+                    <FileText className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-[13.5px] font-medium text-white">
+                      {activeArticle.fileName || 'Прикреплённый материал'}
+                    </p>
+                    <p className="text-[11.5px] text-neutral-500">
+                      Чек-лист / шаблон к статье
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={safeFile}
+                  download={activeArticle.fileName || 'material'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-[12.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Скачать файл
+                </a>
+              </div>
+            )}
           </div>
         </article>
       </div>
@@ -136,7 +264,7 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
   }
 
   return (
-    <div className="mx-auto max-w-[1100px] px-4 pb-16 pt-8 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-[1120px] px-4 pb-16 pt-8 sm:px-6 lg:px-8">
       {/* Header */}
       <div className="flex flex-col justify-between gap-4 border-b border-white/[0.06] pb-6 sm:flex-row sm:items-end">
         <div>
@@ -144,25 +272,22 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
             Статьи
           </h1>
           <p className="mt-1 text-[14px] text-neutral-400">
-            Гайды, разборы сделок и практические заметки участников Vesper.
+            База знаний и разборы участников Vesper — гайды, чек-листы, шаблоны смет и кейсы продаж.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => {
-            setEditorOpen(true);
-            setFormError(null);
-          }}
-          className="inline-flex h-9.5 items-center gap-2 self-start rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] sm:self-auto"
+          onClick={() => setEditorOpen(true)}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
         >
           <PenSquare className="h-4 w-4" />
           Написать статью
         </button>
       </div>
 
-      {/* Tag Filter Bar */}
-      <div className="no-scrollbar mt-5 flex items-center gap-1.5 overflow-x-auto pb-1">
+      {/* Tag Filters */}
+      <div className="mt-5 flex flex-wrap items-center gap-1.5">
         {(['Все', ...ARTICLE_TAGS] as const).map((t) => {
           const active = selectedTag === t;
           return (
@@ -170,10 +295,10 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
               key={t}
               type="button"
               onClick={() => setSelectedTag(t)}
-              className={`rounded-xl border px-3 py-1.5 text-[12.5px] font-medium whitespace-nowrap transition-colors active:scale-[0.98] ${
+              className={`rounded-xl px-3.5 py-1.5 text-[13px] font-medium transition-all active:scale-[0.98] ${
                 active
-                  ? 'border-white/25 bg-white text-black'
-                  : 'border-white/[0.06] bg-white/[0.03] text-neutral-400 hover:border-white/[0.14] hover:text-white'
+                  ? 'bg-white text-black'
+                  : 'border border-white/[0.06] bg-white/[0.025] text-neutral-400 hover:border-white/[0.14] hover:text-white'
               }`}
             >
               {t}
@@ -182,150 +307,193 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
         })}
       </div>
 
-      {/* Articles Feed */}
-      <div className="mt-5 space-y-3">
-        {visibleArticles.map((article) => (
-          <article
-            key={article.id}
-            onClick={() => setReadingId(article.id)}
-            className="vesper-glass vesper-glass-hover group cursor-pointer rounded-2xl p-5 sm:p-6"
+      {/* Articles Feed or Clean Empty State */}
+      {visibleArticles.length === 0 ? (
+        <div className="vesper-glass mt-8 flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.04] text-neutral-300">
+            <BookOpen className="h-5 w-5" />
+          </div>
+          <p className="mt-4 font-display text-[17.5px] font-semibold text-white">
+            {articles.length === 0
+              ? 'В базе знаний пока нет статей'
+              : `По тегу «${selectedTag}» пока нет публикаций`}
+          </p>
+          <p className="mt-1.5 max-w-md text-[13.5px] leading-relaxed text-neutral-400">
+            Поделитесь рабочим гайдом, разбором сделки или прикрепите шаблон договора / сметы для участников платформы.
+          </p>
+          <button
+            type="button"
+            onClick={() => setEditorOpen(true)}
+            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-4.5 py-2.5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-medium text-neutral-200">
-                  {article.tag}
-                </span>
-                {article.isUserArticle && (
-                  <span className="font-mono text-[11px] text-neutral-300">
-                    · ваша публикация
-                  </span>
-                )}
-              </div>
+            <PenSquare className="h-4 w-4" />
+            Написать первую статью
+          </button>
+        </div>
+      ) : (
+        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+          {visibleArticles.map((article) => {
+            const excerpt = article.body.replace(/\s+/g, ' ').trim();
+            const safeCover = safeMediaUrl(article.imageUrl);
+            const safeFile = safeMediaUrl(article.fileUrl);
 
-              <div className="flex items-center gap-2 font-mono text-[11.5px] text-neutral-500">
-                <span>{formatDate(article.createdAt)}</span>
-                <span aria-hidden="true">·</span>
-                <span>{article.readMinutes} мин</span>
-              </div>
-            </div>
-
-            <h2 className="mt-3 font-display text-[18.5px] font-semibold leading-snug tracking-[-0.01em] text-white transition-colors group-hover:text-white">
-              {article.title}
-            </h2>
-
-            <p className="mt-2 line-clamp-2 text-[14px] leading-[1.65] text-neutral-400">
-              {article.body}
-            </p>
-
-            <div
-              className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3.5 text-[12.5px]"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onOpenUserProfile(article.authorUsername)}
-                  className="font-medium text-neutral-200 hover:text-white hover:underline"
-                >
-                  {article.authorName}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenUserProfile(article.authorUsername)}
-                  className="font-mono text-[12px] text-neutral-400 hover:text-white"
-                >
-                  @{article.authorUsername}
-                </button>
-                <span className="hidden sm:inline text-neutral-600">·</span>
-                <span className="hidden sm:inline text-neutral-500">{article.authorRole}</span>
-              </div>
-
-              <button
-                type="button"
+            return (
+              <article
+                key={article.id}
                 onClick={() => setReadingId(article.id)}
-                className="text-[12.5px] font-medium text-neutral-400 transition-colors hover:text-white"
+                className="vesper-glass vesper-glass-hover group flex cursor-pointer flex-col justify-between overflow-hidden rounded-3xl"
               >
-                Читать →
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
+                <div>
+                  {safeCover && (
+                    <div className="aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-black/40">
+                      <img
+                        src={safeCover}
+                        alt={article.title}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+                      />
+                    </div>
+                  )}
 
-      {/* Frosted-Glass Article Editor Modal */}
+                  <div className="p-5 sm:p-6">
+                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-neutral-500">
+                      <span className="rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-medium text-neutral-300">
+                        {article.tag}
+                      </span>
+                      <div className="flex items-center gap-2 font-mono">
+                        <span>{formatDate(article.createdAt)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{article.readMinutes} мин</span>
+                      </div>
+                    </div>
+
+                    <h2 className="mt-3 font-display text-[18px] font-semibold leading-snug tracking-[-0.015em] text-white transition-colors group-hover:text-neutral-100">
+                      {article.title}
+                    </h2>
+
+                    <p className="mt-2.5 line-clamp-3 text-[13.5px] leading-relaxed text-neutral-400">
+                      {excerpt}
+                    </p>
+
+                    {safeFile && (
+                      <div
+                        className="mt-4 inline-flex max-w-full items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[12px] text-neutral-300"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Paperclip className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                        <a
+                          href={safeFile}
+                          download={article.fileName || 'material'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="truncate hover:text-white hover:underline"
+                        >
+                          {article.fileName || 'Скачать вложение'}
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="mx-5 mb-5 flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5 sm:mx-6 sm:mb-6"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onOpenUserProfile(article.authorUsername)}
+                    className="flex min-w-0 items-center gap-1.5 text-left text-[12.5px] text-neutral-400 transition-colors hover:text-white"
+                  >
+                    <span className="truncate font-medium text-neutral-200 hover:underline">
+                      {article.authorName}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11.5px] text-neutral-500">
+                      @{article.authorUsername}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setReadingId(article.id)}
+                    className="shrink-0 text-[12.5px] font-medium text-neutral-300 transition-colors hover:text-white"
+                  >
+                    Читать →
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Article Editor Modal with Cover Image + File Attachment */}
       <AnimatePresence>
         {editorOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Новая статья"
-            className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6"
-          >
+          <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
               onClick={() => setEditorOpen(false)}
               className="fixed inset-0 bg-black/75 backdrop-blur-md"
             />
-
-            <motion.form
-              onSubmit={handleSubmit}
-              initial={{ opacity: 0, scale: 0.96, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Написать статью"
+              initial={{ opacity: 0, y: 12, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.97 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 w-full max-w-[640px] overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0B0F]/95 p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1),0_32px_90px_rgba(0,0,0,0.92)] backdrop-blur-2xl"
+              className="relative z-10 flex max-h-[90vh] w-full max-w-[660px] flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0A0A0D]/95 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_32px_90px_rgba(0,0,0,0.92)] backdrop-blur-2xl"
             >
-              <div className="flex items-center justify-between border-b border-white/[0.06] pb-4">
+              <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-4">
                 <div>
-                  <h2 className="font-display text-[18px] font-semibold text-white">
-                    Новая публикация
+                  <h2 className="font-display text-[17px] font-semibold text-white">
+                    Новая статья
                   </h2>
-                  <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                    Поделитесь разбором сделки, кейсом или рабочим приёмом с участниками Vesper.
+                  <p className="text-[12px] text-neutral-500">
+                    Публикация сохранится в облачной базе и сразу появится в ленте «Статьи»
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditorOpen(false)}
                   aria-label="Закрыть редактор"
-                  className="flex h-8.5 w-8.5 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-neutral-400 hover:bg-white/[0.1] hover:text-white"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-neutral-400 transition-colors hover:bg-white/[0.1] hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="mt-5 space-y-4">
+              <form onSubmit={handleSubmit} className="space-y-4 overflow-y-auto px-6 py-5">
                 <div>
-                  <label className="block text-[12px] font-medium text-neutral-400">
+                  <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
                     Заголовок
                   </label>
                   <input
                     type="text"
                     value={title}
-                    onChange={(e) => {
-                      setTitle(e.target.value);
-                      if (formError) setFormError(null);
-                    }}
-                    placeholder="Например: Как я закрыл 3 лендинга в Казани за две недели"
-                    className="mt-1.5 h-10.5 w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 text-[14px] text-white placeholder:text-neutral-500 focus:border-white/[0.22] focus:outline-none"
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Например: Как мы закрыли клинику на 140 000 ₽ с одного разбора"
+                    className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 text-[14px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-[12px] font-medium text-neutral-400">Тег</label>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
+                    Тег
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
                     {ARTICLE_TAGS.map((t) => (
                       <button
                         key={t}
                         type="button"
                         onClick={() => setTag(t)}
-                        className={`rounded-lg border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                        className={`rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
                           tag === t
-                            ? 'border-white/25 bg-white text-black'
-                            : 'border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:text-white'
+                            ? 'bg-white text-black'
+                            : 'border border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:text-white'
                         }`}
                       >
                         {t}
@@ -335,40 +503,134 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[12px] font-medium text-neutral-400">
+                  <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
                     Текст статьи
                   </label>
                   <textarea
-                    rows={8}
+                    rows={7}
                     value={body}
-                    onChange={(e) => {
-                      setBody(e.target.value);
-                      if (formError) setFormError(null);
-                    }}
-                    placeholder="Опишите задачу клиента, решение, сроки и результат..."
-                    className="mt-1.5 w-full resize-none rounded-xl border border-white/[0.08] bg-black/50 p-3.5 text-[14px] leading-[1.65] text-white placeholder:text-neutral-500 focus:border-white/[0.22] focus:outline-none"
+                    onChange={(e) => setBody(e.target.value)}
+                    placeholder="Поделитесь практическим опытом, структурой оффера, ошибками или рабочими цифрами..."
+                    className="w-full resize-y rounded-2xl border border-white/[0.08] bg-black/50 p-3.5 text-[13.5px] leading-relaxed text-neutral-100 placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
                   />
                 </div>
 
-                {formError && <p className="text-[12.5px] text-rose-400">{formError}</p>}
+                {/* Attachments Row: Cover Image + File (Checklist / Estimate / Contract) */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
+                      Обложка / фото
+                    </label>
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        handleSelectImage(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                    />
+                    {imagePreviewUrl ? (
+                      <div className="relative overflow-hidden rounded-xl border border-white/[0.1]">
+                        <img
+                          src={imagePreviewUrl}
+                          alt="Обложка статьи"
+                          className="h-24 w-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+                            setImagePreviewUrl(null);
+                            setImageFile(null);
+                          }}
+                          className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/80 text-white hover:bg-black"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => imageInputRef.current?.click()}
+                        className="flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/[0.12] bg-white/[0.02] px-3 text-center text-[12px] text-neutral-400 transition-colors hover:border-white/[0.24] hover:bg-white/[0.05] hover:text-white"
+                      >
+                        <ImagePlus className="h-4 w-4" />
+                        <span>Прикрепить фото</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
+                      Файл (чек-лист, смета, договор)
+                    </label>
+                    <input
+                      ref={docInputRef}
+                      type="file"
+                      accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.md,.zip,.fig,.png,.jpg,.jpeg"
+                      className="hidden"
+                      onChange={(e) => {
+                        handleSelectAttachment(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                    />
+                    {attachmentFile ? (
+                      <div className="flex h-24 flex-col justify-between rounded-xl border border-white/[0.1] bg-white/[0.04] p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <FileText className="h-4 w-4 shrink-0 text-neutral-300" />
+                            <span className="truncate text-[12.5px] font-medium text-white">
+                              {attachmentFile.name}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setAttachmentFile(null)}
+                            className="shrink-0 text-neutral-400 hover:text-white"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <p className="font-mono text-[11px] text-neutral-500">
+                          {formatFileSize(attachmentFile.size)}
+                        </p>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => docInputRef.current?.click()}
+                        className="flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/[0.12] bg-white/[0.02] px-3 text-center text-[12px] text-neutral-400 transition-colors hover:border-white/[0.24] hover:bg-white/[0.05] hover:text-white"
+                      >
+                        <Paperclip className="h-4 w-4" />
+                        <span>Прикрепить файл (до 3 МБ)</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {formError && <p className="text-[12.5px] text-rose-300">{formError}</p>}
 
                 <div className="flex items-center justify-end gap-2.5 border-t border-white/[0.06] pt-4">
                   <button
                     type="button"
                     onClick={() => setEditorOpen(false)}
-                    className="h-10 rounded-xl px-4 text-[13px] font-medium text-neutral-400 hover:text-white"
+                    className="rounded-xl border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-[13px] font-medium text-neutral-300 transition-colors hover:bg-white/[0.08] hover:text-white"
                   >
                     Отмена
                   </button>
                   <button
                     type="submit"
-                    className="h-10 rounded-xl bg-white px-5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                    disabled={submitting}
+                    className="inline-flex items-center gap-2 rounded-xl bg-white px-4.5 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
                   >
-                    Опубликовать
+                    {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{submitting ? 'Публикуем...' : 'Опубликовать'}</span>
                   </button>
                 </div>
-              </div>
-            </motion.form>
+              </form>
+            </motion.div>
           </div>
         )}
       </AnimatePresence>

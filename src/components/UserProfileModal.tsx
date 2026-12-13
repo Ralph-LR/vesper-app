@@ -82,13 +82,16 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             {/* Header */}
             <div className="flex items-start justify-between gap-4 border-b border-white/[0.06] px-6 py-5">
               <div className="flex items-center gap-4">
-                <div className="relative flex h-15 w-15 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.06] font-display text-[18px] font-bold text-white">
-                  {getInitials(user.name)}
-                  {user.online && (
-                    <span
-                      aria-label="В сети"
-                      className="absolute bottom-0.5 right-0.5 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-[#0B0B0F]"
+                <div className="relative flex h-15 w-15 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.12] bg-white/[0.06] font-display text-[18px] font-bold text-white">
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.name}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
                     />
+                  ) : (
+                    getInitials(user.name)
                   )}
                 </div>
 
@@ -132,7 +135,13 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
               {/* Bio + Skills + Actions */}
               <div>
-                <p className="text-[14px] leading-[1.65] text-neutral-200">{user.bio}</p>
+                {user.bio ? (
+                  <p className="text-[14px] leading-[1.65] text-neutral-200">{user.bio}</p>
+                ) : (
+                  <p className="text-[13.5px] text-neutral-500">
+                    Участник платформы Vesper · {user.role}
+                  </p>
+                )}
 
                 {user.skills.length > 0 && (
                   <div className="mt-3.5 flex flex-wrap gap-1.5">
@@ -150,14 +159,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 <div className="mt-5 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      onToggleFriend(user.username);
-                      onNotify(
-                        isFriend
-                          ? `@${user.username} удалён из друзей`
-                          : `@${user.username} добавлен в друзья`
-                      );
-                    }}
+                    onClick={() => onToggleFriend(user.username)}
                     className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-4 text-[13px] font-medium transition-colors active:scale-[0.98] ${
                       isFriend
                         ? 'border-white/[0.16] bg-white/[0.09] text-white hover:bg-white/[0.14]'

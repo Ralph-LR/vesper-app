@@ -1,11 +1,10 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Loader2 } from 'lucide-react';
 import { ActiveTab, Business, PlatformUser } from './types';
-import { BUSINESSES } from './data/businesses';
-import { PLATFORM_USERS } from './data/community';
 import { VESPER_NEWS } from './data/offers';
 import { useVesperStore } from './hooks/useVesperStore';
+import { AuthView } from './components/AuthView';
 import { TopBar } from './components/TopBar';
 import { SearchWorkspaceView } from './components/SearchWorkspaceView';
 import { VolnaView } from './components/VolnaView';
@@ -35,7 +34,7 @@ export default function App() {
     setToasts((prev) => [...prev.slice(-2), { id, message }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3000);
+    }, 3200);
   }, []);
 
   const unreadNewsCount = useMemo(
@@ -55,6 +54,22 @@ export default function App() {
     [store]
   );
 
+  const handleToggleFriendWithToast = useCallback(
+    async (username: string) => {
+      const res = await store.toggleFriend(username);
+      if (res.error) {
+        notify(res.error);
+        return;
+      }
+      notify(
+        res.isNowFriend
+          ? `@${username} добавлен в друзья`
+          : `@${username} удалён из друзей`
+      );
+    },
+    [store, notify]
+  );
+
   const handleOpenUserProfile = useCallback(
     (username: string) => {
       const normalized = username.replace(/^@/, '').toLowerCase();
@@ -65,16 +80,16 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
-      const found = PLATFORM_USERS.find(
+      const found = store.platformUsers.find(
         (u) => u.username.toLowerCase() === normalized
       );
       if (found) {
         setProfileModalUsername(found.username);
       } else {
-        notify(`Профиль @${normalized} пока не заполнен`);
+        notify(`Профиль @${normalized} не найден`);
       }
     },
-    [store.profile.username, notify]
+    [store.profile.username, store.platformUsers, notify]
   );
 
   const handleMessageUser = useCallback((username: string, prefill?: string) => {
@@ -95,20 +110,28 @@ export default function App() {
     [handleMessageUser]
   );
 
+  const handleSignOut = useCallback(async () => {
+    await store.signOut();
+    setActiveTab('search');
+    setProfileModalUsername(null);
+  }, [store]);
+
   const activeModalUser = useMemo(() => {
     if (!profileModalUsername) return null;
     return (
-      PLATFORM_USERS.find(
+      store.platformUsers.find(
         (u) => u.username.toLowerCase() === profileModalUsername.toLowerCase()
       ) ?? null
     );
-  }, [profileModalUsername]);
+  }, [profileModalUsername, store.platformUsers]);
 
   const modalUserCases = useMemo(() => {
     if (!activeModalUser) return [];
     const target = activeModalUser.username.toLowerCase();
     return store.allCases.filter(
-      (c) => c.authorUsername?.toLowerCase() === target
+      (c) =>
+        c.authorId === activeModalUser.id ||
+        c.authorUsername?.toLowerCase() === target
     );
   }, [activeModalUser, store.allCases]);
 
@@ -116,9 +139,36 @@ export default function App() {
     if (!activeModalUser) return [];
     const target = activeModalUser.username.toLowerCase();
     return store.allArticles.filter(
-      (a) => a.authorUsername.toLowerCase() === target
+      (a) =>
+        a.authorId === activeModalUser.id ||
+        a.authorUsername.toLowerCase() === target
     );
   }, [activeModalUser, store.allArticles]);
+
+  // Initial Supabase session loading state
+  if (store.authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#050507] text-[#F5F5F7]">
+        <div className="flex flex-col items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.04]">
+            <Loader2 className="h-5 w-5 animate-spin text-white" />
+          </div>
+          <p className="text-[13px] text-neutral-400">Подключаем Vesper...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Unauthenticated Apple / Linear Dark Glass Auth Screen
+  if (!store.session) {
+    return (
+      <AuthView
+        onSignInEmail={store.signInWithEmail}
+        onSignUpEmail={store.signUpWithEmail}
+        onSignInOAuth={store.signInWithOAuth}
+      />
+    );
+  }
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#050507] text-[#F5F5F7]">
@@ -185,14 +235,14 @@ export default function App() {
           >
             {activeTab === 'search' && (
               <SearchWorkspaceView
-                businesses={BUSINESSES}
-                platformUsers={PLATFORM_USERS}
+                businesses={store.companies}
+                platformUsers={store.platformUsers}
                 favorites={store.favorites}
                 friendUsernames={store.friendUsernames}
                 deals={store.deals}
                 profile={store.profile}
                 onToggleFavorite={store.toggleFavorite}
-                onToggleFriend={store.toggleFriend}
+                onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
                 onOpenUserProfile={handleOpenUserProfile}
                 onMessageUser={(username) => handleMessageUser(username)}
                 onAddToDeals={handleAddToDeals}
@@ -202,7 +252,7 @@ export default function App() {
 
             {activeTab === 'volna' && (
               <VolnaView
-                businesses={BUSINESSES}
+                businesses={store.companies}
                 favorites={store.favorites}
                 deals={store.deals}
                 profile={store.profile}
@@ -222,14 +272,17 @@ export default function App() {
             {activeTab === 'cases' && (
               <CasesView
                 cases={store.allCases}
+                defaultCity={store.profile.city}
+                onPublishCase={store.publishCase}
                 onOpenUserProfile={handleOpenUserProfile}
+                onNotify={notify}
               />
             )}
 
             {activeTab === 'articles' && (
               <ArticlesView
                 articles={store.allArticles}
-                onPublishArticle={store.addUserArticle}
+                onPublishArticle={store.publishArticle}
                 onOpenUserProfile={handleOpenUserProfile}
                 onNotify={notify}
               />
@@ -240,18 +293,17 @@ export default function App() {
                 initialTarget={chatTarget}
                 initialDraft={chatInitialDraft}
                 onConsumeInitialDraft={() => setChatInitialDraft('')}
-                platformUsers={PLATFORM_USERS}
+                platformUsers={store.platformUsers}
                 friendUsernames={store.friendUsernames}
+                pinnedRoomIds={store.pinnedRoomIds}
                 supportMessages={store.supportMessages}
-                communityMessages={store.communityMessages}
-                directThreads={store.directThreads}
+                roomMessages={store.roomMessages}
                 profile={store.profile}
-                userLevel={store.rankInfo.level}
                 onAppendSupportMessage={store.appendSupportMessage}
                 onClearSupportMessages={store.clearSupportMessages}
-                onAppendCommunityMessage={store.appendCommunityMessage}
-                onAppendDirectMessage={store.appendDirectMessage}
-                onToggleFriend={store.toggleFriend}
+                onSendRoomMessage={store.sendRoomMessage}
+                onTogglePinRoom={store.togglePinRoom}
+                onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
                 onOpenUserProfile={handleOpenUserProfile}
                 onNotify={notify}
               />
@@ -261,7 +313,7 @@ export default function App() {
               <ProfileView
                 profile={store.profile}
                 rankInfo={store.rankInfo}
-                businesses={BUSINESSES}
+                businesses={store.companies}
                 favorites={store.favorites}
                 deals={store.deals}
                 customScripts={store.customScripts}
@@ -274,6 +326,7 @@ export default function App() {
                 onAddCustomScript={store.addCustomScript}
                 onDeleteCustomScript={store.deleteCustomScript}
                 onUpdateProfile={store.updateProfile}
+                onSignOut={() => void handleSignOut()}
                 onNotify={notify}
               />
             )}
@@ -293,7 +346,7 @@ export default function App() {
         cases={modalUserCases}
         articles={modalUserArticles}
         onClose={() => setProfileModalUsername(null)}
-        onToggleFriend={store.toggleFriend}
+        onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
         onMessageUser={(username) => handleMessageUser(username)}
         onProposeCollaboration={handleProposeCollaboration}
         onNotify={notify}

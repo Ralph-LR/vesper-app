@@ -1,17 +1,11 @@
-import { Business, CaseStudy, NewsItem, OfferTone, UserProfile } from '../types';
-import caseDetailingRu from '../assets/images/case_detailing_ru_1797143493299.jpg';
-import caseDentalRu from '../assets/images/case_dental_ru_1797143495088.jpg';
-import caseCoffeeRu from '../assets/images/case_coffee_ru_1797143505534.jpg';
-import caseHousesRu from '../assets/images/case_houses_ru_1797143501192.jpg';
-import caseBeautyRu from '../assets/images/case_beauty_ru_1797143499859.jpg';
-import caseKitchensRu from '../assets/images/case_kitchens_ru_1797143497460.jpg';
+import { Business, NewsItem, OfferTone, UserProfile } from '../types';
 
 export function generateInstantOffer(
   business: Business,
   tone: OfferTone,
   profile: UserProfile
 ): string {
-  const sender = profile.name.trim().split(/\s+/)[0] || 'Алексей';
+  const sender = profile.name.trim().split(/\s+/)[0] || profile.username || 'Меня зовут';
   const role = profile.senderRole.trim() || 'веб-дизайнер и разработчик';
   const portfolio = profile.portfolioUrl.trim();
   const location = business.district ? `${business.city} (${business.district})` : business.city;
@@ -100,124 +94,21 @@ export const LIBRARY_SCRIPTS: LibraryScript[] = [
   },
 ];
 
-export const PLATFORM_CASES: CaseStudy[] = [
-  {
-    id: 'case-1',
-    clientName: 'Детейлинг-центр «Апекс»',
-    city: 'Москва, ЮАО',
-    nicheLabel: 'Автосервис и детейлинг',
-    format: 'Лендинг + калькулятор оклейки',
-    duration: '12 дней',
-    checkAmount: 65000,
-    resultMetric: '+38 заявок в первый месяц с органики',
-    liveUrl: 'https://apex-detailing-demo.ru',
-    previewImage: caseDetailingRu,
-    authorUsername: 'dmitry_sokolov',
-    authorName: 'Дмитрий Соколов',
-  },
-  {
-    id: 'case-2',
-    clientName: 'Клиника «Белый Кит»',
-    city: 'Санкт-Петербург',
-    nicheLabel: 'Стоматология',
-    format: 'Многостраничный сайт + запись',
-    duration: '16 дней',
-    checkAmount: 75000,
-    resultMetric: 'Цена заявки из Директа снизилась на 34%',
-    liveUrl: 'https://belykit-dent.ru',
-    previewImage: caseDentalRu,
-    authorUsername: 'alina_ui',
-    authorName: 'Алина Кравцова',
-  },
-  {
-    id: 'case-3',
-    clientName: 'Ростерия «Волга Кофе»',
-    city: 'Казань',
-    nicheLabel: 'Кофейня и обжарка',
-    format: 'Витрина зерна + B2B-кейтеринг',
-    duration: '10 дней',
-    checkAmount: 48000,
-    resultMetric: '6 новых корпоративных контрактов за 3 недели',
-    liveUrl: 'https://volgaroast.ru',
-    previewImage: caseCoffeeRu,
-    authorUsername: 'max_dev',
-    authorName: 'Максим Орлов',
-  },
-  {
-    id: 'case-4',
-    clientName: 'Артель «УралСтрой»',
-    city: 'Екатеринбург',
-    nicheLabel: 'Загородное строительство',
-    format: 'Каталог проектов + ипотечный калькулятор',
-    duration: '18 дней',
-    checkAmount: 72000,
-    resultMetric: 'Конверсия рекламы выросла с 1.4% до 4.2%',
-    liveUrl: 'https://uralstroy-doma.ru',
-    previewImage: caseHousesRu,
-    authorUsername: 'egor_studio',
-    authorName: 'Егор Власов',
-  },
-  {
-    id: 'case-5',
-    clientName: 'Студия «Кедр Эстетика»',
-    city: 'Сочи',
-    nicheLabel: 'Бьюти и уход',
-    format: 'Имиджевый сайт + подарочные сертификаты',
-    duration: '9 дней',
-    checkAmount: 45000,
-    resultMetric: '410 000 ₽ продаж сертификатов за первый месяц',
-    liveUrl: 'https://kedr-sochi.ru',
-    previewImage: caseBeautyRu,
-    authorUsername: 'sofia_brand',
-    authorName: 'София Белова',
-  },
-  {
-    id: 'case-6',
-    clientName: 'Мастерская «Сканди Кухни»',
-    city: 'Красногорск',
-    nicheLabel: 'Мебель на заказ',
-    format: 'Каталог кухонь + квиз замера',
-    duration: '14 дней',
-    checkAmount: 62000,
-    resultMetric: '19 выездов замерщика за 2 недели',
-    liveUrl: 'https://skandi-kuhni-mo.ru',
-    previewImage: caseKitchensRu,
-    authorUsername: 'artem_code',
-    authorName: 'Артём Никитин',
-  },
-];
-
 export const VESPER_NEWS: NewsItem[] = [
   {
-    id: 'news-5',
-    dateLabel: 'Сегодня',
+    id: 'news-cloud-sync',
+    dateLabel: 'Актуально',
     tag: 'Платформа',
-    title: 'Vesper 2.5: поддержка мессенджера MAX, визуальные кейсы и PWA-установка',
+    title: 'Vesper подключён к облачной базе и Realtime-чатам',
     description:
-      'Теперь можно проверять доступность бизнеса в MAX, отправлять скриншоты в «Поддержку» и установить Vesper как нативное приложение на ПК или телефон.',
+      'Профили участников, друзья, кейсы, статьи с файлами и личные переписки с голосовыми сообщениями синхронизируются в реальном времени.',
   },
   {
-    id: 'news-1',
-    dateLabel: 'Вчера',
-    tag: 'База',
-    title: 'Обновлена база свежих компаний в Сочи, Самаре, Тюмени и Нижнем Новгороде',
-    description:
-      'В каталоге 24 проверенных локальных бизнеса из 12 городов РФ — все функции «Волны» и ИИ-ассистента полностью открыты.',
-  },
-  {
-    id: 'news-2',
-    dateLabel: '11 декабря',
-    tag: 'Платформа',
-    title: 'ИИ-ассистент сделки получил усиление оффера через Gemini',
-    description:
-      'Переключайте тональность «Короткий / Экспертный / Мягкий» и дорабатывайте текст под конкретный бизнес с плавной анимацией.',
-  },
-  {
-    id: 'news-3',
-    dateLabel: '9 декабря',
+    id: 'news-scripts',
+    dateLabel: 'База знаний',
     tag: 'Скрипты',
-    title: 'Новые ответы на частые возражения клиентов в разделе «Скрипты»',
+    title: 'Библиотека рабочих скриптов и ответов на возражения',
     description:
-      'Добавлены готовые спокойные ответы на «дорого», «у нас есть соцсети» и «сейчас не до сайта».',
+      'Используйте готовые шаблоны первого контакта и сохраняйте собственные скрипты в личном профиле.',
   },
 ];
