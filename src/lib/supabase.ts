@@ -195,6 +195,7 @@ const VALID_STATUSES: Set<SiteStatus> = new Set([
   'broken_site',
   'weak_site',
   'running_ads',
+  'has_site',
 ]);
 
 function normalizeWebsiteStatus(raw: unknown, hasWebsiteUrl: boolean): SiteStatus {
@@ -207,8 +208,10 @@ function normalizeWebsiteStatus(raw: unknown, hasWebsiteUrl: boolean): SiteStatu
       clean === 'none' ||
       clean === 'no' ||
       clean === 'missing' ||
+      clean === 'нет' ||
       clean.includes('нет сайта') ||
-      clean.includes('без сайта')
+      clean.includes('без сайта') ||
+      clean.includes('отсутств')
     ) {
       return 'no_site';
     }
@@ -222,6 +225,17 @@ function normalizeWebsiteStatus(raw: unknown, hasWebsiteUrl: boolean): SiteStatu
       return 'broken_site';
     }
     if (
+      clean.includes('weak') ||
+      clean.includes('old') ||
+      clean.includes('poor') ||
+      clean.includes('слаб') ||
+      clean.includes('устарев') ||
+      clean.includes('редизайн') ||
+      clean.includes('плох')
+    ) {
+      return 'weak_site';
+    }
+    if (
       clean.includes('ads') ||
       clean.includes('direct') ||
       clean.includes('реклам') ||
@@ -231,16 +245,24 @@ function normalizeWebsiteStatus(raw: unknown, hasWebsiteUrl: boolean): SiteStatu
       return 'running_ads';
     }
     if (
-      clean.includes('weak') ||
-      clean.includes('old') ||
-      clean.includes('слаб') ||
-      clean.includes('устарев') ||
-      clean.includes('редизайн')
+      clean === 'has' ||
+      clean === 'yes' ||
+      clean === 'ok' ||
+      clean === 'good' ||
+      clean === 'good_site' ||
+      clean === 'active' ||
+      clean === 'exists' ||
+      clean === 'working' ||
+      clean === 'normal' ||
+      clean === 'есть' ||
+      clean.includes('есть сайт') ||
+      clean.includes('хороший сайт') ||
+      clean.includes('современный сайт')
     ) {
-      return 'weak_site';
+      return 'has_site';
     }
   }
-  return hasWebsiteUrl ? 'weak_site' : 'no_site';
+  return hasWebsiteUrl ? 'has_site' : 'no_site';
 }
 
 function normalizeSources(raw: unknown): ('yandex' | '2gis')[] {
@@ -271,22 +293,26 @@ function normalizeWhatsappDigits(raw: unknown): string {
   const str = String(raw).trim();
   if (!str) return '';
   const digits = str.replace(/\D/g, '');
-  if (!digits) return '';
+  if (digits.length < 7) return '';
   if (digits.length === 11 && digits.startsWith('8')) {
     return `7${digits.slice(1)}`;
   }
   return digits;
 }
 
+const EMPTY_MESSENGER_VALUES = new Set(['-', '—', '–', 'нет', 'none', 'null', 'undefined', 'n/a', 'false']);
+
 function normalizeTelegramHandle(raw: unknown): string {
   if (raw === null || raw === undefined) return '';
   const str = String(raw).trim();
-  if (!str) return '';
-  return str
+  if (!str || EMPTY_MESSENGER_VALUES.has(str.toLowerCase())) return '';
+  const cleaned = str
     .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '')
     .replace(/^@+/, '')
     .split(/[/?#]/)[0]
     .trim();
+  if (!cleaned || EMPTY_MESSENGER_VALUES.has(cleaned.toLowerCase())) return '';
+  return cleaned;
 }
 
 function parseEstimatedCheck(

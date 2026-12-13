@@ -25,7 +25,7 @@ import {
   UserProfile,
 } from '../types';
 import {
-  computeLeadPriority,
+  compareBusinessesByDefaultPriority,
   searchAndRankBusinesses,
   STATUS_META,
 } from '../data/businesses';
@@ -111,7 +111,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       const aFresh = !deals[a.id] && a.outreachCount === 0 ? 1 : 0;
       const bFresh = !deals[b.id] && b.outreachCount === 0 ? 1 : 0;
       if (bFresh !== aFresh) return bFresh - aFresh;
-      return computeLeadPriority(b) - computeLeadPriority(a);
+      return compareBusinessesByDefaultPriority(a, b);
     });
   }, [businesses, deals, trimmedCity, onlyNoSite]);
 

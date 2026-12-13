@@ -15,12 +15,6 @@ export const STATUS_META: Record<
     dotColor: '#FBBF24',
     priorityBoost: 42,
   },
-  running_ads: {
-    label: 'Льёт трафик',
-    textClass: 'text-emerald-300',
-    dotColor: '#34D399',
-    priorityBoost: 38,
-  },
   broken_site: {
     label: 'Сайт не работает',
     textClass: 'text-rose-300',
@@ -33,13 +27,62 @@ export const STATUS_META: Record<
     dotColor: '#D4D4D8',
     priorityBoost: 24,
   },
+  running_ads: {
+    label: 'Льёт трафик',
+    textClass: 'text-emerald-300',
+    dotColor: '#34D399',
+    priorityBoost: 20,
+  },
+  has_site: {
+    label: 'Есть сайт',
+    textClass: 'text-neutral-400',
+    dotColor: '#71717A',
+    priorityBoost: 10,
+  },
 };
+
+export function hasDirectMessenger(b: Business): boolean {
+  return Boolean(b.telegramHandle?.trim() || b.whatsappPhone?.trim());
+}
+
+/**
+ * Default catalog priority tiers (top to bottom):
+ * 0 — «Нет сайта» + Telegram или WhatsApp
+ * 1 — «Нет сайта» (остальные)
+ * 2 — «Слабый сайт» + Telegram или WhatsApp
+ * 3 — «Слабый сайт» (остальные)
+ * 4 — «Сайт не работает» / «Льёт трафик» + Telegram или WhatsApp
+ * 5 — «Сайт не работает» / «Льёт трафик» (остальные)
+ * 6 — «Есть сайт» + Telegram или WhatsApp
+ * 7 — «Есть сайт» (остальные)
+ */
+export function getDefaultSortTier(b: Business): number {
+  const hasMessenger = hasDirectMessenger(b);
+  switch (b.status) {
+    case 'no_site':
+      return hasMessenger ? 0 : 1;
+    case 'weak_site':
+      return hasMessenger ? 2 : 3;
+    case 'broken_site':
+    case 'running_ads':
+      return hasMessenger ? 4 : 5;
+    case 'has_site':
+    default:
+      return hasMessenger ? 6 : 7;
+  }
+}
 
 export function computeLeadPriority(b: Business): number {
   const statusWeight = STATUS_META[b.status]?.priorityBoost ?? 24;
   const ratingWeight = Math.round((b.rating - 4.0) * 30);
   const reviewWeight = Math.min(35, Math.round(b.reviewCount / 10));
   return statusWeight + ratingWeight + reviewWeight;
+}
+
+export function compareBusinessesByDefaultPriority(a: Business, b: Business): number {
+  const tierDiff = getDefaultSortTier(a) - getDefaultSortTier(b);
+  if (tierDiff !== 0) return tierDiff;
+  return computeLeadPriority(b) - computeLeadPriority(a);
 }
 
 const STOP_WORDS = new Set([
@@ -93,7 +136,7 @@ function stemRuToken(word: string): string {
 }
 
 export function searchAndRankBusinesses(list: Business[], rawQuery: string): Business[] {
-  const sortedBase = [...list].sort((a, b) => computeLeadPriority(b) - computeLeadPriority(a));
+  const sortedBase = [...list].sort(compareBusinessesByDefaultPriority);
   const trimmed = rawQuery.trim();
   if (!trimmed) return sortedBase;
 
@@ -115,6 +158,9 @@ export function searchAndRankBusinesses(list: Business[], rawQuery: string): Bus
         biz.taskSummary,
         biz.recommendedFormat,
         STATUS_META[biz.status]?.label ?? '',
+        biz.telegramHandle ? 'telegram телеграм тг tg' : '',
+        biz.whatsappPhone ? 'whatsapp ватсап вотсап wa' : '',
+        biz.hasMax ? 'max макс' : '',
         ...biz.keywords,
       ]
         .join(' ')
@@ -139,11 +185,14 @@ export function searchAndRankBusinesses(list: Business[], rawQuery: string): Bus
 
       return {
         biz,
-        score: matchedCount * 40 + exactCityBonus + computeLeadPriority(biz),
+        relevance: matchedCount * 40 + exactCityBonus,
       };
     })
-    .filter((item): item is { biz: Business; score: number } => item !== null)
-    .sort((a, b) => b.score - a.score);
+    .filter((item): item is { biz: Business; relevance: number } => item !== null)
+    .sort((a, b) => {
+      if (b.relevance !== a.relevance) return b.relevance - a.relevance;
+      return compareBusinessesByDefaultPriority(a.biz, b.biz);
+    });
 
   return scored.map((s) => s.biz);
 }

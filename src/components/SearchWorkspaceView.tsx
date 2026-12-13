@@ -515,7 +515,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 : `Компании из базы Supabase · ${results.length}`}
           </span>
           <span className="hidden sm:inline text-neutral-500">
-            Сортировка: по приоритету сделки · Early Access 100% открыто
+            Сортировка: Нет сайта (TG/WA → остальные) · Слабый сайт · Есть сайт
           </span>
         </div>
       )}
@@ -625,6 +625,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             onClick={() => {
               setQuery('');
               setOnlyNoSite(false);
+              setSelectedId('');
             }}
             className="mt-5 rounded-xl bg-white px-4 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
           >

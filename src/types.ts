@@ -1,4 +1,4 @@
-export type SiteStatus = 'no_site' | 'broken_site' | 'weak_site' | 'running_ads';
+export type SiteStatus = 'no_site' | 'broken_site' | 'weak_site' | 'running_ads' | 'has_site';
 
 export type OfferTone = 'short' | 'expert' | 'soft';
 

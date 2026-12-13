@@ -56,10 +56,11 @@ const CUSTOM_BADGE_OPTIONS = [
 ];
 
 const WEBSITE_STATUS_OPTIONS: { value: SiteStatus; label: string }[] = [
-  { value: 'no_site', label: 'Без сайта' },
+  { value: 'no_site', label: 'Нет сайта' },
   { value: 'weak_site', label: 'Слабый сайт' },
   { value: 'broken_site', label: 'Сломанный сайт' },
   { value: 'running_ads', label: 'Запускают рекламу' },
+  { value: 'has_site', label: 'Есть сайт' },
 ];
 
 export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
