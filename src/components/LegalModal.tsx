@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ShieldCheck, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { VesperLogo } from './VesperLogo';
 
 export type LegalDocType = 'privacy' | 'terms' | null;
 
@@ -49,7 +50,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({ docType, onClose }) => {
           >
             <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-6 py-4">
               <div className="flex items-center gap-2.5">
-                <ShieldCheck className="h-4.5 w-4.5 text-neutral-300" />
+                <VesperLogo size="xs" />
                 <h2 className="font-display text-[16.5px] font-semibold text-white">
                   {docType === 'privacy'
                     ? 'Политика конфиденциальности (152-ФЗ)'

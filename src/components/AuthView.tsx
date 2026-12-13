@@ -19,9 +19,9 @@ import {
   GoogleLogo,
   MaxLogo,
   TelegramLogo,
-  VesperXLogo,
   WhatsAppLogo,
 } from './BrandIcons';
+import { VesperLogo } from './VesperLogo';
 import { LegalDocType, LegalModal } from './LegalModal';
 
 type OAuthProviderOption = 'google' | 'github' | 'discord';
@@ -282,9 +282,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
       {/* Top Minimal Brand Bar */}
       <header className="relative z-10 mx-auto flex w-full max-w-[1320px] items-center justify-between px-5 pt-6 sm:px-8">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.06] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.18)]">
-            <VesperXLogo className="h-4 w-4" />
-          </span>
+          <VesperLogo size="sm" />
           <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
             VesperX
           </span>
@@ -310,9 +308,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
         >
           {/* Large Metallic Gleam Wordmark */}
           <div className="flex items-center gap-3.5">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.16] bg-gradient-to-b from-white/[0.12] to-white/[0.02] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.28),0_16px_40px_rgba(0,0,0,0.8)]">
-              <VesperXLogo className="h-6 w-6" />
-            </div>
+            <VesperLogo size="lg" variant="hero" />
             <span className="vesperx-metallic-text font-display text-[36px] font-extrabold tracking-[0.14em] sm:text-[48px]">
               VESPERX
             </span>

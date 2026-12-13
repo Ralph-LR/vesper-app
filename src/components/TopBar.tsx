@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Bell, BookOpen, Globe2, X } from 'lucide-react';
 import { ActiveTab, NewsItem, UserProfile } from '../types';
-import { VesperXLogo } from './BrandIcons';
+import { VesperLogo } from './VesperLogo';
 
 interface TopBarProps {
   activeTab: ActiveTab;
@@ -67,9 +67,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => onSelectTab('search')}
             className="group flex shrink-0 items-center gap-2.5 focus:outline-none active:scale-[0.98]"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.06] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)] transition-colors duration-150 group-hover:bg-white/[0.12]">
-              <VesperXLogo className="h-4.5 w-4.5" />
-            </span>
+            <VesperLogo
+              size="sm"
+              className="transition-colors duration-150 group-hover:bg-white/[0.12]"
+            />
             <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
               Vesper<span className="text-neutral-300">X</span>
             </span>

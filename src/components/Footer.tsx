@@ -1,7 +1,8 @@
 import React from 'react';
 import { Globe2 } from 'lucide-react';
 import { ActiveTab } from '../types';
-import { MaxLogo, TelegramLogo, VesperXLogo, WhatsAppLogo } from './BrandIcons';
+import { MaxLogo, TelegramLogo, WhatsAppLogo } from './BrandIcons';
+import { VesperLogo } from './VesperLogo';
 import { LegalDocType } from './LegalModal';
 
 interface FooterProps {
@@ -51,9 +52,7 @@ export const Footer: React.FC<FooterProps> = ({
               onClick={() => onSelectTab('search')}
               className="group inline-flex items-center gap-2.5 text-left"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.06] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]">
-                <VesperXLogo className="h-4.5 w-4.5" />
-              </span>
+              <VesperLogo size="sm" />
               <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
                 Vesper<span className="text-neutral-300">X</span>
               </span>

@@ -18,6 +18,7 @@ import { UserProfileModal } from './components/UserProfileModal';
 import { Footer } from './components/Footer';
 import { LegalDocType, LegalModal } from './components/LegalModal';
 import { VesperXProCeremony, VesperXSplash } from './components/VesperXSplash';
+import { VesperLogo } from './components/VesperLogo';
 
 interface ToastItem {
   id: number;
@@ -153,11 +154,12 @@ export default function App() {
   if (store.authLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#000000] text-[#F5F5F7]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.04]">
-            <Loader2 className="h-5 w-5 animate-spin text-white" />
+        <div className="flex flex-col items-center gap-3.5">
+          <VesperLogo size="lg" variant="hero" />
+          <div className="flex items-center gap-2 text-[13px] text-neutral-400">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+            <span>Подключаем VesperX...</span>
           </div>
-          <p className="text-[13px] text-neutral-400">Подключаем VesperX...</p>
         </div>
       </div>
     );
