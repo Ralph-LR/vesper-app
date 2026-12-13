@@ -157,7 +157,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onNotify,
 }) => {
   const isAdmin =
-    profile.accountRole === 'admin' || profile.username.toLowerCase() === 'slims';
+    profile.accountRole === 'admin' || profile.username.toLowerCase() === 'ralphnco';
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('deals');
   const [dealsViewMode, setDealsViewMode] = useState<'list' | 'kanban'>('kanban');
@@ -1814,7 +1814,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         )}
 
-        {/* 9. АДМИН-ПАНЕЛЬ (ДОСТУПНА ТОЛЬКО ДЛЯ role === 'admin' ИЛИ @slims) */}
+        {/* 9. АДМИН-ПАНЕЛЬ (ДОСТУПНА ТОЛЬКО ДЛЯ role === 'admin' ИЛИ @ralphnco) */}
         {activeTab === 'admin' && isAdmin && (
           <AdminPanelTab
             platformUsers={platformUsers}

@@ -708,7 +708,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
 
             <div className="flex flex-wrap items-center gap-2">
               <a
-                href={`https://t.me/${profile.username}`}
+                href={profile.telegramUrl || `https://t.me/${profile.username}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.1]"

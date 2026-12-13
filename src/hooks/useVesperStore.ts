@@ -166,7 +166,7 @@ function buildFallbackProfileFromAuth(user: User, monthlyGoal = 300000): UserPro
     badges: [],
     isVerified: false,
     customBadge: '',
-    accountRole: rawUser.toLowerCase() === 'slims' ? 'admin' : 'member',
+    accountRole: rawUser.toLowerCase() === 'ralphnco' ? 'admin' : 'member',
     isPro: false,
     joinedLabel: formatJoinedLabel(user.created_at),
     senderRole: String(meta.specialization ?? meta.role ?? 'Веб-дизайнер и разработчик'),
@@ -867,7 +867,7 @@ export function useVesperStore() {
       isVerified: Boolean(cloud.isVerified ?? cloud.badges?.includes('verified')),
       customBadge: cloud.customBadge ?? '',
       accountRole:
-        cloud.accountRole ?? (cloud.username.toLowerCase() === 'slims' ? 'admin' : 'member'),
+        cloud.accountRole ?? (cloud.username.toLowerCase() === 'ralphnco' ? 'admin' : 'member'),
       isPro: Boolean(cloud.isPro),
       joinedLabel: fallback.joinedLabel,
       senderRole: cloud.role || fallback.senderRole,
@@ -1008,7 +1008,7 @@ export function useVesperStore() {
           city: params.city,
           specialization: params.specialization,
           badges: [],
-          accountRole: cleanUsername.toLowerCase() === 'slims' ? 'admin' : 'member',
+          accountRole: cleanUsername.toLowerCase() === 'ralphnco' ? 'admin' : 'member',
           level: 1,
         });
         if (profileRes.error && data.session) {
@@ -1640,7 +1640,7 @@ export function useVesperStore() {
     [currentUserId, profile, rankInfo.level]
   );
 
-  // Admin action gated to accountRole === 'admin' or @slims
+  // Admin action gated to accountRole === 'admin' or @ralphnco
   const adminUpdateUser = useCallback(
     async (
       targetUserId: string,
@@ -1653,7 +1653,7 @@ export function useVesperStore() {
       }
     ): Promise<{ error?: string }> => {
       const isAdmin =
-        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'slims';
+        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'ralphnco';
       if (!isAdmin) {
         return { error: 'Доступ разрешён только администраторам VesperX.' };
       }
@@ -1769,7 +1769,7 @@ export function useVesperStore() {
       websiteStatus: SiteStatus;
     }): Promise<{ company?: Business; error?: string }> => {
       const isAdmin =
-        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'slims';
+        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'ralphnco';
       if (!isAdmin) {
         return { error: 'Доступ разрешён только администраторам VesperX.' };
       }
@@ -1871,7 +1871,7 @@ export function useVesperStore() {
   const adminDeleteCompany = useCallback(
     async (companyId: string): Promise<{ error?: string }> => {
       const isAdmin =
-        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'slims';
+        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'ralphnco';
       if (!isAdmin) {
         return { error: 'Доступ разрешён только администраторам VesperX.' };
       }

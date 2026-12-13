@@ -37,6 +37,7 @@ import {
   TelegramLogo,
   WhatsAppLogo,
 } from './BrandIcons';
+import { resolveCompanyTelegramTarget } from '../lib/supabase';
 
 interface VolnaViewProps {
   businesses: Business[];
@@ -74,6 +75,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<'left' | 'right'>('right');
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [copiedTgPhone, setCopiedTgPhone] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
   const [selectedScriptId, setSelectedScriptId] = useState('outreach-no-site');
 
@@ -119,6 +121,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
 
   useEffect(() => {
     setCopiedPhone(false);
+    setCopiedTgPhone(false);
     setCopiedScript(false);
     if (current) {
       if (current.status === 'no_site') setSelectedScriptId('outreach-no-site');
@@ -231,13 +234,14 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       return;
     }
 
+    const telegramTarget = resolveCompanyTelegramTarget(current);
     const waDigits = current.whatsappPhone || current.phone.replace(/\D/g, '');
     if (channel === 'whatsapp' && !waDigits) {
       onNotify('У компании не указан номер для WhatsApp');
       return;
     }
-    if (channel === 'telegram' && !current.telegramHandle) {
-      onNotify('У компании не указан Telegram — скопируйте скрипт и напишите в WhatsApp или MAX');
+    if (channel === 'telegram' && telegramTarget.kind === 'none') {
+      onNotify('У компании не указан Telegram или номер телефона');
       return;
     }
 
@@ -253,7 +257,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     const url =
       channel === 'whatsapp'
         ? `https://wa.me/${waDigits}?text=${encodeURIComponent(filledScriptText)}`
-        : `https://t.me/${current.telegramHandle}?text=${encodeURIComponent(filledScriptText)}`;
+        : telegramTarget.url!;
 
     const a = document.createElement('a');
     a.href = url;
@@ -266,12 +270,28 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     onNotify(
       channel === 'whatsapp'
         ? `Скрипт для «${current.name}» открыт в WhatsApp`
-        : `Скрипт скопирован и открыт Telegram @${current.telegramHandle}`
+        : telegramTarget.kind === 'username'
+          ? `Скрипт скопирован и открыт Telegram @${telegramTarget.username}`
+          : `Скрипт скопирован и открыт Telegram (${telegramTarget.formattedPhone})`
     );
+  };
+
+  const handleCopyTelegramPhone = async (formattedPhone: string) => {
+    try {
+      await navigator.clipboard.writeText(formattedPhone);
+      setCopiedTgPhone(true);
+      onNotify(`Номер ${formattedPhone} скопирован для поиска в Telegram`);
+      window.setTimeout(() => setCopiedTgPhone(false), 1600);
+    } catch {
+      onNotify('Не удалось скопировать номер');
+    }
   };
 
   const isFreshLead = current ? !deals[current.id] && current.outreachCount === 0 : false;
   const activeDeal = current ? deals[current.id] : undefined;
+  const currentTelegramTarget = current
+    ? resolveCompanyTelegramTarget(current)
+    : { kind: 'none' as const };
 
   return (
     <div className="relative flex min-h-[calc(100vh-140px)] flex-col items-center justify-between overflow-hidden px-4 pb-24 pt-6 sm:px-6 md:pb-10">
@@ -629,14 +649,49 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                     <WhatsAppLogo className="h-4 w-4 text-[#25D366]" />
                     WhatsApp
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickSend('telegram')}
-                    className="inline-flex h-10.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98]"
-                  >
-                    <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
-                    Telegram
-                  </button>
+                  {currentTelegramTarget.kind === 'phone' &&
+                  currentTelegramTarget.formattedPhone ? (
+                    <div className="flex h-10.5 min-w-0 items-stretch overflow-hidden rounded-xl border border-white/[0.1] bg-white/[0.05] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2]">
+                      <button
+                        type="button"
+                        onClick={() => handleQuickSend('telegram')}
+                        title={`Открыть Telegram (${currentTelegramTarget.formattedPhone})`}
+                        className="inline-flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.1] active:scale-[0.98] whitespace-nowrap"
+                      >
+                        <TelegramLogo className="h-4 w-4 shrink-0 text-[#29A9EB]" />
+                        <span className="truncate">Telegram</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyTelegramPhone(currentTelegramTarget.formattedPhone!)
+                        }
+                        title={`Скопировать ${currentTelegramTarget.formattedPhone} для поиска в Telegram`}
+                        aria-label="Скопировать номер телефона для Telegram"
+                        className="inline-flex h-full w-8.5 shrink-0 items-center justify-center border-l border-white/[0.1] text-neutral-400 transition-colors hover:bg-white/[0.1] hover:text-white active:scale-[0.96]"
+                      >
+                        {copiedTgPhone ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickSend('telegram')}
+                      title={
+                        currentTelegramTarget.kind === 'username'
+                          ? `Открыть Telegram @${currentTelegramTarget.username}`
+                          : 'Открыть Telegram'
+                      }
+                      className="inline-flex h-10.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98]"
+                    >
+                      <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
+                      Telegram
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleQuickSend('max')}

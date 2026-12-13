@@ -288,7 +288,7 @@ function normalizeSources(raw: unknown): ('yandex' | '2gis')[] {
   return out.length > 0 ? out : ['yandex'];
 }
 
-function normalizeWhatsappDigits(raw: unknown): string {
+export function formatPhoneDigitsForLink(raw: unknown): string {
   if (raw === null || raw === undefined) return '';
   const str = String(raw).trim();
   if (!str) return '';
@@ -297,10 +297,81 @@ function normalizeWhatsappDigits(raw: unknown): string {
   if (digits.length === 11 && digits.startsWith('8')) {
     return `7${digits.slice(1)}`;
   }
+  if (digits.length === 10) {
+    return `7${digits}`;
+  }
   return digits;
 }
 
+function normalizeWhatsappDigits(raw: unknown): string {
+  return formatPhoneDigitsForLink(raw);
+}
+
 const EMPTY_MESSENGER_VALUES = new Set(['-', '—', '–', 'нет', 'none', 'null', 'undefined', 'n/a', 'false']);
+
+const DIRECT_TELEGRAM_USERNAME_RE = /^[a-zA-Z][a-zA-Z0-9_]{3,31}$/;
+
+export function isDirectTelegramUsername(raw?: string | null): boolean {
+  if (!raw) return false;
+  const cleaned = raw
+    .trim()
+    .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '')
+    .replace(/^@+/, '')
+    .split(/[/?#]/)[0]
+    .trim();
+  return DIRECT_TELEGRAM_USERNAME_RE.test(cleaned);
+}
+
+export interface CompanyTelegramTarget {
+  kind: 'username' | 'phone' | 'none';
+  username?: string;
+  phoneDigits?: string;
+  formattedPhone?: string;
+  url?: string;
+}
+
+export function resolveCompanyTelegramTarget(
+  business: Pick<Business, 'telegramHandle' | 'phone' | 'whatsappPhone'>
+): CompanyTelegramTarget {
+  const rawHandle = (business.telegramHandle ?? '').trim();
+  if (rawHandle) {
+    const cleaned = rawHandle
+      .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '')
+      .replace(/^@+/, '')
+      .split(/[/?#]/)[0]
+      .trim();
+    if (DIRECT_TELEGRAM_USERNAME_RE.test(cleaned)) {
+      return {
+        kind: 'username',
+        username: cleaned,
+        url: `https://t.me/${cleaned}`,
+      };
+    }
+    const handleDigits = formatPhoneDigitsForLink(rawHandle);
+    if (handleDigits) {
+      return {
+        kind: 'phone',
+        phoneDigits: handleDigits,
+        formattedPhone: `+${handleDigits}`,
+        url: `https://t.me/+${handleDigits}`,
+      };
+    }
+  }
+
+  const phoneDigits =
+    formatPhoneDigitsForLink(business.phone) ||
+    formatPhoneDigitsForLink(business.whatsappPhone);
+  if (phoneDigits) {
+    return {
+      kind: 'phone',
+      phoneDigits,
+      formattedPhone: `+${phoneDigits}`,
+      url: `https://t.me/+${phoneDigits}`,
+    };
+  }
+
+  return { kind: 'none' };
+}
 
 function normalizeTelegramHandle(raw: unknown): string {
   if (raw === null || raw === undefined) return '';
@@ -495,7 +566,7 @@ export function mapProfileRow(
     rawAccountRole === 'moderator' ||
     rawAccountRole === 'curator'
       ? rawAccountRole
-      : username.toLowerCase() === 'slims'
+      : username.toLowerCase() === 'ralphnco'
         ? 'admin'
         : 'member';
 
