@@ -9,7 +9,7 @@
 @layer base {
   html {
     color-scheme: dark;
-    background-color: #050507;
+    background-color: #030305;
     color: #F5F5F7;
     font-family: var(--font-sans);
     scroll-behavior: smooth;
@@ -48,15 +48,15 @@
   scrollbar-width: none;
 }
 
-/* Apple Liquid Glass / Raycast ultra-thin frosted glass cards */
+/* Apple / SpaceX Dark Glass surfaces */
 .vesper-glass {
   background-color: rgba(255, 255, 255, 0.032);
   backdrop-filter: blur(40px) saturate(130%);
   -webkit-backdrop-filter: blur(40px) saturate(130%);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.065);
   box-shadow:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.08),
-    0 20px 48px -26px rgba(0, 0, 0, 0.88);
+    0 20px 48px -26px rgba(0, 0, 0, 0.9);
 }
 
 .vesper-glass-hover {
@@ -68,34 +68,224 @@
 }
 
 .vesper-glass-hover:hover {
-  background-color: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.052);
+  border-color: rgba(255, 255, 255, 0.15);
   box-shadow:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
     0 24px 56px -24px rgba(0, 0, 0, 0.92);
 }
 
-/* Monochrome frosted-silver shimmer for AI Enhance */
-@keyframes vesper-shimmer {
+/* SpaceX / Linear Metallic Sheen on VESPERX Wordmark */
+@keyframes vesperx-metal-sheen {
   0% {
-    background-position: -220% 0;
+    background-position: 180% 50%;
   }
   100% {
-    background-position: 220% 0;
+    background-position: -80% 50%;
   }
 }
 
-.vesper-shimmer-bg {
+.vesperx-metallic-text {
   background-image: linear-gradient(
-    110deg,
-    rgba(255, 255, 255, 0.08) 0%,
-    rgba(255, 255, 255, 0.16) 34%,
-    rgba(255, 255, 255, 0.34) 50%,
-    rgba(255, 255, 255, 0.16) 66%,
-    rgba(255, 255, 255, 0.08) 100%
+    112deg,
+    #71717a 0%,
+    #d4d4d8 26%,
+    #ffffff 44%,
+    #f4f4f5 52%,
+    #a1a1aa 68%,
+    #e4e4e7 100%
   );
-  background-size: 220% 100%;
-  animation: vesper-shimmer 1.9s linear infinite;
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: vesperx-metal-sheen 5.5s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+}
+
+/* Hero Perspective Grid */
+.vesperx-perspective-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+  background-size: 56px 56px;
+  transform: perspective(680px) rotateX(62deg) translateY(-10%);
+  transform-origin: 50% 0%;
+  mask-image: radial-gradient(ellipse 75% 70% at 50% 25%, #000 10%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 75% 70% at 50% 25%, #000 10%, transparent 78%);
+}
+
+/* Ambient Hero Light Particles (compositor-only transform & opacity) */
+@keyframes vesperx-particle-float {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.9);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.7;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(0, -64px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.vesperx-particle {
+  animation: vesperx-particle-float var(--p-dur, 7s) ease-in-out var(--p-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+/* 1.5s Cinematic Glossy "X" Login Splash (60 FPS CSS/SVG) */
+@keyframes vesperx-splash-fade {
+  0% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes vesperx-splash-x-scale {
+  0% {
+    transform: scale(0.76);
+    opacity: 0;
+  }
+  28% {
+    transform: scale(1.03);
+    opacity: 1;
+  }
+  72% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+
+@keyframes vesperx-splash-ring {
+  0% {
+    transform: scale(0.45);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes vesperx-splash-sweep {
+  0% {
+    transform: translateX(-140%) skewX(-24deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.9;
+  }
+  75% {
+    transform: translateX(180%) skewX(-24deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(180%) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+.vesperx-splash-overlay {
+  animation: vesperx-splash-fade 1.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vesperx-splash-emblem {
+  animation: vesperx-splash-x-scale 1.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.vesperx-splash-pulse {
+  animation: vesperx-splash-ring 1.35s cubic-bezier(0.16, 1, 0.3, 1) 0.1s forwards;
+  will-change: transform, opacity;
+}
+
+.vesperx-splash-sheen {
+  animation: vesperx-splash-sweep 1.25s cubic-bezier(0.22, 1, 0.36, 1) 0.18s forwards;
+  will-change: transform, opacity;
+}
+
+/* 3.5s VesperX Pro Activation Ceremony */
+@keyframes vesperx-pro-overlay {
+  0% {
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  86% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes vesperx-pro-ring-expand {
+  0% {
+    transform: scale(0.35);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+@keyframes vesperx-pro-emblem {
+  0% {
+    transform: scale(0.65);
+    opacity: 0;
+  }
+  22% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  78% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0;
+  }
+}
+
+.vesperx-pro-overlay {
+  animation: vesperx-pro-overlay 3.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vesperx-pro-emblem {
+  animation: vesperx-pro-emblem 3.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.vesperx-pro-ring-1 {
+  animation: vesperx-pro-ring-expand 2.2s cubic-bezier(0.16, 1, 0.3, 1) 0.15s forwards;
+  will-change: transform, opacity;
+}
+
+.vesperx-pro-ring-2 {
+  animation: vesperx-pro-ring-expand 2.4s cubic-bezier(0.16, 1, 0.3, 1) 0.55s forwards;
+  will-change: transform, opacity;
 }
 
 /* Apple AirDrop / Find My monochrome concentric radar pulse */
@@ -168,10 +358,6 @@
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55), 0 6px 18px rgba(0, 0, 0, 0.8);
 }
 
-.vesper-range-slider:active::-webkit-slider-thumb {
-  transform: scale(1.18);
-}
-
 .vesper-range-slider::-moz-range-track {
   height: 10px;
   background: transparent;
@@ -188,17 +374,19 @@
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
-.vesper-range-slider:hover::-moz-range-thumb,
-.vesper-range-slider:focus-visible::-moz-range-thumb {
-  transform: scale(1.12);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55), 0 6px 18px rgba(0, 0, 0, 0.8);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .animate-vesper-orb,
   .animate-vesper-radar,
-  .vesper-shimmer-bg {
+  .vesperx-metallic-text,
+  .vesperx-particle,
+  .vesperx-splash-overlay,
+  .vesperx-splash-emblem,
+  .vesperx-splash-pulse,
+  .vesperx-splash-sheen,
+  .vesperx-pro-overlay,
+  .vesperx-pro-emblem,
+  .vesperx-pro-ring-1,
+  .vesperx-pro-ring-2 {
     animation: none !important;
   }
 }
-

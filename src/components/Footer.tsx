@@ -1,10 +1,13 @@
 import React from 'react';
 import { Globe2 } from 'lucide-react';
 import { ActiveTab } from '../types';
+import { MaxLogo, TelegramLogo, VesperXLogo, WhatsAppLogo } from './BrandIcons';
+import { LegalDocType } from './LegalModal';
 
 interface FooterProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  onOpenLegal: (doc: LegalDocType) => void;
 }
 
 const FOOTER_NAV: { id: ActiveTab; label: string }[] = [
@@ -32,9 +35,13 @@ const RF_CITIES = [
   'Нижний Новгород',
 ];
 
-export const Footer: React.FC<FooterProps> = ({ activeTab, onSelectTab }) => {
+export const Footer: React.FC<FooterProps> = ({
+  activeTab,
+  onSelectTab,
+  onOpenLegal,
+}) => {
   return (
-    <footer className="relative z-10 mt-14 border-t border-white/[0.06] bg-black/75 backdrop-blur-2xl">
+    <footer className="relative z-10 mt-10 border-t border-white/[0.06] bg-black/78 pb-20 backdrop-blur-2xl md:pb-0">
       <div className="mx-auto max-w-[1360px] px-4 py-10 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.15fr_1.6fr] lg:items-start">
           {/* Brand & Tagline */}
@@ -44,30 +51,15 @@ export const Footer: React.FC<FooterProps> = ({ activeTab, onSelectTab }) => {
               onClick={() => onSelectTab('search')}
               className="group inline-flex items-center gap-2.5 text-left"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.05] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]">
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M4.5 6.5L12 19L19.5 6.5"
-                    stroke="#FFFFFF"
-                    strokeWidth="2.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.06] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]">
+                <VesperXLogo className="h-4.5 w-4.5" />
               </span>
               <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
-                Vesper
+                Vesper<span className="text-neutral-300">X</span>
               </span>
             </button>
-            <p className="mt-3 max-w-[360px] text-[13px] leading-relaxed text-neutral-400">
-              Рабочая B2B-платформа поиска локальных клиентов, обмена опытом и совместных проектов для веб-разработчиков и дизайнеров по всей России.
+            <p className="mt-3 max-w-[380px] text-[13px] leading-relaxed text-neutral-400">
+              Открытая платформа поиска локального бизнеса РФ (Яндекс Карты и 2ГИС), CRM-канбана и комьюнити разработчиков и дизайнеров.
             </p>
           </div>
 
@@ -97,7 +89,7 @@ export const Footer: React.FC<FooterProps> = ({ activeTab, onSelectTab }) => {
             <div>
               <p className="inline-flex items-center gap-1.5 text-[12px] font-medium text-neutral-500">
                 <Globe2 className="h-3.5 w-3.5 text-neutral-400" />
-                База 12 городов РФ · Яндекс Карты и 2ГИС
+                База локального бизнеса РФ · Яндекс Карты и 2ГИС
               </p>
               <p className="mt-1.5 text-[12.5px] leading-relaxed text-neutral-400">
                 {RF_CITIES.join(' · ')}
@@ -106,9 +98,40 @@ export const Footer: React.FC<FooterProps> = ({ activeTab, onSelectTab }) => {
           </div>
         </div>
 
-        <div className="mt-8 flex flex-col items-start justify-between gap-2 border-t border-white/[0.06] pt-5 text-[12px] text-neutral-500 sm:flex-row sm:items-center">
-          <span>© 2026 Vesper · Платформа для веб-студий, разработчиков и дизайнеров</span>
-          <span className="font-mono text-neutral-500">WhatsApp · Telegram · MAX</span>
+        {/* Bottom Legal & Official Messenger Icons Row */}
+        <div className="mt-8 flex flex-col items-start justify-between gap-4 border-t border-white/[0.06] pt-5 text-[12px] text-neutral-500 lg:flex-row lg:items-center">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <span>© 2026 VesperX · 100% Early Access</span>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('privacy')}
+              className="text-neutral-400 underline underline-offset-2 transition-colors hover:text-white"
+            >
+              Политика конфиденциальности (152-ФЗ)
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('terms')}
+              className="text-neutral-400 underline underline-offset-2 transition-colors hover:text-white"
+            >
+              Пользовательское соглашение
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-[12.5px] font-medium text-neutral-300">
+            <span className="inline-flex items-center gap-1.5">
+              <WhatsAppLogo className="h-4 w-4 text-[#25D366]" />
+              <span>WhatsApp</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
+              <span>Telegram</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <MaxLogo className="h-4 w-4" />
+              <span>MAX</span>
+            </span>
+          </div>
         </div>
       </div>
     </footer>

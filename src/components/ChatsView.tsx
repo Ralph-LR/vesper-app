@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  Camera,
+  Check,
   Download,
   FileText,
   Headphones,
@@ -11,6 +14,7 @@ import {
   Pin,
   PinOff,
   Play,
+  Plus,
   Search,
   Send,
   Square,
@@ -22,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  GroupChat,
   PlatformUser,
   RealtimeChatMessage,
   SupportAttachment,
@@ -40,6 +45,7 @@ import {
 export type ChatTarget =
   | { type: 'support' }
   | { type: 'community' }
+  | { type: 'group'; roomId: string }
   | { type: 'dm'; username: string };
 
 interface ChatsViewProps {
@@ -48,6 +54,7 @@ interface ChatsViewProps {
   onConsumeInitialDraft?: () => void;
   platformUsers: PlatformUser[];
   friendUsernames: string[];
+  groups: GroupChat[];
   pinnedRoomIds: string[];
   supportMessages: SupportMessage[];
   roomMessages: Record<string, RealtimeChatMessage[]>;
@@ -61,6 +68,11 @@ interface ChatsViewProps {
     audioBlob?: Blob | null;
     audioDuration?: number;
   }) => Promise<{ error?: string }>;
+  onCreateGroup: (params: {
+    name: string;
+    avatarFile?: File | null;
+    memberIds: string[];
+  }) => Promise<{ group?: GroupChat; error?: string }>;
   onTogglePinRoom: (roomId: string) => void;
   onToggleFriend: (username: string) => void;
   onOpenUserProfile: (username: string) => void;
@@ -130,7 +142,7 @@ const VoiceMessagePlayer: React.FC<{
 
   return (
     <div
-      className={`flex min-w-[210px] items-center gap-2.5 rounded-xl border px-2.5 py-2 ${
+      className={`flex min-w-[205px] items-center gap-2.5 rounded-xl border px-2.5 py-2 ${
         isOwn
           ? 'border-black/15 bg-black/[0.06] text-black'
           : 'border-white/[0.1] bg-black/35 text-white'
@@ -222,8 +234,9 @@ interface DialogEntry {
   preview: string;
   timeIso?: string;
   avatarUrl?: string;
-  kind: 'support' | 'community' | 'dm';
+  kind: 'support' | 'community' | 'group' | 'dm';
   peerUser?: PlatformUser;
+  group?: GroupChat;
 }
 
 export const ChatsView: React.FC<ChatsViewProps> = ({
@@ -232,6 +245,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   onConsumeInitialDraft,
   platformUsers,
   friendUsernames,
+  groups,
   pinnedRoomIds,
   supportMessages,
   roomMessages,
@@ -239,17 +253,36 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   onAppendSupportMessage,
   onClearSupportMessages,
   onSendRoomMessage,
+  onCreateGroup,
   onTogglePinRoom,
   onToggleFriend,
   onOpenUserProfile,
   onNotify,
 }) => {
   const [activeTarget, setActiveTarget] = useState<ChatTarget>(initialTarget);
+  // Telegram-logic mobile navigation: list screen <-> full-screen chat window
+  const [mobilePane, setMobilePane] = useState<'list' | 'chat'>(
+    initialTarget.type === 'dm' || initialDraft ? 'chat' : 'list'
+  );
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [draft, setDraft] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<SupportAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
+  // '+' menu & modals
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [contactModalOpen, setContactModalOpen] = useState(false);
+  const [contactQuery, setContactQuery] = useState('');
+
+  // Create group form state
+  const [groupName, setGroupName] = useState('');
+  const [groupAvatarFile, setGroupAvatarFile] = useState<File | null>(null);
+  const [groupAvatarPreview, setGroupAvatarPreview] = useState<string | null>(null);
+  const [groupMemberSearch, setGroupMemberSearch] = useState('');
+  const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
 
   // Voice recording state
   const [recording, setRecording] = useState(false);
@@ -263,20 +296,24 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const groupAvatarInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setActiveTarget(initialTarget);
+    if (initialTarget.type === 'dm') {
+      setMobilePane('chat');
+    }
   }, [initialTarget]);
 
   useEffect(() => {
     if (initialDraft && initialDraft.trim()) {
       setDraft(initialDraft);
+      setMobilePane('chat');
       onConsumeInitialDraft?.();
     }
   }, [initialDraft, onConsumeInitialDraft]);
 
-  // Cleanup active voice stream on unmount
   useEffect(() => {
     return () => {
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
@@ -298,16 +335,21 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     );
   }, [activeTarget, otherUsers]);
 
+  const activeGroup = useMemo(() => {
+    if (activeTarget.type !== 'group') return null;
+    return groups.find((g) => g.roomId === activeTarget.roomId) ?? null;
+  }, [activeTarget, groups]);
+
   const activeRoomId = useMemo(() => {
     if (activeTarget.type === 'support') return 'support';
     if (activeTarget.type === 'community') return GENERAL_ROOM_ID;
+    if (activeTarget.type === 'group') return activeTarget.roomId;
     if (activeDmUser && profile.id) {
       return buildDmRoomId(profile.id, activeDmUser.id);
     }
-    return GENERAL_ROOM_ID;
+    return 'support';
   }, [activeTarget, activeDmUser, profile.id]);
 
-  // Auto-scroll when room or messages change
   const currentRoomMessages = useMemo(() => {
     if (activeTarget.type === 'support') return [];
     return roomMessages[activeRoomId] ?? [];
@@ -317,16 +359,27 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeRoomId, supportMessages.length, currentRoomMessages.length, sending]);
+  }, [activeRoomId, supportMessages.length, currentRoomMessages.length, sending, mobilePane]);
 
-  // Search members by @username or name
   const searchedUsers = useMemo(() => {
     const q = sidebarQuery.trim();
     if (!q) return [];
     return searchPlatformUsers(otherUsers, q);
   }, [otherUsers, sidebarQuery]);
 
-  // Assemble all dialogs (Support, General Chat, friends, active DM, and any user with DM messages)
+  const modalContactResults = useMemo(() => {
+    const q = contactQuery.trim();
+    if (!q) return otherUsers.slice(0, 12);
+    return searchPlatformUsers(otherUsers, q);
+  }, [otherUsers, contactQuery]);
+
+  const groupCandidateUsers = useMemo(() => {
+    const q = groupMemberSearch.trim();
+    if (!q) return otherUsers.slice(0, 14);
+    return searchPlatformUsers(otherUsers, q);
+  }, [otherUsers, groupMemberSearch]);
+
+  // Assemble all dialogs (ONLY Support pinned by default; Groups + DMs + Community chat in unpinned unless pinned by user)
   const allDialogs = useMemo<DialogEntry[]>(() => {
     const lastSupport = supportMessages[supportMessages.length - 1];
     const generalMsgs = roomMessages[GENERAL_ROOM_ID] ?? [];
@@ -336,18 +389,18 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       {
         roomId: 'support',
         target: { type: 'support' },
-        title: 'Поддержка Vesper',
-        subtitle: 'Онлайн-помощник',
+        title: 'Поддержка VesperX',
+        subtitle: 'Служба заботы и помощь по платформе',
         preview: lastSupport?.audioUrl
           ? 'Голосовое сообщение'
-          : lastSupport?.text || 'Задайте любой вопрос по платформе',
+          : lastSupport?.text || 'Задайте любой вопрос по VesperX',
         timeIso: lastSupport?.createdAt,
         kind: 'support',
       },
       {
         roomId: GENERAL_ROOM_ID,
         target: { type: 'community' },
-        title: 'Общий чат Vesper',
+        title: 'Общий чат VesperX',
         subtitle: `${platformUsers.length} участников`,
         preview: lastGeneral
           ? `${lastGeneral.senderName.split(' ')[0]}: ${
@@ -355,12 +408,34 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 ? 'Голосовое сообщение'
                 : lastGeneral.content || 'Вложение'
             }`
-          : 'Сообщество участников платформы',
+          : 'Сообщество разработчиков и дизайнеров',
         timeIso: lastGeneral?.createdAt,
         kind: 'community',
       },
     ];
 
+    // User-created group chats
+    groups.forEach((grp) => {
+      const thread = roomMessages[grp.roomId] ?? [];
+      const lastMsg = thread[thread.length - 1];
+      entries.push({
+        roomId: grp.roomId,
+        target: { type: 'group', roomId: grp.roomId },
+        title: grp.name,
+        subtitle: `${grp.memberIds.length} участников`,
+        preview: lastMsg
+          ? `${lastMsg.senderName.split(' ')[0]}: ${
+              lastMsg.audioUrl ? 'Голосовое сообщение' : lastMsg.content || 'Вложение'
+            }`
+          : 'Групповой чат создан',
+        timeIso: lastMsg?.createdAt ?? grp.createdAt,
+        avatarUrl: grp.avatarUrl,
+        kind: 'group',
+        group: grp,
+      });
+    });
+
+    // Direct messages
     const dmUserIds = new Set<string>();
     otherUsers.forEach((u) => {
       if (friendUsernames.includes(u.username)) dmUserIds.add(u.id);
@@ -372,7 +447,6 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       if (peerId) dmUserIds.add(peerId);
     });
 
-    // Also include any DM room explicitly pinned by the user
     pinnedRoomIds.forEach((roomId) => {
       const peerId = extractPeerIdFromDmRoom(roomId, profile.id);
       if (peerId) dmUserIds.add(peerId);
@@ -393,7 +467,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             ? lastMsg.audioUrl
               ? 'Голосовое сообщение'
               : lastMsg.content || 'Вложение'
-            : 'Начните диалог',
+            : 'Начните личный диалог',
           timeIso: lastMsg?.createdAt,
           avatarUrl: user.avatarUrl,
           kind: 'dm',
@@ -406,6 +480,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     supportMessages,
     roomMessages,
     platformUsers.length,
+    groups,
     otherUsers,
     friendUsernames,
     activeDmUser,
@@ -430,6 +505,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     regular.sort(sortByTime);
     return { pinnedDialogs: pinned, unpinnedDialogs: regular };
   }, [allDialogs, pinnedRoomIds]);
+
+  const openDialog = (target: ChatTarget) => {
+    setActiveTarget(target);
+    setMobilePane('chat');
+  };
 
   const handleFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -467,6 +547,50 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     setPendingAttachments((prev) => prev.filter((a) => a.id !== id));
   };
 
+  const handleGroupAvatarPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_FILE_BYTES) {
+      onNotify('Изображение группы должно быть не больше 3 МБ');
+      return;
+    }
+    setGroupAvatarFile(file);
+    try {
+      const url = await readFileAsDataUrl(file);
+      setGroupAvatarPreview(url);
+    } catch {
+      setGroupAvatarPreview(null);
+    }
+  };
+
+  const handleCreateGroupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creatingGroup) return;
+    setCreatingGroup(true);
+    const res = await onCreateGroup({
+      name: groupName,
+      avatarFile: groupAvatarFile,
+      memberIds: selectedGroupMemberIds,
+    });
+    setCreatingGroup(false);
+
+    if (res.error) {
+      onNotify(res.error);
+      return;
+    }
+    if (res.group) {
+      setGroupName('');
+      setGroupAvatarFile(null);
+      setGroupAvatarPreview(null);
+      setSelectedGroupMemberIds([]);
+      setGroupMemberSearch('');
+      setCreateGroupOpen(false);
+      openDialog({ type: 'group', roomId: res.group.roomId });
+      onNotify(`Группа «${res.group.name}» создана`);
+    }
+  };
+
   const sendMessage = async (voiceOverride?: { blob: Blob; duration: number }) => {
     const trimmed = draft.trim();
     const hasAttachments = pendingAttachments.length > 0;
@@ -479,7 +603,6 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       setPendingAttachments([]);
     }
 
-    // 1. Support AI channel
     if (activeTarget.type === 'support') {
       setSending(true);
       let audioDataUrl: string | undefined;
@@ -510,8 +633,8 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             message:
               trimmed ||
               (voiceOverride
-                ? 'Пользователь отправил голосовое сообщение в поддержку.'
-                : 'Пользователь прикрепил файл в чат поддержки.'),
+                ? 'Пользователь отправил голосовое сообщение в поддержку VesperX.'
+                : 'Пользователь прикрепил файл в чат поддержки VesperX.'),
             senderName: profile.name,
             attachments: attachmentsToSend.map((a) => ({
               name: a.name,
@@ -547,7 +670,6 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       return;
     }
 
-    // 2. Supabase Realtime Room (General chat or Personal DM)
     setSending(true);
     const res = await onSendRoomMessage({
       roomId: activeRoomId,
@@ -568,7 +690,6 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     void sendMessage();
   };
 
-  // Voice recording controls
   const startVoiceRecording = async () => {
     if (recording || sending) return;
     if (
@@ -666,6 +787,9 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const isTargetSelected = (entry: DialogEntry) => {
     if (entry.kind === 'support') return activeTarget.type === 'support';
     if (entry.kind === 'community') return activeTarget.type === 'community';
+    if (entry.kind === 'group') {
+      return activeTarget.type === 'group' && activeTarget.roomId === entry.roomId;
+    }
     return (
       activeTarget.type === 'dm' &&
       entry.peerUser?.username.toLowerCase() === activeTarget.username.toLowerCase()
@@ -689,14 +813,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       >
         <button
           type="button"
-          onClick={() => setActiveTarget(entry.target)}
+          onClick={() => openDialog(entry.target)}
           className="flex min-w-0 flex-1 items-center gap-3 px-2.5 py-2.5 text-left"
         >
-          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.1] bg-white/[0.06] font-display text-[12px] font-semibold text-white">
+          <div className="relative flex h-10.5 w-10.5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.1] bg-white/[0.06] font-display text-[12px] font-semibold text-white">
             {entry.kind === 'support' ? (
               <Headphones className="h-4.5 w-4.5" />
-            ) : entry.kind === 'community' ? (
-              <Users className="h-4.5 w-4.5" />
             ) : entry.avatarUrl ? (
               <img
                 src={entry.avatarUrl}
@@ -704,6 +826,8 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
+            ) : entry.kind === 'community' || entry.kind === 'group' ? (
+              <Users className="h-4.5 w-4.5" />
             ) : (
               getInitials(entry.title)
             )}
@@ -752,36 +876,106 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-[1320px] px-4 pb-12 pt-6 sm:px-6 lg:px-8">
-      {/* Telegram Web Two-Column Monochrome Frosted Glass Messenger */}
-      <div className="vesper-glass grid h-[76vh] min-h-[560px] max-h-[820px] grid-cols-1 overflow-hidden rounded-3xl md:grid-cols-[310px_minmax(0,1fr)] lg:grid-cols-[340px_minmax(0,1fr)]">
-        {/* LEFT COLUMN: Search + Pinned + Personal Dialogs */}
-        <aside className="flex flex-col border-b border-white/[0.06] bg-white/[0.015] md:border-b-0 md:border-r">
-          <div className="border-b border-white/[0.06] p-3.5">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
-              <input
-                type="text"
-                value={sidebarQuery}
-                onChange={(e) => setSidebarQuery(e.target.value)}
-                placeholder="Поиск участников по @username..."
-                className="h-9.5 w-full rounded-xl border border-white/[0.07] bg-black/45 pl-9 pr-8 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/20 focus:outline-none"
-              />
-              {sidebarQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSidebarQuery('')}
-                  aria-label="Очистить поиск"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
+    <div className="mx-auto max-w-[1320px] px-3 pb-24 pt-4 sm:px-6 md:pb-12 md:pt-6 lg:px-8">
+      {/* Telegram-Logic Responsive Messenger: Desktop Split / Mobile Fullscreen List <-> Chat */}
+      <div className="vesper-glass grid h-[calc(100dvh-160px)] min-h-[520px] md:h-[76vh] md:max-h-[820px] grid-cols-1 overflow-hidden rounded-3xl md:grid-cols-[320px_minmax(0,1fr)] lg:grid-cols-[350px_minmax(0,1fr)]">
+        {/* LEFT PANE: Dialog List (Mobile: full screen ONLY when mobilePane === 'list') */}
+        <aside
+          className={`min-h-0 flex-col border-white/[0.06] bg-white/[0.015] md:flex md:border-r ${
+            mobilePane === 'list' ? 'flex' : 'hidden'
+          }`}
+        >
+          {/* Header with Search + '+' Action Button */}
+          <div className="relative border-b border-white/[0.06] p-3.5">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
+                <input
+                  type="text"
+                  value={sidebarQuery}
+                  onChange={(e) => setSidebarQuery(e.target.value)}
+                  placeholder="Поиск по @username..."
+                  className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/50 pl-9 pr-8 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/25 focus:outline-none"
+                />
+                {sidebarQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarQuery('')}
+                    aria-label="Очистить поиск"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPlusMenuOpen((v) => !v)}
+                aria-label="Новое действие: создать группу или написать участнику"
+                title="Создать группу или написать по @username"
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-all active:scale-95 ${
+                  plusMenuOpen
+                    ? 'border-white bg-white text-black'
+                    : 'border-white/[0.1] bg-white/[0.05] text-white hover:border-white/[0.22] hover:bg-white/[0.12]'
+                }`}
+              >
+                <Plus className="h-4.5 w-4.5" />
+              </button>
             </div>
+
+            {/* '+' Popover Menu */}
+            {plusMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setPlusMenuOpen(false)}
+                />
+                <div className="absolute right-3.5 top-15 z-30 w-64 overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0B10]/96 p-1.5 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.95)] backdrop-blur-2xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      setCreateGroupOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-white transition-colors hover:bg-white/[0.08]"
+                  >
+                    <span className="flex h-7.5 w-7.5 items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.05]">
+                      <Users className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <p className="font-medium text-white">Создать группу</p>
+                      <p className="text-[11px] text-neutral-400">
+                        Название, аватар и участники
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlusMenuOpen(false);
+                      setContactModalOpen(true);
+                    }}
+                    className="mt-0.5 flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13px] font-medium text-white transition-colors hover:bg-white/[0.08]"
+                  >
+                    <span className="flex h-7.5 w-7.5 items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.05]">
+                      <UserPlus className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <p className="font-medium text-white">Написать по @username</p>
+                      <p className="text-[11px] text-neutral-400">
+                        Найти и добавить контакт
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
+          {/* Dialogs Scroll List */}
           <div className="flex-1 overflow-y-auto p-2">
-            {/* Global @username Search Results inside Chats */}
             {sidebarQuery.trim() ? (
               <div>
                 <p className="px-2.5 pb-1.5 pt-1 text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-500">
@@ -798,7 +992,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                         key={user.id}
                         type="button"
                         onClick={() => {
-                          setActiveTarget({ type: 'dm', username: user.username });
+                          openDialog({ type: 'dm', username: user.username });
                           setSidebarQuery('');
                         }}
                         className="flex w-full items-center gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-colors hover:bg-white/[0.05]"
@@ -840,12 +1034,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 )}
 
                 <p className="mt-4 px-2.5 pb-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-500">
-                  Личные диалоги
+                  Чаты и группы
                 </p>
 
                 {unpinnedDialogs.length === 0 ? (
                   <p className="px-2.5 py-4 text-[12px] leading-relaxed text-neutral-500">
-                    Введите @username в поиске сверху или откройте профиль автора в «Кейсах» и «Статьях», чтобы написать напрямую.
+                    Нажмите «+» сверху, чтобы создать групповой чат или написать участнику по @username.
                   </p>
                 ) : (
                   <div className="space-y-1">{unpinnedDialogs.map(renderDialogRow)}</div>
@@ -855,57 +1049,82 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
           </div>
         </aside>
 
-        {/* RIGHT COLUMN: Active Dialog Window */}
-        <section className="flex min-h-0 flex-col">
-          {/* Chat Header */}
-          <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] bg-white/[0.02] px-5 py-3.5">
-            {activeTarget.type === 'support' && (
-              <>
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9.5 w-9.5 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.06] text-white">
+        {/* RIGHT PANE: Active Chat Window (Mobile: full screen ONLY when mobilePane === 'chat') */}
+        <section
+          className={`min-h-0 flex-col md:flex ${
+            mobilePane === 'chat' ? 'flex' : 'hidden'
+          }`}
+        >
+          {/* Chat Header with Mobile '← Назад' button */}
+          <div className="flex items-center justify-between gap-2.5 border-b border-white/[0.06] bg-white/[0.02] px-3.5 py-3 sm:px-5">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMobilePane('list')}
+                aria-label="Назад к списку чатов"
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 text-[12.5px] font-medium text-white transition-colors hover:bg-white/[0.12] md:hidden"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>Назад</span>
+              </button>
+
+              {activeTarget.type === 'support' && (
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.06] text-white">
                     <Headphones className="h-4 w-4" />
                   </div>
-                  <div>
-                    <h2 className="font-display text-[15px] font-semibold text-white">
-                      Поддержка Vesper
+                  <div className="min-w-0">
+                    <h2 className="truncate font-display text-[15px] font-semibold text-white">
+                      Поддержка VesperX
                     </h2>
-                    <p className="text-[12px] text-neutral-400">
+                    <p className="truncate text-[12px] text-neutral-400">
                       Помощь по платформе, сделкам и настройкам
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClearSupportMessages();
-                    onNotify('История поддержки очищена');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[12px] font-medium text-neutral-400 transition-colors hover:bg-white/[0.08] hover:text-white"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Очистить</span>
-                </button>
-              </>
-            )}
+              )}
 
-            {activeTarget.type === 'community' && (
-              <div className="flex items-center gap-3">
-                <div className="flex h-9.5 w-9.5 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.06] text-white">
-                  <Users className="h-4 w-4" />
+              {activeTarget.type === 'community' && (
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.06] text-white">
+                    <Users className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="truncate font-display text-[15px] font-semibold text-white">
+                      Общий чат VesperX
+                    </h2>
+                    <p className="truncate text-[12px] text-neutral-400">
+                      {platformUsers.length} участников · Realtime
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="font-display text-[15px] font-semibold text-white">
-                    Общий чат Vesper
-                  </h2>
-                  <p className="text-[12px] text-neutral-400">
-                    {platformUsers.length} участников · Realtime-синхронизация
-                  </p>
-                </div>
-              </div>
-            )}
+              )}
 
-            {activeTarget.type === 'dm' && activeDmUser && (
-              <>
+              {activeTarget.type === 'group' && activeGroup && (
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9.5 w-9.5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.1] bg-white/[0.06] text-white">
+                    {activeGroup.avatarUrl ? (
+                      <img
+                        src={activeGroup.avatarUrl}
+                        alt={activeGroup.name}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Users className="h-4 w-4" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="truncate font-display text-[15px] font-semibold text-white">
+                      {activeGroup.name}
+                    </h2>
+                    <p className="truncate text-[12px] text-neutral-400">
+                      Группа · {activeGroup.memberIds.length} участников
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {activeTarget.type === 'dm' && activeDmUser && (
                 <button
                   type="button"
                   onClick={() => onOpenUserProfile(activeDmUser.username)}
@@ -928,49 +1147,63 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                       {activeDmUser.name}
                     </h2>
                     <p className="truncate font-mono text-[12px] text-neutral-400">
-                      @{activeDmUser.username} · {activeDmUser.city}
+                      @{activeDmUser.username}
                     </p>
                   </div>
                 </button>
+              )}
+            </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onToggleFriend(activeDmUser.username)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-medium transition-colors active:scale-[0.98] ${
-                      isActiveDmFriend
-                        ? 'border-white/[0.14] bg-white/[0.08] text-white'
-                        : 'border-white/[0.08] bg-white/[0.03] text-neutral-300 hover:bg-white/[0.08] hover:text-white'
-                    }`}
-                  >
-                    {isActiveDmFriend ? (
-                      <>
-                        <UserCheck className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">В друзьях</span>
-                      </>
-                    ) : (
-                      <>
-                        <UserPlus className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">В друзья</span>
-                      </>
-                    )}
-                  </button>
+            {/* Right Header Actions */}
+            {activeTarget.type === 'support' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClearSupportMessages();
+                  onNotify('История поддержки очищена');
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[12px] font-medium text-neutral-400 transition-colors hover:bg-white/[0.08] hover:text-white"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Очистить</span>
+              </button>
+            )}
 
-                  <button
-                    type="button"
-                    onClick={() => onOpenUserProfile(activeDmUser.username)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-[12px] font-medium text-neutral-200 transition-colors hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white active:scale-[0.98]"
-                  >
-                    <User className="h-3.5 w-3.5" />
-                    <span>Профиль</span>
-                  </button>
-                </div>
-              </>
+            {activeTarget.type === 'dm' && activeDmUser && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleFriend(activeDmUser.username)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium transition-colors active:scale-[0.98] ${
+                    isActiveDmFriend
+                      ? 'border-white/[0.14] bg-white/[0.08] text-white'
+                      : 'border-white/[0.08] bg-white/[0.03] text-neutral-300 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  {isActiveDmFriend ? (
+                    <UserCheck className="h-3.5 w-3.5" />
+                  ) : (
+                    <UserPlus className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {isActiveDmFriend ? 'В друзьях' : 'В друзья'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenUserProfile(activeDmUser.username)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 text-[12px] font-medium text-neutral-200 transition-colors hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white active:scale-[0.98]"
+                >
+                  <User className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Профиль</span>
+                </button>
+              </div>
             )}
           </div>
 
           {/* Messages Stream */}
-          <div ref={scrollRef} className="flex-1 space-y-3.5 overflow-y-auto px-5 py-5">
+          <div ref={scrollRef} className="flex-1 space-y-3.5 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
             {activeTarget.type === 'support' && (
               <>
                 {supportMessages.map((msg) => {
@@ -981,7 +1214,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                       className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                     >
                       <div
-                        className={`max-w-[82%] rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed sm:max-w-[74%] ${
+                        className={`max-w-[86%] rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed sm:max-w-[74%] ${
                           isUser
                             ? 'rounded-br-md bg-white text-black'
                             : 'rounded-bl-md border border-white/[0.08] bg-white/[0.04] text-neutral-100'
@@ -1064,20 +1297,22 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                     <p className="font-display text-[15px] font-semibold text-white">
                       {activeTarget.type === 'community'
                         ? 'В общем чате пока нет сообщений'
-                        : activeDmUser
-                          ? `Начните диалог с ${activeDmUser.name}`
-                          : 'Выберите участника'}
+                        : activeTarget.type === 'group' && activeGroup
+                          ? `Группа «${activeGroup.name}» готова к общению`
+                          : activeDmUser
+                            ? `Начните диалог с ${activeDmUser.name}`
+                            : 'Выберите диалог'}
                     </p>
                     <p className="mt-1 max-w-sm text-[13px] text-neutral-500">
-                      {activeTarget.type === 'community'
-                        ? 'Напишите первое сообщение, прикрепите файл или отправьте голосовое — все участники увидят его мгновенно.'
-                        : 'Обсудите проект, обменяйтесь файлами или запишите голосовое сообщение прямо здесь.'}
+                      Отправьте текстовое сообщение, фото, файл или запишите голосовое — всё синхронизируется мгновенно.
                     </p>
                   </div>
                 ) : (
                   currentRoomMessages.map((msg) => {
                     const isMe = Boolean(msg.isCurrentUser);
-                    const showAuthorHeader = activeTarget.type === 'community' && !isMe;
+                    const showAuthorHeader =
+                      (activeTarget.type === 'community' || activeTarget.type === 'group') &&
+                      !isMe;
 
                     return (
                       <div
@@ -1104,7 +1339,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                         )}
 
                         <div
-                          className={`max-w-[82%] rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed sm:max-w-[74%] ${
+                          className={`max-w-[86%] rounded-2xl px-4 py-3 text-[13.5px] leading-relaxed sm:max-w-[74%] ${
                             isMe
                               ? 'rounded-br-md bg-white text-black'
                               : 'rounded-bl-md border border-white/[0.08] bg-white/[0.04] text-neutral-100'
@@ -1180,7 +1415,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
           {/* Pending Attachments Bar */}
           {pendingAttachments.length > 0 && (
-            <div className="flex flex-wrap gap-2 border-t border-white/[0.06] bg-black/30 px-5 py-2.5">
+            <div className="flex flex-wrap gap-2 border-t border-white/[0.06] bg-black/35 px-4 py-2.5 sm:px-5">
               {pendingAttachments.map((att) => (
                 <div
                   key={att.id}
@@ -1209,10 +1444,10 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             </div>
           )}
 
-          {/* Composer Bar (with Attachments + Browser MediaRecorder Voice Button) */}
+          {/* Composer Bar */}
           <form
             onSubmit={handleSubmit}
-            className="flex items-center gap-2 border-t border-white/[0.06] bg-white/[0.02] px-4 py-3"
+            className="flex items-center gap-2 border-t border-white/[0.06] bg-white/[0.02] px-3 py-3 sm:px-4"
           >
             <input
               ref={imageInputRef}
@@ -1237,32 +1472,27 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             />
 
             {recording ? (
-              <div className="flex flex-1 items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2">
+              <div className="flex flex-1 items-center justify-between gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2">
                 <div className="flex items-center gap-2.5">
-                  <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-400" />
-                  <span className="text-[13px] font-medium text-white">
-                    Запись голосового...
-                  </span>
-                  <span className="font-mono text-[12.5px] tabular-nums text-rose-200">
-                    {formatDuration(recordingSeconds)}
+                  <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
+                  <span className="font-mono text-[13px] font-medium tabular-nums text-white">
+                    Запись {formatDuration(recordingSeconds)}
                   </span>
                 </div>
-
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => stopVoiceRecording(true)}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 text-[12px] font-medium text-neutral-300 transition-colors hover:bg-white/[0.12] hover:text-white"
+                    className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[12px] text-neutral-300 hover:text-white"
                   >
-                    <X className="h-3.5 w-3.5" />
                     Отмена
                   </button>
                   <button
                     type="button"
                     onClick={() => stopVoiceRecording(false)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-[12px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.97]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1 text-[12px] font-semibold text-black hover:bg-neutral-200"
                   >
-                    <Square className="h-3 w-3 fill-current" />
+                    <Square className="h-3 w-3 fill-black" />
                     Отправить
                   </button>
                 </div>
@@ -1274,17 +1504,16 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   onClick={() => imageInputRef.current?.click()}
                   aria-label="Прикрепить фото"
                   title="Прикрепить фото"
-                  className="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-neutral-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-neutral-400 transition-colors hover:bg-white/[0.09] hover:text-white"
                 >
                   <ImagePlus className="h-4 w-4" />
                 </button>
-
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   aria-label="Прикрепить файл"
                   title="Прикрепить файл"
-                  className="flex h-9.5 w-9.5 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-neutral-400 transition-colors hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white"
+                  className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.03] text-neutral-400 transition-colors hover:bg-white/[0.09] hover:text-white"
                 >
                   <Paperclip className="h-4 w-4" />
                 </button>
@@ -1293,80 +1522,319 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   type="text"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder={
-                    activeTarget.type === 'support'
-                      ? 'Напишите вопрос в поддержку...'
-                      : activeTarget.type === 'community'
-                        ? 'Написать в общий чат Vesper...'
-                        : activeDmUser
-                          ? `Сообщение для @${activeDmUser.username}...`
-                          : 'Напишите сообщение...'
-                  }
+                  placeholder="Написать сообщение..."
                   className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/50 px-3.5 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/25 focus:outline-none"
                 />
 
-                <button
-                  type="button"
-                  onClick={() => void startVoiceRecording()}
-                  disabled={sending}
-                  aria-label="Записать голосовое сообщение"
-                  title="Записать голосовое сообщение"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-neutral-300 transition-colors hover:border-white/[0.2] hover:bg-white/[0.1] hover:text-white active:scale-[0.96] disabled:opacity-40"
-                >
-                  <Mic className="h-4 w-4" />
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={sending || (!draft.trim() && pendingAttachments.length === 0)}
-                  aria-label="Отправить сообщение"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-black transition-colors hover:bg-neutral-200 active:scale-[0.96] disabled:opacity-40"
-                >
-                  {sending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="h-4 w-4" />
-                  )}
-                </button>
+                {draft.trim() || pendingAttachments.length > 0 ? (
+                  <button
+                    type="submit"
+                    disabled={sending}
+                    aria-label="Отправить"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-black transition-all hover:bg-neutral-200 active:scale-95 disabled:opacity-50"
+                  >
+                    {sending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Send className="h-4 w-4" />
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void startVoiceRecording()}
+                    aria-label="Записать голосовое сообщение"
+                    title="Записать голосовое сообщение"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.05] text-neutral-200 transition-colors hover:bg-white/[0.12] hover:text-white"
+                  >
+                    <Mic className="h-4 w-4" />
+                  </button>
+                )}
               </>
             )}
           </form>
         </section>
       </div>
 
-      {/* Image Lightbox */}
-      {lightboxSrc && (
+      {/* Modal 1: Create Group Chat */}
+      {createGroupOpen && (
         <div
-          onClick={() => setLightboxSrc(null)}
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/88 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+          onClick={() => setCreateGroupOpen(false)}
         >
           <div
-            className="relative max-h-[88vh] max-w-[92vw]"
+            className="vesper-glass w-full max-w-[460px] rounded-3xl !bg-[#0A0A0E]/96 p-6"
             onClick={(e) => e.stopPropagation()}
           >
-            <img
-              src={lightboxSrc}
-              alt="Просмотр изображения"
-              className="max-h-[84vh] w-auto rounded-2xl border border-white/15 object-contain"
-            />
-            <div className="mt-3 flex items-center justify-end gap-2">
-              <a
-                href={lightboxSrc}
-                download="vesper-image.png"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 text-[12.5px] font-medium text-white hover:bg-white/20"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Скачать
-              </a>
+            <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
+              <div>
+                <h3 className="font-display text-[18px] font-bold text-white">
+                  Создать группу
+                </h3>
+                <p className="text-[12.5px] text-neutral-400">
+                  Общая комната в Realtime-чатах VesperX
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setLightboxSrc(null)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-[12.5px] font-semibold text-black hover:bg-neutral-200"
+                onClick={() => setCreateGroupOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-neutral-400 hover:text-white"
               >
-                Закрыть
+                <X className="h-4 w-4" />
               </button>
             </div>
+
+            <form onSubmit={handleCreateGroupSubmit} className="mt-4 space-y-4">
+              {/* Group Avatar + Name */}
+              <div className="flex items-center gap-3.5">
+                <input
+                  ref={groupAvatarInputRef}
+                  type="file"
+                  accept="image/*,.gif"
+                  className="hidden"
+                  onChange={handleGroupAvatarPicked}
+                />
+                <button
+                  type="button"
+                  onClick={() => groupAvatarInputRef.current?.click()}
+                  title="Загрузить аватар группы (PNG, JPG, GIF)"
+                  className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-dashed border-white/[0.2] bg-white/[0.04] text-neutral-400 transition-colors hover:border-white/40 hover:text-white"
+                >
+                  {groupAvatarPreview ? (
+                    <img
+                      src={groupAvatarPreview}
+                      alt="Аватар группы"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <Camera className="h-5 w-5" />
+                  )}
+                </button>
+                <div className="flex-1">
+                  <label className="text-[11.5px] text-neutral-400">Название группы</label>
+                  <input
+                    type="text"
+                    required
+                    value={groupName}
+                    onChange={(e) => setGroupName(e.target.value)}
+                    placeholder="Например: Фронтенд-команда"
+                    className="mt-1 h-10 w-full rounded-xl border border-white/[0.09] bg-black/55 px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Invite Members by @username */}
+              <div>
+                <div className="flex items-center justify-between text-[11.5px] text-neutral-400">
+                  <span>Добавить участников по @username</span>
+                  <span className="font-mono text-white">
+                    Выбрано: {selectedGroupMemberIds.length}
+                  </span>
+                </div>
+                <div className="relative mt-1.5">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
+                  <input
+                    type="text"
+                    value={groupMemberSearch}
+                    onChange={(e) => setGroupMemberSearch(e.target.value)}
+                    placeholder="Найти по @username или имени..."
+                    className="h-9.5 w-full rounded-xl border border-white/[0.08] bg-black/50 pl-9 pr-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                  />
+                </div>
+
+                <div className="mt-2 max-h-44 space-y-1 overflow-y-auto rounded-2xl border border-white/[0.06] bg-black/35 p-1.5">
+                  {groupCandidateUsers.length === 0 ? (
+                    <p className="py-4 text-center text-[12px] text-neutral-500">
+                      Участники не найдены
+                    </p>
+                  ) : (
+                    groupCandidateUsers.map((u) => {
+                      const picked = selectedGroupMemberIds.includes(u.id);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedGroupMemberIds((prev) =>
+                              picked ? prev.filter((id) => id !== u.id) : [...prev, u.id]
+                            )
+                          }
+                          className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left transition-colors ${
+                            picked ? 'bg-white/[0.12]' : 'hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-[13px] font-medium text-white">
+                              {u.name}
+                            </p>
+                            <p className="truncate font-mono text-[11px] text-neutral-400">
+                              @{u.username}
+                            </p>
+                          </div>
+                          <span
+                            className={`flex h-5 w-5 items-center justify-center rounded-md border ${
+                              picked
+                                ? 'border-white bg-white text-black'
+                                : 'border-white/20 text-transparent'
+                            }`}
+                          >
+                            <Check className="h-3 w-3" />
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={creatingGroup || groupName.trim().length < 2}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-white text-[13.5px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
+              >
+                {creatingGroup ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Users className="h-4 w-4" />
+                )}
+                Создать групповой чат
+              </button>
+            </form>
           </div>
+        </div>
+      )}
+
+      {/* Modal 2: Write by @username / Add Contact */}
+      {contactModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+          onClick={() => setContactModalOpen(false)}
+        >
+          <div
+            className="vesper-glass w-full max-w-[460px] rounded-3xl !bg-[#0A0A0E]/96 p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
+              <div>
+                <h3 className="font-display text-[18px] font-bold text-white">
+                  Написать по @username
+                </h3>
+                <p className="text-[12.5px] text-neutral-400">
+                  Найдите участника VesperX или добавьте в контакты
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setContactModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-neutral-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="relative mt-4">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
+              <input
+                type="text"
+                autoFocus
+                value={contactQuery}
+                onChange={(e) => setContactQuery(e.target.value)}
+                placeholder="Введите @username или имя..."
+                className="h-10.5 w-full rounded-xl border border-white/[0.1] bg-black/55 pl-9 pr-3 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/25 focus:outline-none"
+              />
+            </div>
+
+            <div className="mt-3 max-h-72 space-y-1.5 overflow-y-auto">
+              {modalContactResults.length === 0 ? (
+                <p className="py-8 text-center text-[13px] text-neutral-500">
+                  Участники по запросу «{contactQuery}» не найдены
+                </p>
+              ) : (
+                modalContactResults.map((user) => {
+                  const isFriend = friendUsernames.includes(user.username);
+                  return (
+                    <div
+                      key={user.id}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-3 py-2.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.1] bg-white/[0.06] text-[11.5px] font-semibold text-white">
+                          {user.avatarUrl ? (
+                            <img
+                              src={user.avatarUrl}
+                              alt={user.name}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            getInitials(user.name)
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-[13px] font-semibold text-white">
+                            {user.name}
+                          </p>
+                          <p className="truncate font-mono text-[11.5px] text-neutral-400">
+                            @{user.username}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onToggleFriend(user.username)}
+                          className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                            isFriend
+                              ? 'border-white/25 bg-white/15 text-white'
+                              : 'border-white/10 bg-white/[0.04] text-neutral-300 hover:bg-white/[0.1] hover:text-white'
+                          }`}
+                          title={isFriend ? 'В друзьях' : 'Добавить в контакты'}
+                        >
+                          {isFriend ? (
+                            <UserCheck className="h-3.5 w-3.5" />
+                          ) : (
+                            <UserPlus className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setContactModalOpen(false);
+                            openDialog({ type: 'dm', username: user.username });
+                          }}
+                          className="rounded-lg bg-white px-3 py-1.5 text-[12px] font-semibold text-black hover:bg-neutral-200"
+                        >
+                          Написать
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox for Images */}
+      {lightboxSrc && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-md"
+          onClick={() => setLightboxSrc(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxSrc(null)}
+            className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/70 text-white hover:bg-white/15"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={lightboxSrc}
+            alt="Просмотр вложения"
+            className="max-h-[86vh] max-w-[92vw] rounded-2xl object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
     </div>

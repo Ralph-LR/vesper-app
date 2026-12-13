@@ -285,6 +285,19 @@ export function mapProfileRow(
         .filter(Boolean)
         .slice(0, 4);
 
+  const rawBadges = Array.isArray(row.badges)
+    ? row.badges.map((b) => String(b)).filter(Boolean)
+    : ['early_access'];
+  const rawAccountRole = String(row.account_role ?? 'member');
+  const accountRole: PlatformUser['accountRole'] =
+    rawAccountRole === 'admin' ||
+    rawAccountRole === 'moderator' ||
+    rawAccountRole === 'curator'
+      ? rawAccountRole
+      : username.toLowerCase() === 'slims'
+        ? 'admin'
+        : 'member';
+
   return {
     id,
     username,
@@ -297,6 +310,10 @@ export function mapProfileRow(
     bio: String(row.bio ?? ''),
     skills,
     avatarUrl: safeMediaUrl(row.avatar_url ? String(row.avatar_url) : undefined),
+    bannerUrl: safeMediaUrl(row.banner_url ? String(row.banner_url) : undefined),
+    badges: rawBadges.length > 0 ? rawBadges : ['early_access'],
+    accountRole,
+    isPro: Boolean(row.is_pro ?? false),
     portfolioUrl: safeHref(row.portfolio_url ? String(row.portfolio_url) : undefined),
     online: Boolean(row.online ?? false),
   };

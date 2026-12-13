@@ -7,12 +7,14 @@ import {
   Handshake,
   MapPin,
   MessageSquare,
+  Shield,
   UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
 import { Article, CaseStudy, PlatformUser } from '../types';
 import { formatRub } from '../utils/vesperHelpers';
+import { ACCOUNT_ROLE_LABELS, PROFILE_BADGES } from '../data/offers';
 
 interface UserProfileModalProps {
   user: PlatformUser | null;
@@ -43,7 +45,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onToggleFriend,
   onMessageUser,
   onProposeCollaboration,
-  onNotify,
 }) => {
   useEffect(() => {
     if (!user) return;
@@ -53,6 +54,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [user, onClose]);
+
+  const activeBadges = user
+    ? PROFILE_BADGES.filter((b) => (user.badges ?? ['early_access']).includes(b.id))
+    : [];
 
   return (
     <AnimatePresence>
@@ -69,7 +74,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/75 backdrop-blur-md"
+            className="fixed inset-0 bg-black/78 backdrop-blur-md"
           />
 
           <motion.div
@@ -77,12 +82,32 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 flex max-h-[86vh] w-full max-w-[680px] flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0B0F]/95 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1),0_32px_90px_rgba(0,0,0,0.92)] backdrop-blur-2xl"
+            className="relative z-10 flex max-h-[88vh] w-full max-w-[680px] flex-col overflow-hidden rounded-3xl border border-white/[0.1] bg-[#09090D]/96 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_32px_90px_rgba(0,0,0,0.94)] backdrop-blur-2xl"
           >
-            {/* Header */}
-            <div className="flex items-start justify-between gap-4 border-b border-white/[0.06] px-6 py-5">
-              <div className="flex items-center gap-4">
-                <div className="relative flex h-15 w-15 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.12] bg-white/[0.06] font-display text-[18px] font-bold text-white">
+            {/* Discord-style Banner Header */}
+            <div className="relative h-32 w-full shrink-0 overflow-hidden bg-gradient-to-br from-white/[0.1] via-neutral-900 to-black sm:h-36">
+              {user.bannerUrl && (
+                <img
+                  src={user.bannerUrl}
+                  alt="Баннер профиля"
+                  className="h-full w-full object-cover"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#09090D] via-black/30 to-transparent" />
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Закрыть профиль"
+                className="absolute right-4 top-4 flex h-8.5 w-8.5 items-center justify-center rounded-full border border-white/[0.14] bg-black/65 text-neutral-200 backdrop-blur-md transition-colors hover:bg-black hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Identity Row overlapping banner */}
+            <div className="relative -mt-10 border-b border-white/[0.06] px-6 pb-5">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-[#09090D] bg-neutral-900 font-display text-[22px] font-bold text-white shadow-xl">
                   {user.avatarUrl ? (
                     <img
                       src={user.avatarUrl}
@@ -95,51 +120,62 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   )}
                 </div>
 
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-display text-[20px] font-bold tracking-[-0.02em] text-white">
-                      {user.name}
-                    </h2>
-                    <span className="font-mono text-[12px] text-neutral-400">
-                      Ур. {user.level} · {user.rankTitle}
+                <div className="flex flex-wrap items-center gap-1.5 pb-1">
+                  {user.isPro && (
+                    <span className="rounded-lg bg-white px-2.5 py-1 font-mono text-[11px] font-bold tracking-wider text-black">
+                      VESPERX PRO
                     </span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-neutral-400">
-                    <span className="font-mono text-neutral-300">@{user.username}</span>
-                    <span aria-hidden="true" className="text-neutral-600">
-                      ·
+                  )}
+                  {user.accountRole && user.accountRole !== 'member' && (
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/[0.08] px-2.5 py-1 text-[11px] font-semibold text-white">
+                      <Shield className="h-3 w-3" />
+                      {ACCOUNT_ROLE_LABELS[user.accountRole]}
                     </span>
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="h-3.5 w-3.5 text-neutral-500" />
-                      {user.city}
-                    </span>
-                    <span aria-hidden="true" className="text-neutral-600">
-                      ·
-                    </span>
-                    <span>{user.role}</span>
-                  </div>
+                  )}
+                  <span className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 font-mono text-[11.5px] text-neutral-300">
+                    Ур. {user.level} · {user.rankTitle}
+                  </span>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Закрыть профиль"
-                className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-neutral-400 transition-colors hover:bg-white/[0.1] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="mt-3">
+                <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white">
+                  {user.name}
+                </h2>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-neutral-400">
+                  <span className="font-mono text-neutral-300">@{user.username}</span>
+                  <span aria-hidden="true" className="text-neutral-600">·</span>
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 text-neutral-500" />
+                    {user.city}
+                  </span>
+                  <span aria-hidden="true" className="text-neutral-600">·</span>
+                  <span>{user.role}</span>
+                </div>
+
+                {activeBadges.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {activeBadges.map((b) => (
+                      <span
+                        key={b.id}
+                        className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium ${b.accent}`}
+                      >
+                        {b.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Scrollable Body */}
             <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
-              {/* Bio + Skills + Actions */}
               <div>
                 {user.bio ? (
                   <p className="text-[14px] leading-[1.65] text-neutral-200">{user.bio}</p>
                 ) : (
                   <p className="text-[13.5px] text-neutral-500">
-                    Участник платформы Vesper · {user.role}
+                    Участник платформы VesperX · {user.role}
                   </p>
                 )}
 

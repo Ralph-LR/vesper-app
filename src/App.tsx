@@ -6,6 +6,7 @@ import { VESPER_NEWS } from './data/offers';
 import { useVesperStore } from './hooks/useVesperStore';
 import { AuthView } from './components/AuthView';
 import { TopBar } from './components/TopBar';
+import { MobileTabBar } from './components/MobileTabBar';
 import { SearchWorkspaceView } from './components/SearchWorkspaceView';
 import { VolnaView } from './components/VolnaView';
 import { ScriptsView } from './components/ScriptsView';
@@ -15,6 +16,8 @@ import { ChatsView, ChatTarget } from './components/ChatsView';
 import { ProfileView } from './components/ProfileView';
 import { UserProfileModal } from './components/UserProfileModal';
 import { Footer } from './components/Footer';
+import { LegalDocType, LegalModal } from './components/LegalModal';
+import { VesperXProCeremony, VesperXSplash } from './components/VesperXSplash';
 
 interface ToastItem {
   id: number;
@@ -25,9 +28,10 @@ export default function App() {
   const store = useVesperStore();
   const [activeTab, setActiveTab] = useState<ActiveTab>('search');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [chatTarget, setChatTarget] = useState<ChatTarget>({ type: 'community' });
+  const [chatTarget, setChatTarget] = useState<ChatTarget>({ type: 'support' });
   const [chatInitialDraft, setChatInitialDraft] = useState<string>('');
   const [profileModalUsername, setProfileModalUsername] = useState<string | null>(null);
+  const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
 
   const notify = useCallback((message: string) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -49,7 +53,7 @@ export default function App() {
 
   const handleAddToDeals = useCallback(
     (business: Business, note?: string) => {
-      store.upsertDealFromBusiness(business, 'contacted', note);
+      store.upsertDealFromBusiness(business, 'new', note);
     },
     [store]
   );
@@ -104,7 +108,7 @@ export default function App() {
   const handleProposeCollaboration = useCallback(
     (user: PlatformUser) => {
       const firstName = user.name.split(' ')[0] || user.name;
-      const draft = `Привет, ${firstName}! Посмотрел твой профиль в Vesper — давай обсудим совместный проект для клиента?`;
+      const draft = `Привет, ${firstName}! Посмотрел твой профиль в VesperX — давай обсудим совместный проект для клиента?`;
       handleMessageUser(user.username, draft);
     },
     [handleMessageUser]
@@ -148,18 +152,18 @@ export default function App() {
   // Initial Supabase session loading state
   if (store.authLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#050507] text-[#F5F5F7]">
+      <div className="flex min-h-screen items-center justify-center bg-[#000000] text-[#F5F5F7]">
         <div className="flex flex-col items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.04]">
             <Loader2 className="h-5 w-5 animate-spin text-white" />
           </div>
-          <p className="text-[13px] text-neutral-400">Подключаем Vesper...</p>
+          <p className="text-[13px] text-neutral-400">Подключаем VesperX...</p>
         </div>
       </div>
     );
   }
 
-  // Unauthenticated Apple / Linear Dark Glass Auth Screen
+  // Unauthenticated SpaceX / Linear Hero-Banner + Auth Screen
   if (!store.session) {
     return (
       <AuthView
@@ -172,6 +176,17 @@ export default function App() {
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#050507] text-[#F5F5F7]">
+      {/* 1.5s Glossy Metallic X Splash right after Sign-in / Sign-up */}
+      {store.showLoginSplash && <VesperXSplash onComplete={store.dismissLoginSplash} />}
+
+      {/* 3.5s VesperX Pro Activation Ceremony (triggered from @slims Admin Panel) */}
+      {store.proCeremonyTargetName && (
+        <VesperXProCeremony
+          targetUsername={store.proCeremonyTargetName}
+          onComplete={store.dismissProCeremony}
+        />
+      )}
+
       {/* Multi-layered Apple Pro Display / macOS Dark Liquid Glass Ambient Background */}
       <div
         aria-hidden="true"
@@ -240,6 +255,8 @@ export default function App() {
                 favorites={store.favorites}
                 friendUsernames={store.friendUsernames}
                 deals={store.deals}
+                customScripts={store.customScripts}
+                communityScripts={store.communityScripts}
                 profile={store.profile}
                 onToggleFavorite={store.toggleFavorite}
                 onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
@@ -255,6 +272,8 @@ export default function App() {
                 businesses={store.companies}
                 favorites={store.favorites}
                 deals={store.deals}
+                customScripts={store.customScripts}
+                communityScripts={store.communityScripts}
                 profile={store.profile}
                 onAddFavorite={store.addFavorite}
                 onAddToDeals={handleAddToDeals}
@@ -264,7 +283,10 @@ export default function App() {
 
             {activeTab === 'scripts' && (
               <ScriptsView
+                communityScripts={store.communityScripts}
                 onSaveToMyScripts={store.addCustomScript}
+                onPublishCommunityScript={store.publishCommunityScript}
+                onOpenUserProfile={handleOpenUserProfile}
                 onNotify={notify}
               />
             )}
@@ -295,6 +317,7 @@ export default function App() {
                 onConsumeInitialDraft={() => setChatInitialDraft('')}
                 platformUsers={store.platformUsers}
                 friendUsernames={store.friendUsernames}
+                groups={store.groups}
                 pinnedRoomIds={store.pinnedRoomIds}
                 supportMessages={store.supportMessages}
                 roomMessages={store.roomMessages}
@@ -302,6 +325,7 @@ export default function App() {
                 onAppendSupportMessage={store.appendSupportMessage}
                 onClearSupportMessages={store.clearSupportMessages}
                 onSendRoomMessage={store.sendRoomMessage}
+                onCreateGroup={store.createGroupChat}
                 onTogglePinRoom={store.togglePinRoom}
                 onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
                 onOpenUserProfile={handleOpenUserProfile}
@@ -314,6 +338,7 @@ export default function App() {
                 profile={store.profile}
                 rankInfo={store.rankInfo}
                 businesses={store.companies}
+                platformUsers={store.platformUsers}
                 favorites={store.favorites}
                 deals={store.deals}
                 customScripts={store.customScripts}
@@ -321,11 +346,13 @@ export default function App() {
                 onAddBusinessToDeals={(biz) => handleAddToDeals(biz)}
                 onUpdateDealStage={store.updateDealStage}
                 onUpdateDealAmount={store.updateDealAmount}
+                onUpdateDealReminder={store.updateDealReminder}
                 onCompleteDealVerified={store.completeDealVerified}
                 onRemoveDeal={store.removeDeal}
                 onAddCustomScript={store.addCustomScript}
                 onDeleteCustomScript={store.deleteCustomScript}
                 onUpdateProfile={store.updateProfile}
+                onAdminUpdateUser={store.adminUpdateUser}
                 onSignOut={() => void handleSignOut()}
                 onNotify={notify}
               />
@@ -334,7 +361,13 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      <Footer activeTab={activeTab} onSelectTab={handleSelectTab} />
+      <Footer
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        onOpenLegal={(doc) => setLegalDoc(doc)}
+      />
+
+      <MobileTabBar activeTab={activeTab} onSelectTab={handleSelectTab} />
 
       <UserProfileModal
         user={activeModalUser}
@@ -352,10 +385,12 @@ export default function App() {
         onNotify={notify}
       />
 
+      <LegalModal docType={legalDoc} onClose={() => setLegalDoc(null)} />
+
       {/* Monochrome Apple Dark Glass Toast Stack */}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col items-end gap-2"
+        className="pointer-events-none fixed bottom-20 right-4 z-50 flex flex-col items-end gap-2 md:bottom-5 md:right-5"
       >
         <AnimatePresence>
           {toasts.map((toast) => (

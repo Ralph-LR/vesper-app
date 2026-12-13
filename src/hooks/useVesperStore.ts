@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import {
+  AccountRole,
   Article,
   ArticleTag,
   Business,
   CaseStudy,
+  CommunityScript,
   CustomScript,
   DealRecord,
   DealStage,
+  GroupChat,
   PlatformUser,
   RealtimeChatMessage,
   SupportAttachment,
@@ -20,7 +23,6 @@ import {
 } from '../utils/vesperHelpers';
 import {
   encodeMessagePayload,
-  GENERAL_ROOM_ID,
   isSchemaColumnError,
   mapArticleRow,
   mapCaseRow,
@@ -29,6 +31,7 @@ import {
   mapProfileRow,
   normalizeUsername,
   safeHref,
+  safeMediaUrl,
   supabase,
   uploadMediaOrFallback,
 } from '../lib/supabase';
@@ -43,12 +46,44 @@ interface LocalWorkspaceState {
   monthlyGoal: number;
 }
 
+interface ProfileLocalOverride {
+  avatarUrl?: string;
+  bannerUrl?: string;
+  badges?: string[];
+  accountRole?: AccountRole;
+  isPro?: boolean;
+}
+
 const DEFAULT_SUPPORT_MESSAGE: SupportMessage = {
   id: 'sup-welcome',
   role: 'support',
-  text: 'Здравствуйте! Это поддержка Vesper. Задайте любой вопрос по работе платформы, поиску клиентов, сделкам или чатам — поможем быстро.',
+  text: 'Здравствуйте! Это поддержка VesperX. Задайте любой вопрос по поиску компаний, фильтру «Без сайта», CRM-канбану или чатам — поможем быстро.',
   createdAt: new Date().toISOString(),
 };
+
+const SHARED_SCRIPTS_KEY = 'vesperx_community_scripts_v1';
+const SHARED_GROUPS_KEY = 'vesperx_groups_v1';
+const SHARED_PROFILE_OVERRIDES_KEY = 'vesperx_profile_overrides_v1';
+
+function readJsonStorage<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStorage<T>(key: string, value: T): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function createDefaultWorkspace(): LocalWorkspaceState {
   return {
@@ -57,7 +92,7 @@ function createDefaultWorkspace(): LocalWorkspaceState {
     customScripts: [],
     readNewsIds: [],
     supportMessages: [DEFAULT_SUPPORT_MESSAGE],
-    pinnedRoomIds: ['support', GENERAL_ROOM_ID],
+    pinnedRoomIds: ['support'],
     monthlyGoal: 300000,
   };
 }
@@ -68,6 +103,13 @@ function loadLocalWorkspace(userId: string): LocalWorkspaceState {
     const raw = window.localStorage.getItem(`vesper_ws_${userId}`);
     if (!raw) return createDefaultWorkspace();
     const parsed = JSON.parse(raw) as Partial<LocalWorkspaceState>;
+    const rawPinned = Array.isArray(parsed.pinnedRoomIds) ? parsed.pinnedRoomIds : ['support'];
+    // Migrate older default where 'general' was forced-pinned alongside 'support'
+    const cleanedPinned =
+      rawPinned.length === 2 && rawPinned.includes('support') && rawPinned.includes('general')
+        ? ['support']
+        : rawPinned;
+
     return {
       favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
       deals: parsed.deals && typeof parsed.deals === 'object' ? parsed.deals : {},
@@ -77,9 +119,7 @@ function loadLocalWorkspace(userId: string): LocalWorkspaceState {
         Array.isArray(parsed.supportMessages) && parsed.supportMessages.length > 0
           ? parsed.supportMessages
           : [DEFAULT_SUPPORT_MESSAGE],
-      pinnedRoomIds: Array.isArray(parsed.pinnedRoomIds)
-        ? parsed.pinnedRoomIds
-        : ['support', GENERAL_ROOM_ID],
+      pinnedRoomIds: cleanedPinned,
       monthlyGoal:
         typeof parsed.monthlyGoal === 'number' && parsed.monthlyGoal >= 50000
           ? parsed.monthlyGoal
@@ -94,9 +134,9 @@ function formatJoinedLabel(iso?: string): string {
   try {
     const d = iso ? new Date(iso) : new Date();
     const label = d.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
-    return `В Vesper с ${label}`;
+    return `В VesperX с ${label}`;
   } catch {
-    return 'В Vesper';
+    return 'В VesperX';
   }
 }
 
@@ -117,6 +157,10 @@ function buildFallbackProfileFromAuth(user: User, monthlyGoal = 300000): UserPro
     username: rawUser,
     city: String(meta.city ?? 'Россия'),
     avatarUrl: String(meta.avatar_url ?? meta.picture ?? ''),
+    bannerUrl: String(meta.banner_url ?? ''),
+    badges: ['early_access'],
+    accountRole: rawUser.toLowerCase() === 'slims' ? 'admin' : 'member',
+    isPro: false,
     joinedLabel: formatJoinedLabel(user.created_at),
     senderRole: String(meta.specialization ?? meta.role ?? 'Веб-дизайнер и разработчик'),
     portfolioUrl: String(meta.portfolio_url ?? ''),
@@ -132,11 +176,30 @@ async function upsertProfileResilient(params: {
   city: string;
   specialization: string;
   avatarUrl?: string;
+  bannerUrl?: string;
+  badges?: string[];
+  accountRole?: AccountRole;
+  isPro?: boolean;
   portfolioUrl?: string;
   bio?: string;
   level?: number;
 }): Promise<{ error?: string }> {
   const attempts: Record<string, unknown>[] = [
+    {
+      id: params.id,
+      username: params.username,
+      name: params.name,
+      city: params.city,
+      specialization: params.specialization,
+      avatar_url: params.avatarUrl || null,
+      banner_url: params.bannerUrl || null,
+      badges: params.badges ?? ['early_access'],
+      account_role: params.accountRole ?? 'member',
+      is_pro: Boolean(params.isPro),
+      portfolio_url: params.portfolioUrl || null,
+      bio: params.bio || null,
+      level: params.level ?? 1,
+    },
     {
       id: params.id,
       username: params.username,
@@ -204,12 +267,25 @@ export function useVesperStore() {
   const [authLoading, setAuthLoading] = useState(true);
   const [dataLoading, setDataLoading] = useState(false);
 
+  const [showLoginSplash, setShowLoginSplash] = useState(false);
+  const [proCeremonyTargetName, setProCeremonyTargetName] = useState<string | null>(null);
+
   const [companies, setCompanies] = useState<Business[]>([]);
   const [rawProfiles, setRawProfiles] = useState<Record<string, unknown>[]>([]);
   const [friendIds, setFriendIds] = useState<string[]>([]);
   const [rawCases, setRawCases] = useState<Record<string, unknown>[]>([]);
   const [rawArticles, setRawArticles] = useState<Record<string, unknown>[]>([]);
   const [rawMessages, setRawMessages] = useState<Record<string, unknown>[]>([]);
+
+  const [communityScripts, setCommunityScripts] = useState<CommunityScript[]>(() =>
+    readJsonStorage<CommunityScript[]>(SHARED_SCRIPTS_KEY, [])
+  );
+  const [groups, setGroups] = useState<GroupChat[]>(() =>
+    readJsonStorage<GroupChat[]>(SHARED_GROUPS_KEY, [])
+  );
+  const [profileOverrides, setProfileOverrides] = useState<Record<string, ProfileLocalOverride>>(
+    () => readJsonStorage<Record<string, ProfileLocalOverride>>(SHARED_PROFILE_OVERRIDES_KEY, {})
+  );
 
   const [workspace, setWorkspace] = useState<LocalWorkspaceState>(createDefaultWorkspace);
 
@@ -225,15 +301,29 @@ export function useVesperStore() {
         if (!active) return;
         setSession(data.session ?? null);
         setAuthLoading(false);
+        if (data.session && typeof window !== 'undefined') {
+          const pendingOAuth = window.sessionStorage.getItem('vesperx_oauth_pending');
+          if (pendingOAuth) {
+            window.sessionStorage.removeItem('vesperx_oauth_pending');
+            setShowLoginSplash(true);
+          }
+        }
       })
       .catch(() => {
         if (active) setAuthLoading(false);
       });
 
-    const { data: authSub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
       setSession(nextSession ?? null);
       setAuthLoading(false);
+      if (event === 'SIGNED_IN' && nextSession && typeof window !== 'undefined') {
+        const pendingOAuth = window.sessionStorage.getItem('vesperx_oauth_pending');
+        if (pendingOAuth) {
+          window.sessionStorage.removeItem('vesperx_oauth_pending');
+          setShowLoginSplash(true);
+        }
+      }
     });
 
     return () => {
@@ -261,6 +351,19 @@ export function useVesperStore() {
     }
   }, [currentUserId, workspace]);
 
+  // Persist shared caches (scripts, groups, profile overrides)
+  useEffect(() => {
+    writeJsonStorage(SHARED_SCRIPTS_KEY, communityScripts);
+  }, [communityScripts]);
+
+  useEffect(() => {
+    writeJsonStorage(SHARED_GROUPS_KEY, groups);
+  }, [groups]);
+
+  useEffect(() => {
+    writeJsonStorage(SHARED_PROFILE_OVERRIDES_KEY, profileOverrides);
+  }, [profileOverrides]);
+
   // 2. Fetch all cloud tables from Supabase when authenticated
   const refreshCloudData = useCallback(async (activeSession: Session | null) => {
     const user = activeSession?.user;
@@ -276,7 +379,6 @@ export function useVesperStore() {
 
     setDataLoading(true);
     try {
-      // Ensure the signed-in user has a profile row (especially after OAuth first login)
       const { data: existingProfile } = await supabase
         .from('profiles')
         .select('*')
@@ -308,22 +410,32 @@ export function useVesperStore() {
         }
       }
 
-      const [companiesRes, profilesRes, friendsRes, casesRes, articlesRes, messagesRes] =
-        await Promise.all([
-          supabase.from('companies').select('*'),
-          supabase.from('profiles').select('*'),
-          supabase
-            .from('friendships')
-            .select('*')
-            .or(`user_id.eq.${user.id},friend_id.eq.${user.id}`),
-          supabase.from('cases').select('*').order('created_at', { ascending: false }),
-          supabase.from('articles').select('*').order('created_at', { ascending: false }),
-          supabase
-            .from('messages')
-            .select('*')
-            .order('created_at', { ascending: true })
-            .limit(400),
-        ]);
+      const [
+        companiesRes,
+        profilesRes,
+        friendsRes,
+        casesRes,
+        articlesRes,
+        messagesRes,
+        scriptsRes,
+        groupsRes,
+      ] = await Promise.all([
+        supabase.from('companies').select('*'),
+        supabase.from('profiles').select('*'),
+        supabase
+          .from('friendships')
+          .select('*')
+          .or(`user_id.eq.${user.id},friend_id.eq.${user.id}`),
+        supabase.from('cases').select('*').order('created_at', { ascending: false }),
+        supabase.from('articles').select('*').order('created_at', { ascending: false }),
+        supabase
+          .from('messages')
+          .select('*')
+          .order('created_at', { ascending: true })
+          .limit(400),
+        supabase.from('scripts').select('*').order('created_at', { ascending: false }),
+        supabase.from('groups').select('*').order('created_at', { ascending: false }),
+      ]);
 
       if (companiesRes.data && Array.isArray(companiesRes.data)) {
         setCompanies(
@@ -369,6 +481,47 @@ export function useVesperStore() {
       } else if (messagesRes.error && isSchemaColumnError(messagesRes.error)) {
         const retry = await supabase.from('messages').select('*').limit(400);
         setRawMessages((retry.data ?? []) as Record<string, unknown>[]);
+      }
+
+      if (scriptsRes.data && Array.isArray(scriptsRes.data) && scriptsRes.data.length > 0) {
+        const mapped: CommunityScript[] = scriptsRes.data.map((r: Record<string, unknown>) => ({
+          id: String(r.id ?? `cs-${Math.random().toString(36).slice(2)}`),
+          authorId: r.author_id ? String(r.author_id) : undefined,
+          authorUsername: normalizeUsername(String(r.author_username ?? '')) || 'member',
+          authorName: String(r.author_name ?? 'Участник'),
+          category: r.category === 'objection' ? 'objection' : 'outreach',
+          title: String(r.title ?? 'Скрипт'),
+          trigger: String(r.trigger ?? 'Практика сообщества'),
+          body: String(r.body ?? ''),
+          screenshotUrl: safeMediaUrl(r.screenshot_url ? String(r.screenshot_url) : undefined),
+          createdAt: r.created_at ? String(r.created_at) : new Date().toISOString(),
+        }));
+        setCommunityScripts((prev) => {
+          const byId = new Map<string, CommunityScript>();
+          prev.forEach((s) => byId.set(s.id, s));
+          mapped.forEach((s) => byId.set(s.id, s));
+          return Array.from(byId.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+        });
+      }
+
+      if (groupsRes.data && Array.isArray(groupsRes.data) && groupsRes.data.length > 0) {
+        const mappedGroups: GroupChat[] = groupsRes.data.map((r: Record<string, unknown>) => ({
+          id: String(r.id ?? `grp-${Math.random().toString(36).slice(2)}`),
+          roomId: String(r.room_id ?? `group_${r.id}`),
+          name: String(r.name ?? 'Группа'),
+          avatarUrl: safeMediaUrl(r.avatar_url ? String(r.avatar_url) : undefined),
+          creatorId: String(r.creator_id ?? ''),
+          memberIds: Array.isArray(r.member_ids) ? r.member_ids.map(String) : [],
+          createdAt: r.created_at ? String(r.created_at) : new Date().toISOString(),
+        }));
+        setGroups((prev) => {
+          const byRoom = new Map<string, GroupChat>();
+          prev.forEach((g) => byRoom.set(g.roomId, g));
+          mappedGroups.forEach((g) => byRoom.set(g.roomId, g));
+          return Array.from(byRoom.values());
+        });
       }
     } finally {
       setDataLoading(false);
@@ -445,10 +598,23 @@ export function useVesperStore() {
   }, [rawCases]);
 
   const platformUsers = useMemo<PlatformUser[]>(() => {
-    const list = rawProfiles.map((r) => mapProfileRow(r, casesCountByAuthor));
-    // Ensure current user is always present in map even if initial profile fetch lags
+    const list = rawProfiles.map((r) => {
+      const base = mapProfileRow(r, casesCountByAuthor);
+      const ov = profileOverrides[base.id];
+      if (!ov) return base;
+      return {
+        ...base,
+        avatarUrl: ov.avatarUrl !== undefined ? safeMediaUrl(ov.avatarUrl) : base.avatarUrl,
+        bannerUrl: ov.bannerUrl !== undefined ? safeMediaUrl(ov.bannerUrl) : base.bannerUrl,
+        badges: ov.badges !== undefined ? ov.badges : base.badges,
+        accountRole: ov.accountRole !== undefined ? ov.accountRole : base.accountRole,
+        isPro: ov.isPro !== undefined ? ov.isPro : base.isPro,
+      };
+    });
+
     if (session?.user && !list.some((u) => u.id === session.user.id)) {
       const fb = buildFallbackProfileFromAuth(session.user, workspace.monthlyGoal);
+      const ov = profileOverrides[fb.id];
       list.unshift({
         id: fb.id,
         username: fb.username,
@@ -456,17 +622,21 @@ export function useVesperStore() {
         role: fb.senderRole,
         city: fb.city,
         level: 1,
-        rankTitle: 'Новичок',
+        rankTitle: 'Стажёр',
         casesCount: casesCountByAuthor.get(fb.id) ?? 0,
         bio: fb.bio ?? '',
         skills: fb.senderRole ? [fb.senderRole] : [],
-        avatarUrl: fb.avatarUrl || undefined,
+        avatarUrl: safeMediaUrl(ov?.avatarUrl ?? fb.avatarUrl) || undefined,
+        bannerUrl: safeMediaUrl(ov?.bannerUrl ?? fb.bannerUrl) || undefined,
+        badges: ov?.badges ?? fb.badges ?? ['early_access'],
+        accountRole: ov?.accountRole ?? fb.accountRole ?? 'member',
+        isPro: ov?.isPro ?? fb.isPro ?? false,
         portfolioUrl: fb.portfolioUrl || undefined,
         online: true,
       });
     }
     return list;
-  }, [rawProfiles, casesCountByAuthor, session, workspace.monthlyGoal]);
+  }, [rawProfiles, casesCountByAuthor, session, workspace.monthlyGoal, profileOverrides]);
 
   const profileMap = useMemo(() => {
     const map = new Map<string, PlatformUser>();
@@ -485,6 +655,10 @@ export function useVesperStore() {
         username: '',
         city: '',
         avatarUrl: '',
+        bannerUrl: '',
+        badges: ['early_access'],
+        accountRole: 'member',
+        isPro: false,
         joinedLabel: '',
         senderRole: '',
         portfolioUrl: '',
@@ -501,6 +675,10 @@ export function useVesperStore() {
       username: cloud.username || fallback.username,
       city: cloud.city || fallback.city,
       avatarUrl: cloud.avatarUrl ?? '',
+      bannerUrl: cloud.bannerUrl ?? '',
+      badges: cloud.badges ?? ['early_access'],
+      accountRole: cloud.accountRole ?? (cloud.username.toLowerCase() === 'slims' ? 'admin' : 'member'),
+      isPro: Boolean(cloud.isPro),
       joinedLabel: fallback.joinedLabel,
       senderRole: cloud.role || fallback.senderRole,
       portfolioUrl: cloud.portfolioUrl ?? '',
@@ -510,14 +688,12 @@ export function useVesperStore() {
   }, [session, profileMap, workspace.monthlyGoal]);
 
   const allCases = useMemo<CaseStudy[]>(
-    () =>
-      rawCases.map((row) => mapCaseRow(row, profileMap, currentUserId)),
+    () => rawCases.map((row) => mapCaseRow(row, profileMap, currentUserId)),
     [rawCases, profileMap, currentUserId]
   );
 
   const allArticles = useMemo<Article[]>(
-    () =>
-      rawArticles.map((row) => mapArticleRow(row, profileMap, currentUserId)),
+    () => rawArticles.map((row) => mapArticleRow(row, profileMap, currentUserId)),
     [rawArticles, profileMap, currentUserId]
   );
 
@@ -573,7 +749,7 @@ export function useVesperStore() {
 
   // 4. Auth actions
   const signInWithEmail = useCallback(async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       if (error.message.toLowerCase().includes('invalid login')) {
         return { error: 'Неверный email или пароль.' };
@@ -582,6 +758,9 @@ export function useVesperStore() {
         return { error: 'Подтвердите email по ссылке из письма, затем войдите.' };
       }
       return { error: error.message };
+    }
+    if (data.session) {
+      setShowLoginSplash(true);
     }
     return {};
   }, []);
@@ -597,7 +776,6 @@ export function useVesperStore() {
     }) => {
       const cleanUsername = normalizeUsername(params.username);
 
-      // Check username uniqueness before signup
       const { data: taken } = await supabase
         .from('profiles')
         .select('id')
@@ -638,6 +816,8 @@ export function useVesperStore() {
           name: params.name,
           city: params.city,
           specialization: params.specialization,
+          badges: ['early_access'],
+          accountRole: cleanUsername.toLowerCase() === 'slims' ? 'admin' : 'member',
           level: 1,
         });
         if (profileRes.error && data.session) {
@@ -648,25 +828,38 @@ export function useVesperStore() {
       if (!data.session) {
         return { needsEmailConfirmation: true };
       }
+      setShowLoginSplash(true);
       return {};
     },
     []
   );
 
-  const signInWithOAuth = useCallback(async (provider: 'google' | 'github') => {
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider,
-      options: {
-        redirectTo: window.location.origin,
-      },
-    });
-    if (error) return { error: error.message };
-    return {};
-  }, []);
+  const signInWithOAuth = useCallback(
+    async (provider: 'google' | 'github' | 'figma' | 'discord') => {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.setItem('vesperx_oauth_pending', '1');
+      }
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: {
+          redirectTo: window.location.origin,
+        },
+      });
+      if (error) {
+        if (typeof window !== 'undefined') {
+          window.sessionStorage.removeItem('vesperx_oauth_pending');
+        }
+        return { error: error.message };
+      }
+      return {};
+    },
+    []
+  );
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
     setSession(null);
+    setShowLoginSplash(false);
     setCompanies([]);
     setRawProfiles([]);
     setFriendIds([]);
@@ -675,7 +868,10 @@ export function useVesperStore() {
     setRawMessages([]);
   }, []);
 
-  // 5. Cloud mutations
+  const dismissLoginSplash = useCallback(() => setShowLoginSplash(false), []);
+  const dismissProCeremony = useCallback(() => setProCeremonyTargetName(null), []);
+
+  // 5. Cloud & Community mutations
   const toggleFriend = useCallback(
     async (usernameOrId: string): Promise<{ isNowFriend: boolean; error?: string }> => {
       if (!currentUserId) return { isNowFriend: false, error: 'Нужна авторизация' };
@@ -693,7 +889,6 @@ export function useVesperStore() {
       const targetId = targetUser.id;
       const currentlyFriend = friendIds.includes(targetId);
 
-      // Optimistic update
       setFriendIds((prev) =>
         currentlyFriend ? prev.filter((id) => id !== targetId) : [targetId, ...prev]
       );
@@ -738,6 +933,125 @@ export function useVesperStore() {
       return { isNowFriend: true };
     },
     [currentUserId, friendIds]
+  );
+
+  const createGroupChat = useCallback(
+    async (params: {
+      name: string;
+      avatarFile?: File | null;
+      memberIds: string[];
+    }): Promise<{ group?: GroupChat; error?: string }> => {
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+      const cleanName = params.name.trim();
+      if (cleanName.length < 2) {
+        return { error: 'Укажите название группы (минимум 2 символа).' };
+      }
+
+      let avatarUrl: string | undefined;
+      if (params.avatarFile) {
+        try {
+          avatarUrl = await uploadMediaOrFallback(
+            params.avatarFile,
+            `groups/${currentUserId}`,
+            params.avatarFile.name,
+            3 * 1024 * 1024
+          );
+        } catch (err) {
+          return { error: err instanceof Error ? err.message : 'Ошибка загрузки аватара группы' };
+        }
+      }
+
+      const uniqueMembers = Array.from(new Set([currentUserId, ...params.memberIds]));
+      const id = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const roomId = `group_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const newGroup: GroupChat = {
+        id,
+        roomId,
+        name: cleanName,
+        avatarUrl,
+        creatorId: currentUserId,
+        memberIds: uniqueMembers,
+        createdAt: new Date().toISOString(),
+      };
+
+      // Try syncing to public.groups if table exists
+      try {
+        await supabase.from('groups').insert({
+          room_id: roomId,
+          name: cleanName,
+          avatar_url: avatarUrl ?? null,
+          creator_id: currentUserId,
+          member_ids: uniqueMembers,
+        });
+      } catch {
+        // Group still works immediately via public.messages roomId
+      }
+
+      setGroups((prev) => [newGroup, ...prev]);
+      return { group: newGroup };
+    },
+    [currentUserId]
+  );
+
+  const publishCommunityScript = useCallback(
+    async (params: {
+      title: string;
+      category: 'outreach' | 'objection';
+      trigger: string;
+      body: string;
+      screenshotFile?: File | null;
+    }): Promise<{ error?: string }> => {
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+      if (!params.title.trim() || !params.body.trim()) {
+        return { error: 'Заполните название и текст скрипта.' };
+      }
+
+      let screenshotUrl: string | undefined;
+      if (params.screenshotFile) {
+        try {
+          screenshotUrl = await uploadMediaOrFallback(
+            params.screenshotFile,
+            `scripts/${currentUserId}`,
+            params.screenshotFile.name,
+            3 * 1024 * 1024
+          );
+        } catch (err) {
+          return { error: err instanceof Error ? err.message : 'Ошибка загрузки скриншота' };
+        }
+      }
+
+      const script: CommunityScript = {
+        id: `cscript-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        authorId: currentUserId,
+        authorUsername: profile.username || 'member',
+        authorName: profile.name || 'Участник',
+        category: params.category,
+        title: params.title.trim(),
+        trigger: params.trigger.trim() || 'Практика участника VesperX',
+        body: params.body.trim(),
+        screenshotUrl,
+        createdAt: new Date().toISOString(),
+      };
+
+      try {
+        await supabase.from('scripts').insert({
+          author_id: currentUserId,
+          author_username: script.authorUsername,
+          author_name: script.authorName,
+          category: script.category,
+          title: script.title,
+          trigger: script.trigger,
+          body: script.body,
+          screenshot_url: screenshotUrl ?? null,
+        });
+      } catch {
+        // Persisted locally as fallback when scripts table is absent
+      }
+
+      setCommunityScripts((prev) => [script, ...prev]);
+      return {};
+    },
+    [currentUserId, profile.name, profile.username]
   );
 
   const publishArticle = useCallback(
@@ -1033,9 +1347,26 @@ export function useVesperStore() {
       const nextUsername = normalizeUsername(patch.username ?? profile.username) || profile.username;
       const nextCity = (patch.city ?? profile.city).trim();
       const nextRole = (patch.senderRole ?? profile.senderRole).trim();
-      const nextPortfolio = patch.portfolioUrl !== undefined ? patch.portfolioUrl.trim() : profile.portfolioUrl;
-      const nextAvatar = patch.avatarUrl !== undefined ? patch.avatarUrl.trim() : profile.avatarUrl;
+      const nextPortfolio =
+        patch.portfolioUrl !== undefined ? patch.portfolioUrl.trim() : profile.portfolioUrl;
+      const nextAvatar =
+        patch.avatarUrl !== undefined ? patch.avatarUrl.trim() : profile.avatarUrl;
+      const nextBanner =
+        patch.bannerUrl !== undefined ? patch.bannerUrl.trim() : (profile.bannerUrl ?? '');
+      const nextBadges =
+        patch.badges !== undefined ? patch.badges : (profile.badges ?? ['early_access']);
       const nextBio = patch.bio !== undefined ? patch.bio.trim() : profile.bio;
+
+      // Save Discord-style visual fields immediately in local override map too
+      setProfileOverrides((prev) => ({
+        ...prev,
+        [currentUserId]: {
+          ...prev[currentUserId],
+          avatarUrl: nextAvatar,
+          bannerUrl: nextBanner,
+          badges: nextBadges,
+        },
+      }));
 
       const res = await upsertProfileResilient({
         id: currentUserId,
@@ -1044,6 +1375,10 @@ export function useVesperStore() {
         city: nextCity,
         specialization: nextRole,
         avatarUrl: nextAvatar,
+        bannerUrl: nextBanner,
+        badges: nextBadges,
+        accountRole: profile.accountRole,
+        isPro: profile.isPro,
         portfolioUrl: nextPortfolio,
         bio: nextBio,
         level: rankInfo.level,
@@ -1061,6 +1396,8 @@ export function useVesperStore() {
             specialization: nextRole,
             role: nextRole,
             avatar_url: nextAvatar || null,
+            banner_url: nextBanner || null,
+            badges: nextBadges,
             portfolio_url: nextPortfolio || null,
             bio: nextBio || null,
             level: rankInfo.level,
@@ -1075,6 +1412,56 @@ export function useVesperStore() {
       return res;
     },
     [currentUserId, profile, rankInfo.level]
+  );
+
+  // Strictly gated Admin action for @slims only
+  const adminUpdateUser = useCallback(
+    async (
+      targetUserId: string,
+      patch: { accountRole?: AccountRole; badges?: string[]; isPro?: boolean }
+    ): Promise<{ error?: string }> => {
+      if (profile.username.toLowerCase() !== 'slims') {
+        return { error: 'Доступ разрешён только администратору @slims.' };
+      }
+      const target = profileMapRef.current.get(targetUserId);
+      if (!target) return { error: 'Пользователь не найден.' };
+
+      const wasPro = Boolean(target.isPro);
+      const nextIsPro = patch.isPro !== undefined ? patch.isPro : wasPro;
+      const nextRole = patch.accountRole ?? target.accountRole ?? 'member';
+      const nextBadges = patch.badges ?? target.badges ?? ['early_access'];
+
+      setProfileOverrides((prev) => ({
+        ...prev,
+        [targetUserId]: {
+          ...prev[targetUserId],
+          accountRole: nextRole,
+          badges: nextBadges,
+          isPro: nextIsPro,
+        },
+      }));
+
+      if (!wasPro && nextIsPro) {
+        setProCeremonyTargetName(`@${target.username}`);
+      }
+
+      // Best-effort sync to Supabase public.profiles
+      try {
+        await supabase
+          .from('profiles')
+          .update({
+            account_role: nextRole,
+            badges: nextBadges,
+            is_pro: nextIsPro,
+          })
+          .eq('id', targetUserId);
+      } catch {
+        // Local override preserves admin changes cleanly even without extra columns
+      }
+
+      return {};
+    },
+    [profile.username]
   );
 
   // 6. Local workspace actions (favorites, CRM deals, custom scripts, AI support, pins)
@@ -1098,7 +1485,7 @@ export function useVesperStore() {
   }, []);
 
   const upsertDealFromBusiness = useCallback(
-    (business: Business, stage: DealStage = 'contacted', note?: string) => {
+    (business: Business, stage: DealStage = 'new', note?: string) => {
       setWorkspace((prev) => {
         const existing = prev.deals[business.id];
         return {
@@ -1113,6 +1500,7 @@ export function useVesperStore() {
               stage: existing ? existing.stage : stage,
               amount: existing?.amount ?? business.estimatedCheckNumber,
               updatedAt: new Date().toISOString(),
+              reminderDate: existing?.reminderDate,
               note: note ?? existing?.note ?? business.recommendedFormat,
               liveUrl: existing?.liveUrl,
               completedAt: existing?.completedAt,
@@ -1162,6 +1550,24 @@ export function useVesperStore() {
     });
   }, []);
 
+  const updateDealReminder = useCallback((businessId: string, reminderDate: string) => {
+    setWorkspace((prev) => {
+      const existing = prev.deals[businessId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        deals: {
+          ...prev.deals,
+          [businessId]: {
+            ...existing,
+            reminderDate: reminderDate || undefined,
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      };
+    });
+  }, []);
+
   const completeDealVerified = useCallback(
     (params: {
       businessId: string;
@@ -1199,7 +1605,6 @@ export function useVesperStore() {
         };
       });
 
-      // Also publish directly into Supabase public.cases
       void publishCase({
         clientName: params.clientName,
         city: params.city,
@@ -1283,6 +1688,10 @@ export function useVesperStore() {
     session,
     authLoading,
     dataLoading,
+    showLoginSplash,
+    dismissLoginSplash,
+    proCeremonyTargetName,
+    dismissProCeremony,
     profile,
     companies,
     platformUsers,
@@ -1290,6 +1699,8 @@ export function useVesperStore() {
     friendUsernames,
     allCases,
     allArticles,
+    communityScripts,
+    groups,
     roomMessages,
     pinnedRoomIds: workspace.pinnedRoomIds,
     favorites: workspace.favorites,
@@ -1304,15 +1715,19 @@ export function useVesperStore() {
     signOut,
     refreshCloudData: () => refreshCloudData(session),
     toggleFriend,
+    createGroupChat,
+    publishCommunityScript,
     publishArticle,
     publishCase,
     sendRoomMessage,
     updateProfile,
+    adminUpdateUser,
     toggleFavorite,
     addFavorite,
     upsertDealFromBusiness,
     updateDealStage,
     updateDealAmount,
+    updateDealReminder,
     completeDealVerified,
     removeDeal,
     addCustomScript,

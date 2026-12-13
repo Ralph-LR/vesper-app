@@ -19,9 +19,12 @@ export type ProfileTab =
   | 'analytics'
   | 'calculator'
   | 'card'
-  | 'settings';
+  | 'settings'
+  | 'admin';
 
-export type DealStage = 'contacted' | 'negotiation' | 'in_progress' | 'completed';
+export type DealStage = 'new' | 'contacted' | 'negotiation' | 'in_progress' | 'completed';
+
+export type AccountRole = 'member' | 'moderator' | 'curator' | 'admin';
 
 export interface Business {
   id: string;
@@ -66,6 +69,10 @@ export interface PlatformUser {
   bio: string;
   skills: string[];
   avatarUrl?: string;
+  bannerUrl?: string;
+  badges?: string[];
+  accountRole?: AccountRole;
+  isPro?: boolean;
   portfolioUrl?: string;
   online?: boolean;
 }
@@ -78,6 +85,7 @@ export interface DealRecord {
   stage: DealStage;
   amount: number;
   updatedAt: string;
+  reminderDate?: string;
   note?: string;
   liveUrl?: string;
   completedAt?: string;
@@ -90,6 +98,29 @@ export interface CustomScript {
   title: string;
   category: 'outreach' | 'objection';
   body: string;
+  createdAt: string;
+}
+
+export interface CommunityScript {
+  id: string;
+  authorId?: string;
+  authorUsername: string;
+  authorName: string;
+  title: string;
+  category: 'outreach' | 'objection';
+  trigger: string;
+  body: string;
+  screenshotUrl?: string;
+  createdAt: string;
+}
+
+export interface GroupChat {
+  id: string;
+  roomId: string;
+  name: string;
+  avatarUrl?: string;
+  memberIds: string[];
+  creatorId: string;
   createdAt: string;
 }
 
@@ -133,7 +164,7 @@ export interface Article {
 export interface NewsItem {
   id: string;
   dateLabel: string;
-  tag: 'База' | 'Скрипты' | 'Платформа';
+  tag: 'База' | 'Скрипты' | 'Платформа' | 'VesperX';
   title: string;
   description: string;
 }
@@ -182,6 +213,10 @@ export interface UserProfile {
   username: string;
   city: string;
   avatarUrl: string;
+  bannerUrl?: string;
+  badges?: string[];
+  accountRole?: AccountRole;
+  isPro?: boolean;
   joinedLabel: string;
   senderRole: string;
   portfolioUrl: string;

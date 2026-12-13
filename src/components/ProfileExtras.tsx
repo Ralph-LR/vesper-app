@@ -21,7 +21,7 @@ interface ProfileAnalyticsTabProps {
   deals: DealRecord[];
   rankInfo: RankProgress;
   monthlyGoal: number;
-  onChangeMonthlyGoal: (goal: number) => void;
+  onUpdateMonthlyGoal: (goal: number) => void;
   onNotify: (message: string) => void;
 }
 
@@ -31,6 +31,7 @@ const GOAL_STEP = 10000;
 const GOAL_PRESETS = [200000, 350000, 500000, 1000000];
 
 const STAGE_META: { id: DealStage; label: string }[] = [
+  { id: 'new', label: 'Новые' },
   { id: 'contacted', label: 'Написал' },
   { id: 'negotiation', label: 'Переговоры' },
   { id: 'in_progress', label: 'В работе' },
@@ -41,7 +42,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
   deals,
   rankInfo,
   monthlyGoal,
-  onChangeMonthlyGoal,
+  onUpdateMonthlyGoal,
   onNotify,
 }) => {
   const [goalDraft, setGoalDraft] = useState(String(monthlyGoal));
@@ -86,7 +87,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
   const handleSliderChange = (value: number) => {
     const clamped = Math.min(GOAL_MAX, Math.max(GOAL_MIN, Math.round(value / GOAL_STEP) * GOAL_STEP));
     setGoalDraft(String(clamped));
-    onChangeMonthlyGoal(clamped);
+    onUpdateMonthlyGoal(clamped);
   };
 
   const handleApplyGoal = (e: React.FormEvent) => {
@@ -96,7 +97,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
       Math.max(GOAL_MIN, Math.round((Number(goalDraft) || 350000) / GOAL_STEP) * GOAL_STEP)
     );
     setGoalDraft(String(numeric));
-    onChangeMonthlyGoal(numeric);
+    onUpdateMonthlyGoal(numeric);
     onNotify(`Цель на месяц обновлена: ${formatRub(numeric)}`);
   };
 
@@ -601,7 +602,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const cardUrl = `https://vesper.ru/@${profile.username || 'developer'}`;
+  const cardUrl = `https://vesperx.ru/@${profile.username || 'developer'}`;
   const initials = profile.name
     .split(/\s+/)
     .slice(0, 2)
@@ -660,7 +661,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
             <Globe className="h-3 w-3" />
             {cardUrl.replace(/^https?:\/\//, '')}
           </span>
-          <span className="text-[11px] text-neutral-500">Vesper ID</span>
+          <span className="text-[11px] text-neutral-500">VesperX ID</span>
         </div>
 
         <div className="p-6 sm:p-8">

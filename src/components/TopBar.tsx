@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, Globe2, X } from 'lucide-react';
+import { Bell, BookOpen, Globe2, X } from 'lucide-react';
 import { ActiveTab, NewsItem, UserProfile } from '../types';
+import { VesperXLogo } from './BrandIcons';
 
 interface TopBarProps {
   activeTab: ActiveTab;
@@ -58,39 +59,27 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-50 border-b border-white/[0.06] bg-[#050507]/82 backdrop-blur-2xl">
-        <div className="mx-auto flex h-15 max-w-[1360px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          {/* Left: Clean Monochrome Wordmark */}
+      <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#050507]/85 backdrop-blur-2xl">
+        <div className="mx-auto flex h-14 max-w-[1360px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          {/* Left: VesperX Brand Wordmark */}
           <button
             type="button"
             onClick={() => onSelectTab('search')}
-            className="group flex items-center gap-2.5 shrink-0 focus:outline-none active:scale-[0.98]"
+            className="group flex shrink-0 items-center gap-2.5 focus:outline-none active:scale-[0.98]"
           >
-            <span className="flex h-7.5 w-7.5 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.05] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] transition-colors duration-150 group-hover:bg-white/[0.1]">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                aria-hidden="true"
-              >
-                <path
-                  d="M4.5 6.5L12 19L19.5 6.5"
-                  stroke="#FFFFFF"
-                  strokeWidth="2.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.06] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)] transition-colors duration-150 group-hover:bg-white/[0.12]">
+              <VesperXLogo className="h-4.5 w-4.5" />
             </span>
             <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
-              Vesper
+              Vesper<span className="text-neutral-300">X</span>
+            </span>
+            <span className="hidden rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-wider text-neutral-400 sm:inline-block">
+              Early Access
             </span>
           </button>
 
-          {/* Center: 6 Clean Navigation Items */}
-          <nav aria-label="Основная навигация" className="hidden md:flex items-center gap-1">
+          {/* Center: 6 Clean Desktop Navigation Items */}
+          <nav aria-label="Основная навигация" className="hidden items-center gap-1 md:flex">
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -98,7 +87,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  className={`relative inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.98] ${
+                  className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13.5px] font-medium whitespace-nowrap transition-all duration-150 active:scale-[0.98] ${
                     isActive
                       ? 'bg-white text-black shadow-[0_2px_10px_rgba(255,255,255,0.12)]'
                       : 'text-neutral-400 hover:bg-white/[0.05] hover:text-white'
@@ -110,13 +99,27 @@ export const TopBar: React.FC<TopBarProps> = ({
             })}
           </nav>
 
-          {/* Right: Bell Updates Trigger + Profile Chip (No PWA Install) */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right: Mobile Articles Shortcut + Bell + Profile Chip */}
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onSelectTab('articles')}
+              aria-label="Статьи"
+              title="Статьи"
+              className={`flex h-9 w-9 items-center justify-center rounded-full border transition-all md:hidden ${
+                activeTab === 'articles'
+                  ? 'border-white bg-white text-black'
+                  : 'border-white/[0.08] bg-white/[0.035] text-neutral-300 hover:text-white'
+              }`}
+            >
+              <BookOpen className="h-4 w-4" />
+            </button>
+
             <button
               type="button"
               onClick={handleOpenUpdates}
-              aria-label="Обновления базы и платформы"
-              title="Обновления базы и платформы"
+              aria-label="Обновления VesperX"
+              title="Обновления VesperX"
               className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition-all duration-150 active:scale-[0.96] ${
                 updatesOpen
                   ? 'border-white/25 bg-white/[0.12] text-white'
@@ -135,14 +138,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => onSelectTab('profile')}
-              className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-left transition-all duration-150 shrink-0 active:scale-[0.98] ${
+              className={`hidden md:flex shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-left transition-all duration-150 active:scale-[0.98] ${
                 activeTab === 'profile'
                   ? 'border-white/25 bg-white/[0.11] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]'
                   : 'border-white/[0.08] bg-white/[0.035] text-neutral-200 hover:border-white/[0.16] hover:bg-white/[0.07]'
               }`}
             >
               <span className="relative flex h-6.5 w-6.5 items-center justify-center overflow-hidden rounded-full bg-neutral-900 text-[10px] font-bold text-neutral-200 ring-1 ring-white/12">
-                <span>{initials || 'V'}</span>
+                <span>{initials || 'VX'}</span>
                 {profile.avatarUrl && (
                   <img
                     src={profile.avatarUrl}
@@ -160,28 +163,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           </div>
         </div>
-
-        {/* Compact Mobile Navigation Row */}
-        <div className="no-scrollbar flex md:hidden items-center gap-1 overflow-x-auto border-t border-white/[0.06] px-3 py-1.5">
-          {NAV_ITEMS.map((item) => {
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectTab(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  isActive ? 'bg-white text-black' : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
       </header>
 
-      {/* Slide-Out Frosted-Glass Drawer: «Обновления базы и платформы» */}
+      {/* Slide-Out Frosted-Glass Drawer: «Обновления VesperX» */}
       <AnimatePresence>
         {updatesOpen && (
           <div className="fixed inset-0 z-[90] flex justify-end">
@@ -197,7 +181,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <motion.aside
               role="dialog"
               aria-modal="true"
-              aria-label="Обновления базы и платформы"
+              aria-label="Обновления VesperX"
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
@@ -207,10 +191,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-5">
                 <div>
                   <h2 className="font-display text-[17px] font-semibold text-white">
-                    Обновления базы и платформы
+                    Обновления VesperX
                   </h2>
                   <p className="mt-0.5 text-[12px] text-neutral-400">
-                    Свежие города, инструменты и релизы Vesper
+                    Открытый доступ, инструменты и релизы платформы
                   </p>
                 </div>
                 <button
@@ -247,10 +231,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               <div className="border-t border-white/[0.06] bg-white/[0.02] px-6 py-4">
                 <div className="flex items-center gap-2 text-[12px] font-medium text-neutral-300">
                   <Globe2 className="h-4 w-4 text-neutral-400" />
-                  <span>Облачная база Vesper · Realtime</span>
+                  <span>Облачная база VesperX · Realtime</span>
                 </div>
                 <p className="mt-1 text-[12px] text-neutral-500">
-                  Профили, компании парсера, кейсы, статьи и сообщения синхронизируются автоматически.
+                  Все функции открыты бесплатно на этапе Early Access.
                 </p>
               </div>
             </motion.aside>

@@ -1,4 +1,75 @@
-import { Business, NewsItem, OfferTone, UserProfile } from '../types';
+import { AccountRole, Business, NewsItem, OfferTone, UserProfile } from '../types';
+
+export interface ProfileBadgeMeta {
+  id: string;
+  label: string;
+  description: string;
+  accent: string;
+}
+
+export const PROFILE_BADGES: ProfileBadgeMeta[] = [
+  {
+    id: 'early_access',
+    label: 'Early Access',
+    description: 'Ранний участник открытого доступа VesperX',
+    accent: 'bg-white/[0.08] text-white border-white/[0.2]',
+  },
+  {
+    id: 'first_deal',
+    label: 'Первая сделка',
+    description: 'Закрыл первый проект через платформу',
+    accent: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
+  },
+  {
+    id: 'verified',
+    label: 'Верифицирован',
+    description: 'Подтверждённый специалист сообщества',
+    accent: 'bg-sky-500/15 text-sky-300 border-sky-400/30',
+  },
+  {
+    id: 'top_dev',
+    label: 'Топ-разработчик',
+    description: 'Высокий уровень сдачи проектов и кейсов',
+    accent: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+  },
+  {
+    id: 'ui_designer',
+    label: 'Дизайнер',
+    description: 'Сильная экспертиза в UI/UX и веб-дизайне',
+    accent: 'bg-white/[0.1] text-neutral-100 border-white/[0.24]',
+  },
+  {
+    id: 'partner',
+    label: 'Партнёр VesperX',
+    description: 'Официальный партнёр и амбассадор VesperX',
+    accent: 'bg-white text-black border-white',
+  },
+];
+
+export const ACCOUNT_ROLE_LABELS: Record<AccountRole, string> = {
+  member: 'Участник',
+  moderator: 'Модератор',
+  curator: 'Куратор',
+  admin: 'Админ',
+};
+
+export function fillScriptTemplate(
+  body: string,
+  business: Business,
+  profile: UserProfile
+): string {
+  const sender = profile.name.trim().split(/\s+/)[0] || profile.username || 'разработчик';
+  const location = business.district ? `${business.city} (${business.district})` : business.city;
+  return body
+    .replace(/\[Компания\]/gi, business.name)
+    .replace(/\[Город\]/gi, location)
+    .replace(/\[4\.9\]/gi, business.rating.toFixed(1))
+    .replace(/\[Рейтинг\]/gi, business.rating.toFixed(1))
+    .replace(/\[200\+\]/gi, `${business.reviewCount}`)
+    .replace(/\[Отзывы\]/gi, `${business.reviewCount}`)
+    .replace(/\[Ниша\]/gi, business.nicheLabel)
+    .replace(/\[Имя\]/gi, sender);
+}
 
 export function generateInstantOffer(
   business: Business,
@@ -96,19 +167,20 @@ export const LIBRARY_SCRIPTS: LibraryScript[] = [
 
 export const VESPER_NEWS: NewsItem[] = [
   {
-    id: 'news-cloud-sync',
-    dateLabel: 'Актуально',
-    tag: 'Платформа',
-    title: 'Vesper подключён к облачной базе и Realtime-чатам',
+    id: 'news-vesperx-open',
+    dateLabel: 'Early Access',
+    tag: 'VesperX',
+    title: 'VesperX открыт на 100% бесплатно для всех участников',
     description:
-      'Профили участников, друзья, кейсы, статьи с файлами и личные переписки с голосовыми сообщениями синхронизируются в реальном времени.',
+      'Поиск по базе РФ с фильтром «Без сайта», CRM-канбан с датами напоминаний, групповые чаты и загрузка GIF-аватаров и баннеров доступны без ограничений.',
   },
   {
-    id: 'news-scripts',
-    dateLabel: 'База знаний',
+    id: 'news-scripts-community',
+    dateLabel: 'Сообщество',
     tag: 'Скрипты',
-    title: 'Библиотека рабочих скриптов и ответов на возражения',
+    title: 'Раздел скриптов от участников и автоподстановка данных',
     description:
-      'Используйте готовые шаблоны первого контакта и сохраняйте собственные скрипты в личном профиле.',
+      'Публикуйте свои рабочие связки со скриншотами переписок и мгновенно подставляйте название компании и город прямо в карточке поиска.',
   },
 ];
+

@@ -15,12 +15,12 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Vesper — B2B-платформа поиска клиентов',
-          short_name: 'Vesper',
+          name: 'VesperX — Открытая B2B-платформа поиска клиентов',
+          short_name: 'VesperX',
           description:
-            'B2B-платформа и ИИ-ассистент сделок для веб-разработчиков и дизайнеров по всей России.',
-          theme_color: '#050507',
-          background_color: '#050507',
+            'База локального бизнеса РФ, CRM-канбан и комьюнити веб-разработчиков.',
+          theme_color: '#000000',
+          background_color: '#000000',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -46,6 +46,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           runtimeCaching: [
             {
