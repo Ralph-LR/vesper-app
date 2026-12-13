@@ -10,6 +10,7 @@ import {
   MapPin,
   MessageSquare,
   Phone,
+  RefreshCw,
   Search,
   Star,
   UserCheck,
@@ -34,10 +35,14 @@ import {
   TelegramLogo,
   WhatsAppLogo,
 } from './BrandIcons';
+import { VesperProBadge } from './VesperProBadge';
 
 interface SearchWorkspaceViewProps {
   businesses: Business[];
   isLoading?: boolean;
+  companiesError?: string | null;
+  isRefreshing?: boolean;
+  onRefreshCompanies?: () => void | Promise<void>;
   platformUsers: PlatformUser[];
   favorites: string[];
   friendUsernames: string[];
@@ -137,6 +142,9 @@ function SignalBadgesRow({ biz, compact = false }: { biz: Business; compact?: bo
 export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   businesses,
   isLoading = false,
+  companiesError = null,
+  isRefreshing = false,
+  onRefreshCompanies,
   platformUsers,
   favorites,
   friendUsernames,
@@ -430,11 +438,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="font-mono text-[12px] text-neutral-400">@{user.username}</p>
-                        {user.isPro && (
-                          <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[9.5px] font-bold tracking-wider text-black">
-                            PRO
-                          </span>
-                        )}
+                        {user.isPro && <VesperProBadge size="xs" />}
                       </div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-neutral-500">
                         <span className="inline-flex items-center gap-1">
@@ -587,11 +591,26 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             <Briefcase className="h-5 w-5" />
           </div>
           <p className="mt-4 font-display text-[17.5px] font-semibold text-white">
-            В таблице companies пока нет компаний
+            {companiesError
+              ? 'Не удалось загрузить базу компаний из Supabase'
+              : 'В таблице companies пока нет доступных записей'}
           </p>
           <p className="mt-1.5 max-w-md text-[13.5px] leading-relaxed text-neutral-400">
-            Как только парсер загрузит компании в облачную таблицу Supabase, они автоматически появятся здесь с фильтром «Без сайта», точками роста и быстрым переходом в мессенджеры.
+            {companiesError
+              ? `Ответ Supabase: ${companiesError}. Проверьте политику чтения (RLS SELECT) для таблицы companies и попробуйте обновить.`
+              : 'Запрос к таблице companies вернул пустой список. Проверьте права доступа (RLS) в Supabase или добавьте первую компанию через Админ-панель.'}
           </p>
+          {onRefreshCompanies && (
+            <button
+              type="button"
+              disabled={isRefreshing}
+              onClick={() => void onRefreshCompanies()}
+              className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4.5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span>{isRefreshing ? 'Обновляем...' : 'Обновить базу'}</span>
+            </button>
+          )}
         </div>
       ) : totalMatches === 0 ? (
         <div className="vesper-glass mt-10 flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">

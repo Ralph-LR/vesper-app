@@ -12,6 +12,7 @@ import {
   Heart,
   MapPin,
   Phone,
+  RefreshCw,
   RotateCcw,
   Star,
   X,
@@ -40,6 +41,9 @@ import {
 interface VolnaViewProps {
   businesses: Business[];
   isLoading?: boolean;
+  companiesError?: string | null;
+  isRefreshing?: boolean;
+  onRefreshCompanies?: () => void | Promise<void>;
   favorites: string[];
   deals: Record<string, DealRecord>;
   customScripts: CustomScript[];
@@ -53,6 +57,9 @@ interface VolnaViewProps {
 export const VolnaView: React.FC<VolnaViewProps> = ({
   businesses,
   isLoading = false,
+  companiesError = null,
+  isRefreshing = false,
+  onRefreshCompanies,
   favorites,
   deals,
   customScripts,
@@ -693,7 +700,9 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
             >
               <h2 className="font-display text-[21px] font-bold text-white">
                 {businesses.length === 0
-                  ? 'База компаний ожидает синхронизации парсера'
+                  ? companiesError
+                    ? 'Ошибка доступа к таблице companies'
+                    : 'В таблице companies пока нет доступных компаний'
                   : queue.length === 0
                     ? `По фильтру «${trimmedCity || 'Без сайта'}» пока нет компаний`
                     : !trimmedCity
@@ -702,12 +711,25 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
               </h2>
               <p className="mt-2 text-[14px] text-neutral-400">
                 {businesses.length === 0
-                  ? 'Как только парсер добавит свежие локальные компании в облачную базу, они сразу появятся в ленте «Волна».'
+                  ? companiesError
+                    ? `Ответ Supabase: ${companiesError}. Проверьте RLS-политику чтения для таблицы companies и обновите базу.`
+                    : 'Запрос к Supabase вернул пустой список. Проверьте права чтения таблицы companies или нажмите «Обновить базу».'
                   : queue.length === 0
                     ? 'Попробуйте ввести другой город РФ или сбросьте фильтры.'
                     : 'Введите другой город сверху, перезапустите поток или перейдите к сохранённым компаниям в «Профиле».'}
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                {businesses.length === 0 && onRefreshCompanies && (
+                  <button
+                    type="button"
+                    disabled={isRefreshing}
+                    onClick={() => void onRefreshCompanies()}
+                    className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[14px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                    {isRefreshing ? 'Обновляем...' : 'Обновить базу'}
+                  </button>
+                )}
                 {queue.length > 0 && (
                   <button
                     type="button"

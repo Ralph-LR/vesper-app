@@ -87,6 +87,7 @@ export interface DealRecord {
   nicheLabel: string;
   stage: DealStage;
   amount: number;
+  contact?: string;
   updatedAt: string;
   reminderDate?: string;
   note?: string;

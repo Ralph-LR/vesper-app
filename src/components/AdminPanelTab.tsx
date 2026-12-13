@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AccountRole, Business, PlatformUser, SiteStatus } from '../types';
 import { STATUS_META } from '../data/businesses';
+import { VesperProBadge } from './VesperProBadge';
 
 interface AdminPanelTabProps {
   platformUsers: PlatformUser[];
@@ -341,11 +342,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                                 <BadgeCheck className="h-4 w-4" />
                               </span>
                             )}
-                            {user.isPro && (
-                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-black">
-                                PRO
-                              </span>
-                            )}
+                            {user.isPro && <VesperProBadge size="xs" />}
                             {user.customBadge && (
                               <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/[0.08] px-1.5 py-0.5 text-[10.5px] font-medium text-neutral-100">
                                 {user.customBadge === 'Основатель' ? (

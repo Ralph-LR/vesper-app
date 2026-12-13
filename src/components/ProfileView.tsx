@@ -24,12 +24,14 @@ import {
   Loader2,
   LogOut,
   MapPin,
+  Phone,
   Plus,
   Send,
   Settings,
   Shield,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   AccountRole,
@@ -59,6 +61,7 @@ import {
   ProfileCalculatorTab,
 } from './ProfileExtras';
 import { AdminPanelTab } from './AdminPanelTab';
+import { VesperProBadge } from './VesperProBadge';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -70,6 +73,14 @@ interface ProfileViewProps {
   customScripts: CustomScript[];
   onToggleFavorite: (businessId: string) => void;
   onAddBusinessToDeals: (business: Business) => void;
+  onCreateManualDeal: (params: {
+    clientName: string;
+    amount: number;
+    contact?: string;
+    stage: DealStage;
+    city?: string;
+    nicheLabel?: string;
+  }) => Promise<{ deal?: DealRecord; error?: string }>;
   onUpdateDealStage: (businessId: string, stage: DealStage) => void;
   onUpdateDealAmount: (businessId: string, amount: number) => void;
   onUpdateDealReminder: (businessId: string, reminderDate: string) => void;
@@ -130,6 +141,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   customScripts,
   onToggleFavorite,
   onAddBusinessToDeals,
+  onCreateManualDeal,
   onUpdateDealStage,
   onUpdateDealAmount,
   onUpdateDealReminder,
@@ -150,6 +162,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [activeTab, setActiveTab] = useState<ProfileTab>('deals');
   const [dealsViewMode, setDealsViewMode] = useState<'list' | 'kanban'>('kanban');
   const [draggingDealId, setDraggingDealId] = useState<string | null>(null);
+
+  // Manual deal creation modal state
+  const [newDealModalOpen, setNewDealModalOpen] = useState(false);
+  const [newDealClient, setNewDealClient] = useState('');
+  const [newDealAmount, setNewDealAmount] = useState('80000');
+  const [newDealContact, setNewDealContact] = useState('');
+  const [newDealStage, setNewDealStage] = useState<DealStage>('new');
+  const [newDealError, setNewDealError] = useState<string | null>(null);
+  const [creatingDeal, setCreatingDeal] = useState(false);
 
   const [completingId, setCompletingId] = useState<string | null>(null);
   const [completeClientName, setCompleteClientName] = useState('');
@@ -239,6 +260,37 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     () => allDealsList.filter((d) => d.stage === 'completed' && Boolean(d.liveUrl)),
     [allDealsList]
   );
+
+  const handleCreateManualDealSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNewDealError(null);
+    if (newDealClient.trim().length < 2) {
+      setNewDealError('Укажите название клиента или проекта.');
+      return;
+    }
+
+    setCreatingDeal(true);
+    const res = await onCreateManualDeal({
+      clientName: newDealClient.trim(),
+      amount: Math.max(0, Number(newDealAmount) || 0),
+      contact: newDealContact.trim() || undefined,
+      stage: newDealStage,
+      city: profile.city,
+    });
+    setCreatingDeal(false);
+
+    if (res.error) {
+      setNewDealError(res.error);
+      return;
+    }
+
+    setNewDealClient('');
+    setNewDealAmount('80000');
+    setNewDealContact('');
+    setNewDealStage('new');
+    setNewDealModalOpen(false);
+    onNotify('Сделка добавлена в воронку');
+  };
 
   const openCompleteFormForDeal = (deal: DealRecord) => {
     setCompletingId(deal.businessId);
@@ -464,12 +516,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-[#08080C] via-black/30 to-transparent" />
           <div className="absolute right-4 top-4 flex items-center gap-2">
-            {profile.isPro && (
-              <span className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 font-mono text-[11px] font-bold tracking-wider text-black shadow-lg">
-                <Crown className="h-3 w-3" />
-                VESPERX PRO
-              </span>
-            )}
+            {profile.isPro && <VesperProBadge size="md" label="VESPERX PRO" />}
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
@@ -516,11 +563,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <BadgeCheck className="h-5 w-5" />
                     </span>
                   )}
-                  {profile.isPro && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-mono text-[10.5px] font-bold tracking-wider text-black">
-                      PRO
-                    </span>
-                  )}
+                  {profile.isPro && <VesperProBadge size="sm" />}
                   {customBadgeLabel && (
                     <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-neutral-100">
                       {customBadgeLabel === 'Основатель' ? (
@@ -645,31 +688,45 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </p>
               </div>
 
-              <div className="inline-flex items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.04] p-1">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setDealsViewMode('list')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
-                    dealsViewMode === 'list'
-                      ? 'bg-white text-black'
-                      : 'text-neutral-400 hover:text-white'
-                  }`}
+                  onClick={() => {
+                    setNewDealError(null);
+                    setNewDealModalOpen(true);
+                  }}
+                  className="inline-flex h-9.5 items-center gap-1.5 rounded-xl bg-white px-3.5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
                 >
-                  <List className="h-3.5 w-3.5" />
-                  Список
+                  <Plus className="h-4 w-4" />
+                  <span>Новая сделка</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setDealsViewMode('kanban')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
-                    dealsViewMode === 'kanban'
-                      ? 'bg-white text-black'
-                      : 'text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  <Kanban className="h-3.5 w-3.5" />
-                  Канбан-доска
-                </button>
+
+                <div className="inline-flex items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.04] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setDealsViewMode('list')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                      dealsViewMode === 'list'
+                        ? 'bg-white text-black'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <List className="h-3.5 w-3.5" />
+                    Список
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDealsViewMode('kanban')}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                      dealsViewMode === 'kanban'
+                        ? 'bg-white text-black'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <Kanban className="h-3.5 w-3.5" />
+                    Канбан-доска
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -753,8 +810,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   Сделок пока нет
                 </p>
                 <p className="mt-1 text-[13.5px] text-neutral-400">
-                  Нажмите «Добавить в сделки» на экране «Поиск» или «Волна», чтобы вести клиента по воронке.
+                  Добавьте компанию из «Поиска» / «Волны» или создайте сделку вручную.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewDealError(null);
+                    setNewDealModalOpen(true);
+                  }}
+                  className="mt-5 inline-flex h-10 items-center gap-1.5 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                >
+                  <Plus className="h-4 w-4" />
+                  Новая сделка
+                </button>
               </div>
             ) : dealsViewMode === 'kanban' ? (
               /* KANBAN BOARD: 5 Columns with Drag & Drop + Reminder Date */
@@ -831,6 +899,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                 <p className="mt-0.5 text-[11.5px] text-neutral-400">
                                   {deal.city} · {deal.nicheLabel}
                                 </p>
+                                {deal.contact && (
+                                  <p className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-sky-300">
+                                    <Phone className="h-3 w-3 shrink-0 opacity-80" />
+                                    <span className="truncate">{deal.contact}</span>
+                                  </p>
+                                )}
 
                                 {/* Amount */}
                                 <div className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1">
@@ -918,6 +992,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               {deal.city} · {deal.nicheLabel}
                             </span>
                           </div>
+                          {deal.contact && (
+                            <p className="mt-1 inline-flex items-center gap-1.5 font-mono text-[12px] text-sky-300">
+                              <Phone className="h-3 w-3 shrink-0 opacity-80" />
+                              {deal.contact}
+                            </p>
+                          )}
                           {deal.note && (
                             <p className="mt-1 text-[13px] text-neutral-300">{deal.note}</p>
                           )}
@@ -1648,9 +1728,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-[#09090D] via-transparent to-transparent" />
                   {profile.isPro && (
-                    <span className="absolute right-3 top-3 rounded-md bg-white px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-black">
-                      PRO
-                    </span>
+                    <div className="absolute right-3 top-3">
+                      <VesperProBadge size="xs" />
+                    </div>
                   )}
                 </div>
 
@@ -1687,11 +1767,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           <BadgeCheck className="h-4.5 w-4.5" />
                         </span>
                       )}
-                      {profile.isPro && (
-                        <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-black">
-                          PRO
-                        </span>
-                      )}
+                      {profile.isPro && <VesperProBadge size="xs" />}
                       {customBadgeLabel && (
                         <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-medium text-neutral-100">
                           {customBadgeLabel === 'Основатель' ? (
@@ -1751,6 +1827,135 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           />
         )}
       </div>
+
+      {/* Modal: Manual Deal Creation */}
+      {newDealModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Новая сделка"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+          onClick={() => setNewDealModalOpen(false)}
+        >
+          <div
+            className="vesper-glass w-full max-w-[460px] rounded-3xl !bg-[#0A0A0E]/96 p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
+              <div>
+                <h3 className="font-display text-[18px] font-bold text-white">
+                  Новая сделка
+                </h3>
+                <p className="mt-0.5 text-[12.5px] text-neutral-400">
+                  Добавьте клиента вручную — сделка сохранится в воронке и Supabase
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewDealModalOpen(false)}
+                aria-label="Закрыть окно"
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-neutral-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateManualDealSubmit} className="mt-4 space-y-3.5">
+              <div>
+                <label className="text-[12px] text-neutral-400">
+                  Название клиента / проекта *
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={newDealClient}
+                  onChange={(e) => {
+                    setNewDealClient(e.target.value);
+                    if (newDealError) setNewDealError(null);
+                  }}
+                  placeholder="Например: Клиника ДентаЛюкс — редизайн"
+                  className="mt-1 h-10.5 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="text-[12px] text-neutral-400">Бюджет в ₽</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={5000}
+                    value={newDealAmount}
+                    onChange={(e) => setNewDealAmount(e.target.value)}
+                    placeholder="80000"
+                    className="mt-1 h-10.5 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[12px] text-neutral-400">Этап воронки</label>
+                  <select
+                    value={newDealStage}
+                    onChange={(e) => setNewDealStage(e.target.value as DealStage)}
+                    className="mt-1 h-10.5 w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] px-3 text-[13px] text-white focus:border-white/30 focus:outline-none"
+                  >
+                    {DEAL_STAGES.map((st) => (
+                      <option key={st.id} value={st.id} className="bg-[#0B0B0F]">
+                        {st.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[12px] text-neutral-400">
+                  Телефон или Telegram
+                </label>
+                <input
+                  type="text"
+                  value={newDealContact}
+                  onChange={(e) => setNewDealContact(e.target.value)}
+                  placeholder="+7 (999) 123-45-67 или @client_tg"
+                  className="mt-1 h-10.5 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              {newDealError && (
+                <p className="text-[12.5px] text-rose-400">{newDealError}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setNewDealModalOpen(false)}
+                  className="h-10 rounded-xl border border-white/[0.1] px-4 text-[13px] text-neutral-300 hover:bg-white/[0.06] hover:text-white"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingDeal}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+                >
+                  {creatingDeal ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Сохраняем...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-4 w-4" />
+                      Создать сделку
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

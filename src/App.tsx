@@ -121,6 +121,17 @@ export default function App() {
     setProfileModalUsername(null);
   }, [store]);
 
+  const handleRefreshCompanies = useCallback(async () => {
+    const res = await store.refreshCompanies();
+    if (res.error) {
+      notify(`Ошибка Supabase: ${res.error}`);
+    } else if (res.count === 0) {
+      notify('База проверена — таблица companies пока пуста');
+    } else {
+      notify(`Загружено компаний: ${res.count}`);
+    }
+  }, [store, notify]);
+
   const activeModalUser = useMemo(() => {
     if (!profileModalUsername) return null;
     return (
@@ -181,13 +192,15 @@ export default function App() {
       {/* 1.5s Glossy Metallic X Splash right after Sign-in / Sign-up */}
       {store.showLoginSplash && <VesperXSplash onComplete={store.dismissLoginSplash} />}
 
-      {/* 3.5s VesperX Pro Activation Ceremony (triggered from @slims Admin Panel) */}
-      {store.proCeremonyTargetName && (
-        <VesperXProCeremony
-          targetUsername={store.proCeremonyTargetName}
-          onComplete={store.dismissProCeremony}
-        />
-      )}
+      {/* Luxury Fullscreen VesperX PRO Activation Ceremony */}
+      <AnimatePresence>
+        {store.proCeremonyTargetName && (
+          <VesperXProCeremony
+            targetUsername={store.proCeremonyTargetName}
+            onComplete={store.dismissProCeremony}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Multi-layered Apple Pro Display / macOS Dark Liquid Glass Ambient Background */}
       <div
@@ -254,6 +267,9 @@ export default function App() {
               <SearchWorkspaceView
                 businesses={store.companies}
                 isLoading={store.dataLoading}
+                companiesError={store.companiesError}
+                isRefreshing={store.refreshingCompanies}
+                onRefreshCompanies={handleRefreshCompanies}
                 platformUsers={store.platformUsers}
                 favorites={store.favorites}
                 friendUsernames={store.friendUsernames}
@@ -274,6 +290,9 @@ export default function App() {
               <VolnaView
                 businesses={store.companies}
                 isLoading={store.dataLoading}
+                companiesError={store.companiesError}
+                isRefreshing={store.refreshingCompanies}
+                onRefreshCompanies={handleRefreshCompanies}
                 favorites={store.favorites}
                 deals={store.deals}
                 customScripts={store.customScripts}
@@ -321,7 +340,6 @@ export default function App() {
                 onConsumeInitialDraft={() => setChatInitialDraft('')}
                 platformUsers={store.platformUsers}
                 friendUsernames={store.friendUsernames}
-                groups={store.groups}
                 pinnedRoomIds={store.pinnedRoomIds}
                 supportMessages={store.supportMessages}
                 roomMessages={store.roomMessages}
@@ -329,7 +347,6 @@ export default function App() {
                 onAppendSupportMessage={store.appendSupportMessage}
                 onClearSupportMessages={store.clearSupportMessages}
                 onSendRoomMessage={store.sendRoomMessage}
-                onCreateGroup={store.createGroupChat}
                 onTogglePinRoom={store.togglePinRoom}
                 onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
                 onOpenUserProfile={handleOpenUserProfile}
@@ -348,6 +365,7 @@ export default function App() {
                 customScripts={store.customScripts}
                 onToggleFavorite={store.toggleFavorite}
                 onAddBusinessToDeals={(biz) => handleAddToDeals(biz)}
+                onCreateManualDeal={store.createManualDeal}
                 onUpdateDealStage={store.updateDealStage}
                 onUpdateDealAmount={store.updateDealAmount}
                 onUpdateDealReminder={store.updateDealReminder}

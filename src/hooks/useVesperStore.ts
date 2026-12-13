@@ -313,6 +313,8 @@ export function useVesperStore() {
   const [proCeremonyTargetName, setProCeremonyTargetName] = useState<string | null>(null);
 
   const [companies, setCompanies] = useState<Business[]>([]);
+  const [companiesError, setCompaniesError] = useState<string | null>(null);
+  const [refreshingCompanies, setRefreshingCompanies] = useState(false);
   const [rawProfiles, setRawProfiles] = useState<Record<string, unknown>[]>([]);
   const [friendIds, setFriendIds] = useState<string[]>([]);
   const [rawCases, setRawCases] = useState<Record<string, unknown>[]>([]);
@@ -462,6 +464,7 @@ export function useVesperStore() {
         messagesRes,
         scriptsRes,
         groupsRes,
+        dealsRes,
       ] = await Promise.all([
         supabase
           .from('companies')
@@ -481,19 +484,64 @@ export function useVesperStore() {
           .limit(400),
         supabase.from('scripts').select('*').order('created_at', { ascending: false }),
         supabase.from('groups').select('*').order('created_at', { ascending: false }),
+        supabase.from('deals').select('*').eq('user_id', user.id),
       ]);
 
-      if (companiesRes.data && Array.isArray(companiesRes.data)) {
+      if (!companiesRes.error && Array.isArray(companiesRes.data)) {
         setCompanies(
           companiesRes.data.map((r) => mapCompanyRow(r as Record<string, unknown>))
         );
+        setCompaniesError(null);
       } else if (companiesRes.error && isSchemaColumnError(companiesRes.error)) {
         const retry = await supabase.from('companies').select('*');
-        setCompanies(
-          (retry.data ?? []).map((r) => mapCompanyRow(r as Record<string, unknown>))
-        );
+        if (!retry.error && Array.isArray(retry.data)) {
+          setCompanies(
+            retry.data.map((r) => mapCompanyRow(r as Record<string, unknown>))
+          );
+          setCompaniesError(null);
+        } else {
+          setCompanies([]);
+          setCompaniesError(retry.error?.message || 'Ошибка чтения таблицы companies.');
+        }
       } else {
         setCompanies([]);
+        setCompaniesError(
+          companiesRes.error?.message || 'Не удалось загрузить данные из таблицы companies.'
+        );
+      }
+
+      if (!dealsRes.error && Array.isArray(dealsRes.data) && dealsRes.data.length > 0) {
+        const validStages = new Set<DealStage>([
+          'new',
+          'contacted',
+          'negotiation',
+          'in_progress',
+          'completed',
+        ]);
+        const cloudDeals: Record<string, DealRecord> = {};
+        dealsRes.data.forEach((rawRow) => {
+          const r = rawRow as Record<string, unknown>;
+          const key = String(r.business_id ?? r.id ?? '').trim();
+          if (!key) return;
+          const rawStage = String(r.stage ?? 'new') as DealStage;
+          cloudDeals[key] = {
+            businessId: key,
+            clientName: String(r.client_name ?? r.title ?? 'Клиент').trim(),
+            city: String(r.city ?? 'Россия').trim(),
+            nicheLabel: String(r.niche_label ?? r.category ?? 'Проект').trim(),
+            stage: validStages.has(rawStage) ? rawStage : 'new',
+            amount: Math.max(0, Number(r.amount ?? r.budget ?? 0) || 0),
+            contact: r.contact ? String(r.contact).trim() : undefined,
+            updatedAt: String(r.updated_at ?? r.created_at ?? new Date().toISOString()),
+            reminderDate: r.reminder_date ? String(r.reminder_date) : undefined,
+            note: r.note ? String(r.note) : undefined,
+            liveUrl: r.live_url ? String(r.live_url) : undefined,
+          };
+        });
+        setWorkspace((prev) => ({
+          ...prev,
+          deals: { ...cloudDeals, ...prev.deals },
+        }));
       }
 
       if (profilesRes.data && Array.isArray(profilesRes.data)) {
@@ -576,6 +624,39 @@ export function useVesperStore() {
       }
     } finally {
       setDataLoading(false);
+    }
+  }, []);
+
+  const refreshCompanies = useCallback(async (): Promise<{ count: number; error?: string }> => {
+    setRefreshingCompanies(true);
+    try {
+      let res = await supabase
+        .from('companies')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (res.error && isSchemaColumnError(res.error)) {
+        res = await supabase.from('companies').select('*');
+      }
+
+      if (res.error) {
+        setCompaniesError(res.error.message);
+        return { count: 0, error: res.error.message };
+      }
+
+      const mapped = (res.data ?? []).map((r) =>
+        mapCompanyRow(r as Record<string, unknown>)
+      );
+      setCompanies(mapped);
+      setCompaniesError(null);
+      return { count: mapped.length };
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Ошибка соединения с Supabase.';
+      setCompaniesError(msg);
+      return { count: 0, error: msg };
+    } finally {
+      setRefreshingCompanies(false);
     }
   }, []);
 
@@ -1628,7 +1709,7 @@ export function useVesperStore() {
       );
 
       if (!wasPro && nextIsPro) {
-        setProCeremonyTargetName(`@${target.username}`);
+        setProCeremonyTargetName(target.username.replace(/^@+/, ''));
       }
 
       // Persist resiliently to public.profiles (handles optional columns gracefully)
@@ -1843,6 +1924,9 @@ export function useVesperStore() {
               nicheLabel: existing?.nicheLabel ?? business.nicheLabel,
               stage: existing ? existing.stage : stage,
               amount: existing?.amount ?? business.estimatedCheckNumber,
+              contact:
+                existing?.contact ??
+                (business.telegramHandle ? `@${business.telegramHandle}` : business.phone || undefined),
               updatedAt: new Date().toISOString(),
               reminderDate: existing?.reminderDate,
               note: note ?? existing?.note ?? business.recommendedFormat,
@@ -1856,6 +1940,95 @@ export function useVesperStore() {
       });
     },
     []
+  );
+
+  const createManualDeal = useCallback(
+    async (params: {
+      clientName: string;
+      amount: number;
+      contact?: string;
+      stage: DealStage;
+      city?: string;
+      nicheLabel?: string;
+    }): Promise<{ deal?: DealRecord; error?: string }> => {
+      const cleanName = params.clientName.trim();
+      if (cleanName.length < 2) {
+        return { error: 'Укажите название клиента или проекта.' };
+      }
+
+      const id = `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const now = new Date().toISOString();
+      const safeAmount = Math.max(0, Math.round(Number(params.amount) || 0));
+      const cleanContact = params.contact?.trim() || undefined;
+      const cleanCity = params.city?.trim() || profile.city || 'Россия';
+      const cleanNiche = params.nicheLabel?.trim() || 'Ручная сделка';
+
+      const deal: DealRecord = {
+        businessId: id,
+        clientName: cleanName,
+        city: cleanCity,
+        nicheLabel: cleanNiche,
+        stage: params.stage,
+        amount: safeAmount,
+        contact: cleanContact,
+        updatedAt: now,
+        note: cleanContact ? `Контакт: ${cleanContact}` : 'Создана вручную',
+      };
+
+      setWorkspace((prev) => ({
+        ...prev,
+        deals: {
+          [id]: deal,
+          ...prev.deals,
+        },
+      }));
+
+      // Best-effort resilient persist to Supabase public.deals
+      if (currentUserId) {
+        const payloads: Record<string, unknown>[] = [
+          {
+            user_id: currentUserId,
+            business_id: id,
+            client_name: cleanName,
+            amount: safeAmount,
+            contact: cleanContact ?? null,
+            stage: params.stage,
+            city: cleanCity,
+            niche_label: cleanNiche,
+            note: deal.note,
+          },
+          {
+            user_id: currentUserId,
+            client_name: cleanName,
+            budget: safeAmount,
+            contact: cleanContact ?? null,
+            stage: params.stage,
+          },
+          {
+            user_id: currentUserId,
+            title: cleanName,
+            amount: safeAmount,
+            contact: cleanContact ?? null,
+            stage: params.stage,
+          },
+          {
+            user_id: currentUserId,
+            client_name: cleanName,
+            amount: safeAmount,
+            stage: params.stage,
+          },
+        ];
+
+        for (const payload of payloads) {
+          const { error } = await supabase.from('deals').insert(payload);
+          if (!error) break;
+          if (!isSchemaColumnError(error)) break;
+        }
+      }
+
+      return { deal };
+    },
+    [currentUserId, profile.city]
   );
 
   const updateDealStage = useCallback((businessId: string, stage: DealStage) => {
@@ -2038,6 +2211,8 @@ export function useVesperStore() {
     dismissProCeremony,
     profile,
     companies,
+    companiesError,
+    refreshingCompanies,
     platformUsers,
     friendIds,
     friendUsernames,
@@ -2058,6 +2233,7 @@ export function useVesperStore() {
     signInWithOAuth,
     signOut,
     refreshCloudData: () => refreshCloudData(session),
+    refreshCompanies,
     toggleFriend,
     createGroupChat,
     publishCommunityScript,
@@ -2071,6 +2247,7 @@ export function useVesperStore() {
     toggleFavorite,
     addFavorite,
     upsertDealFromBusiness,
+    createManualDeal,
     updateDealStage,
     updateDealAmount,
     updateDealReminder,

@@ -19,6 +19,7 @@ import {
 import { Article, CaseStudy, PlatformUser } from '../types';
 import { formatRub } from '../utils/vesperHelpers';
 import { ACCOUNT_ROLE_LABELS } from '../data/offers';
+import { VesperProBadge } from './VesperProBadge';
 
 interface UserProfileModalProps {
   user: PlatformUser | null;
@@ -126,11 +127,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                  {user.isPro && (
-                    <span className="rounded-lg bg-white px-2.5 py-1 font-mono text-[11px] font-bold tracking-wider text-black">
-                      VESPERX PRO
-                    </span>
-                  )}
+                  {user.isPro && <VesperProBadge size="md" label="VESPERX PRO" />}
                   {user.accountRole && user.accountRole !== 'member' && (
                     <span className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/[0.08] px-2.5 py-1 text-[11px] font-semibold text-white">
                       <Shield className="h-3 w-3" />
@@ -157,11 +154,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       <BadgeCheck className="h-5 w-5" />
                     </span>
                   )}
-                  {user.isPro && (
-                    <span className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-black">
-                      PRO
-                    </span>
-                  )}
+                  {user.isPro && <VesperProBadge size="xs" />}
                   {customBadgeLabel && (
                     <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-neutral-100">
                       {customBadgeLabel === 'Основатель' ? (
