@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
@@ -15,7 +15,6 @@ import {
 import { isValidUsername, normalizeUsername } from '../lib/supabase';
 import {
   DiscordLogo,
-  FigmaLogo,
   GitHubLogo,
   GoogleLogo,
   MaxLogo,
@@ -25,7 +24,7 @@ import {
 } from './BrandIcons';
 import { LegalDocType, LegalModal } from './LegalModal';
 
-type OAuthProviderOption = 'google' | 'github' | 'figma' | 'discord';
+type OAuthProviderOption = 'google' | 'github' | 'discord';
 
 interface AuthViewProps {
   onSignInEmail: (email: string, password: string) => Promise<{ error?: string }>;
@@ -69,6 +68,54 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [legalDoc, setLegalDoc] = useState<LegalDocType>(null);
+  const oauthTimeoutRef = useRef<number | null>(null);
+
+  const clearOAuthTimer = useCallback(() => {
+    if (oauthTimeoutRef.current !== null) {
+      window.clearTimeout(oauthTimeoutRef.current);
+      oauthTimeoutRef.current = null;
+    }
+  }, []);
+
+  const resetAuthLoading = useCallback(() => {
+    clearOAuthTimer();
+    setOauthLoading(null);
+    setSubmitting(false);
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem('vesperx_oauth_pending');
+    }
+  }, [clearOAuthTimer]);
+
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted || document.visibilityState === 'visible') {
+        resetAuthLoading();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        resetAuthLoading();
+      }
+    };
+
+    const handleWindowFocus = () => {
+      if (oauthTimeoutRef.current !== null) {
+        resetAuthLoading();
+      }
+    };
+
+    window.addEventListener('pageshow', handlePageShow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
+
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+      clearOAuthTimer();
+    };
+  }, [resetAuthLoading, clearOAuthTimer]);
 
   const handleUsernameChange = (raw: string) => {
     setUsername(normalizeUsername(raw));
@@ -152,12 +199,39 @@ export const AuthView: React.FC<AuthViewProps> = ({
     setError(null);
     setInfoNotice(null);
     if (!ensureConsent()) return;
+
+    clearOAuthTimer();
     setOauthLoading(provider);
-    const res = await onSignInOAuth(provider);
-    if (res.error) {
-      setError(res.error);
+
+    // Failsafe timer: clear spinner if browser redirect is cancelled or interrupted
+    oauthTimeoutRef.current = window.setTimeout(() => {
+      oauthTimeoutRef.current = null;
+      setOauthLoading(null);
+      setSubmitting(false);
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem('vesperx_oauth_pending');
+      }
+    }, 6000);
+
+    try {
+      const res = await onSignInOAuth(provider);
+      if (res.error) {
+        clearOAuthTimer();
+        setError(res.error);
+        setOauthLoading(null);
+      }
+    } catch {
+      clearOAuthTimer();
+      setError('Не удалось открыть страницу авторизации. Попробуйте ещё раз.');
       setOauthLoading(null);
     }
+  };
+
+  const handleTelegramClick = () => {
+    setError(null);
+    setInfoNotice(
+      'Вход через Telegram станет доступен сразу после запуска на основном домене vesperx.ru'
+    );
   };
 
   return (
@@ -333,7 +407,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </button>
           </div>
 
-          {/* OAuth Quick Sign-in: Google (4-color SVG), GitHub, Figma, Discord */}
+          {/* OAuth Quick Sign-in: Google (4-color SVG), GitHub, Telegram, Discord */}
           <div className="mt-4 grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -366,27 +440,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
             <button
               type="button"
               disabled={oauthLoading !== null || submitting}
-              onClick={() => handleOAuth('figma')}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-[12.5px] font-medium text-neutral-200 transition-all hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98] disabled:opacity-50"
+              onClick={handleTelegramClick}
+              className="inline-flex h-10.5 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98] disabled:opacity-50"
             >
-              {oauthLoading === 'figma' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <FigmaLogo className="h-3.5 w-3.5" />
-              )}
-              <span>Figma</span>
+              <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
+              <span>Telegram</span>
             </button>
 
             <button
               type="button"
               disabled={oauthLoading !== null || submitting}
               onClick={() => handleOAuth('discord')}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-[12.5px] font-medium text-neutral-200 transition-all hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98] disabled:opacity-50"
+              className="inline-flex h-10.5 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98] disabled:opacity-50"
             >
               {oauthLoading === 'discord' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <DiscordLogo className="h-3.5 w-3.5 text-[#5865F2]" />
+                <DiscordLogo className="h-4 w-4 text-[#5865F2]" />
               )}
               <span>Discord</span>
             </button>

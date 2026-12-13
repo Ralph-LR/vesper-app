@@ -835,23 +835,35 @@ export function useVesperStore() {
   );
 
   const signInWithOAuth = useCallback(
-    async (provider: 'google' | 'github' | 'figma' | 'discord') => {
+    async (provider: 'google' | 'github' | 'discord') => {
       if (typeof window !== 'undefined') {
         window.sessionStorage.setItem('vesperx_oauth_pending', '1');
       }
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider,
-        options: {
-          redirectTo: window.location.origin,
-        },
-      });
-      if (error) {
+      try {
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider,
+          options: {
+            redirectTo: window.location.origin,
+          },
+        });
+        if (error) {
+          if (typeof window !== 'undefined') {
+            window.sessionStorage.removeItem('vesperx_oauth_pending');
+          }
+          return { error: error.message };
+        }
+        return {};
+      } catch (err) {
         if (typeof window !== 'undefined') {
           window.sessionStorage.removeItem('vesperx_oauth_pending');
         }
-        return { error: error.message };
+        return {
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Ошибка запуска авторизации через внешний сервис.',
+        };
       }
-      return {};
     },
     []
   );
