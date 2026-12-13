@@ -39,6 +39,7 @@ import {
 
 interface VolnaViewProps {
   businesses: Business[];
+  isLoading?: boolean;
   favorites: string[];
   deals: Record<string, DealRecord>;
   customScripts: CustomScript[];
@@ -51,6 +52,7 @@ interface VolnaViewProps {
 
 export const VolnaView: React.FC<VolnaViewProps> = ({
   businesses,
+  isLoading = false,
   favorites,
   deals,
   customScripts,
@@ -222,6 +224,16 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       return;
     }
 
+    const waDigits = current.whatsappPhone || current.phone.replace(/\D/g, '');
+    if (channel === 'whatsapp' && !waDigits) {
+      onNotify('У компании не указан номер для WhatsApp');
+      return;
+    }
+    if (channel === 'telegram' && !current.telegramHandle) {
+      onNotify('У компании не указан Telegram — скопируйте скрипт и напишите в WhatsApp или MAX');
+      return;
+    }
+
     try {
       await navigator.clipboard.writeText(filledScriptText);
     } catch {
@@ -233,7 +245,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
 
     const url =
       channel === 'whatsapp'
-        ? `https://wa.me/${current.whatsappPhone}?text=${encodeURIComponent(filledScriptText)}`
+        ? `https://wa.me/${waDigits}?text=${encodeURIComponent(filledScriptText)}`
         : `https://t.me/${current.telegramHandle}?text=${encodeURIComponent(filledScriptText)}`;
 
     const a = document.createElement('a');
@@ -326,7 +338,9 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
         </div>
 
         <p className="text-[12.5px] text-neutral-400">
-          {current ? (
+          {isLoading && businesses.length === 0 ? (
+            'Загружаем актуальные компании из базы Supabase...'
+          ) : current ? (
             <>
               Поток «Волна» · {trimmedCity || 'Вся Россия'}
               {onlyNoSite ? ' · Без сайта' : ''} ·{' '}
@@ -345,7 +359,65 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       {/* Centered Apple Dark Glass Focus Card */}
       <div className="relative z-10 my-5 flex w-full max-w-[680px] flex-1 items-center justify-center">
         <AnimatePresence mode="wait" custom={direction}>
-          {current ? (
+          {isLoading && businesses.length === 0 ? (
+            <motion.div
+              key="volna-skeleton"
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              transition={{ duration: 0.2 }}
+              aria-busy="true"
+              aria-label="Загрузка карточки компании"
+              className="vesper-glass relative w-full overflow-hidden rounded-[28px] !bg-[#0C0C11]/82 p-5 sm:p-7"
+            >
+              <div className="animate-pulse space-y-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="h-3.5 w-40 rounded-md bg-white/[0.08]" />
+                  <div className="flex items-center gap-2">
+                    <div className="h-5 w-16 rounded-md bg-white/[0.06]" />
+                    <div className="h-4 w-20 rounded-md bg-white/[0.08]" />
+                  </div>
+                </div>
+
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div className="h-13 w-13 shrink-0 rounded-2xl bg-white/[0.08]" />
+                    <div className="space-y-2">
+                      <div className="h-3.5 w-44 rounded bg-white/[0.05]" />
+                      <div className="h-6 w-60 max-w-full rounded-md bg-white/[0.1]" />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 text-right">
+                    <div className="ml-auto h-4 w-12 rounded bg-white/[0.09]" />
+                    <div className="h-3 w-18 rounded bg-white/[0.05]" />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  <div className="h-6 w-22 rounded-lg bg-white/[0.07]" />
+                  <div className="h-6 w-26 rounded-lg bg-white/[0.06]" />
+                  <div className="h-6 w-24 rounded-lg bg-white/[0.05]" />
+                </div>
+
+                <div className="space-y-2 border-t border-white/[0.08] pt-4">
+                  <div className="h-3.5 w-full rounded bg-white/[0.06]" />
+                  <div className="h-3.5 w-5/6 rounded bg-white/[0.05]" />
+                </div>
+
+                <div className="rounded-2xl border border-white/[0.06] bg-black/40 p-3.5 space-y-2.5">
+                  <div className="h-3.5 w-36 rounded bg-white/[0.06]" />
+                  <div className="h-9 w-full rounded-xl bg-white/[0.06]" />
+                  <div className="h-12 w-full rounded-lg bg-white/[0.04]" />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="h-10.5 rounded-xl bg-white/[0.07]" />
+                  <div className="h-10.5 rounded-xl bg-white/[0.07]" />
+                  <div className="h-10.5 rounded-xl bg-white/[0.07]" />
+                </div>
+              </div>
+            </motion.div>
+          ) : current ? (
             <motion.div
               key={`${trimmedCity || 'all'}-${onlyNoSite ? 'ns' : 'any'}-${current.id}`}
               custom={direction}
@@ -461,10 +533,38 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                 )}
               </div>
 
-              <div className="mt-4 border-t border-white/[0.08] pt-4">
-                <p className="text-[14px] leading-[1.6] text-neutral-200">
-                  {current.growthBreakdown}
-                </p>
+              <div className="mt-4 space-y-2.5 border-t border-white/[0.08] pt-4">
+                <div>
+                  <p className="text-[11.5px] font-medium text-neutral-400">Точка роста</p>
+                  <p className="mt-1 text-[14px] leading-[1.6] text-neutral-100">
+                    {current.taskSummary}
+                  </p>
+                </div>
+
+                {current.growthBreakdown &&
+                  current.growthBreakdown !== current.taskSummary && (
+                    <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5">
+                      <p className="text-[11px] font-medium text-neutral-400">
+                        Что предложить
+                      </p>
+                      <p className="mt-0.5 text-[13px] leading-[1.55] text-neutral-200">
+                        {current.growthBreakdown}
+                      </p>
+                    </div>
+                  )}
+
+                {current.currentUrl && (
+                  <a
+                    href={current.currentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 font-mono text-[12px] text-neutral-400 transition-colors hover:text-white"
+                  >
+                    <Globe className="h-3.5 w-3.5 text-neutral-500" />
+                    <span>{current.currentUrl.replace(/^https?:\/\//, '')}</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </a>
+                )}
               </div>
 
               {/* Quick Script Picker with Auto-Substitution */}

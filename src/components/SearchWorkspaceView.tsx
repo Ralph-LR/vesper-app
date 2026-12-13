@@ -37,6 +37,7 @@ import {
 
 interface SearchWorkspaceViewProps {
   businesses: Business[];
+  isLoading?: boolean;
   platformUsers: PlatformUser[];
   favorites: string[];
   friendUsernames: string[];
@@ -135,6 +136,7 @@ function SignalBadgesRow({ biz, compact = false }: { biz: Business; compact?: bo
 
 export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   businesses,
+  isLoading = false,
   platformUsers,
   favorites,
   friendUsernames,
@@ -277,6 +279,17 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       return;
     }
 
+    const waDigits =
+      selectedBusiness.whatsappPhone || selectedBusiness.phone.replace(/\D/g, '');
+    if (channel === 'whatsapp' && !waDigits) {
+      onNotify('У компании не указан номер для WhatsApp');
+      return;
+    }
+    if (channel === 'telegram' && !selectedBusiness.telegramHandle) {
+      onNotify('У компании не указан Telegram — используйте WhatsApp, MAX или прямой номер');
+      return;
+    }
+
     try {
       await navigator.clipboard.writeText(messageDraft);
     } catch {
@@ -285,7 +298,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
     const url =
       channel === 'whatsapp'
-        ? `https://wa.me/${selectedBusiness.whatsappPhone}?text=${encodeURIComponent(messageDraft)}`
+        ? `https://wa.me/${waDigits}?text=${encodeURIComponent(messageDraft)}`
         : `https://t.me/${selectedBusiness.telegramHandle}?text=${encodeURIComponent(messageDraft)}`;
 
     const a = document.createElement('a');
@@ -488,14 +501,14 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       )}
 
       {/* Results Meta Line */}
-      {(!isAtMentionQuery || results.length > 0) && businesses.length > 0 && (
+      {!isLoading && (!isAtMentionQuery || results.length > 0) && businesses.length > 0 && (
         <div className="mt-7 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3 text-[12.5px] text-neutral-400">
           <span>
             {trimmedQuery
               ? `Компании по запросу «${trimmedQuery}» · ${results.length}`
               : onlyNoSite
                 ? `Компании без сайта · ${results.length}`
-                : `Компании из облачной базы · ${results.length}`}
+                : `Компании из базы Supabase · ${results.length}`}
           </span>
           <span className="hidden sm:inline text-neutral-500">
             Сортировка: по приоритету сделки · Early Access 100% открыто
@@ -503,17 +516,81 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
         </div>
       )}
 
-      {/* Main 55% / 45% Split Workspace or Clean Empty States */}
-      {!isAtMentionQuery && businesses.length === 0 ? (
+      {/* Main 55% / 45% Split Workspace, Smooth Loading Skeleton, or Clean Empty States */}
+      {isLoading && businesses.length === 0 ? (
+        <div aria-busy="true" aria-label="Загрузка базы компаний" className="mt-7">
+          <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+            <div className="h-3.5 w-52 animate-pulse rounded-md bg-white/[0.07]" />
+            <div className="hidden h-3.5 w-44 animate-pulse rounded-md bg-white/[0.05] sm:block" />
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,55%)_minmax(0,45%)] lg:items-start">
+            {/* Left Skeleton Cards */}
+            <div className="space-y-2.5">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="vesper-glass rounded-2xl px-4.5 py-4"
+                >
+                  <div className="flex items-start gap-3.5 animate-pulse">
+                    <div className="h-10 w-10 shrink-0 rounded-xl bg-white/[0.07]" />
+                    <div className="min-w-0 flex-1 space-y-2.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="h-4 w-48 rounded-md bg-white/[0.09]" />
+                        <div className="h-5 w-16 rounded-md bg-white/[0.05]" />
+                      </div>
+                      <div className="h-3 w-64 max-w-full rounded-md bg-white/[0.05]" />
+                      <div className="h-3.5 w-full rounded-md bg-white/[0.06]" />
+                      <div className="flex gap-1.5 pt-0.5">
+                        <div className="h-5 w-18 rounded-lg bg-white/[0.06]" />
+                        <div className="h-5 w-24 rounded-lg bg-white/[0.05]" />
+                        <div className="h-5 w-20 rounded-lg bg-white/[0.04]" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Right Sticky Quick Actions Skeleton */}
+            <aside className="vesper-glass hidden rounded-3xl p-6 lg:block">
+              <div className="animate-pulse space-y-5">
+                <div className="flex items-start gap-3.5 border-b border-white/[0.06] pb-4">
+                  <div className="h-11 w-11 shrink-0 rounded-xl bg-white/[0.08]" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-3 w-32 rounded bg-white/[0.05]" />
+                    <div className="h-5 w-52 rounded-md bg-white/[0.09]" />
+                    <div className="h-3 w-40 rounded bg-white/[0.05]" />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="h-3 w-28 rounded bg-white/[0.06]" />
+                  <div className="h-3.5 w-full rounded bg-white/[0.05]" />
+                  <div className="h-3.5 w-5/6 rounded bg-white/[0.05]" />
+                </div>
+                <div className="space-y-2.5 border-t border-white/[0.06] pt-4">
+                  <div className="h-10 w-full rounded-xl bg-white/[0.06]" />
+                  <div className="h-28 w-full rounded-2xl bg-white/[0.04]" />
+                </div>
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <div className="h-11 rounded-xl bg-white/[0.06]" />
+                  <div className="h-11 rounded-xl bg-white/[0.06]" />
+                  <div className="h-11 rounded-xl bg-white/[0.06]" />
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      ) : !isAtMentionQuery && businesses.length === 0 ? (
         <div className="vesper-glass mt-10 flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.04] text-neutral-300">
             <Briefcase className="h-5 w-5" />
           </div>
           <p className="mt-4 font-display text-[17.5px] font-semibold text-white">
-            База компаний ожидает синхронизации парсера
+            В таблице companies пока нет компаний
           </p>
           <p className="mt-1.5 max-w-md text-[13.5px] leading-relaxed text-neutral-400">
-            Как только парсер загрузит компании в облачную таблицу, они автоматически появятся здесь с фильтром «Без сайта», готовыми скриптами и быстрым переходом в мессенджеры. Поиск участников по @username уже работает.
+            Как только парсер загрузит компании в облачную таблицу Supabase, они автоматически появятся здесь с фильтром «Без сайта», точками роста и быстрым переходом в мессенджеры.
           </p>
         </div>
       ) : totalMatches === 0 ? (
@@ -675,20 +752,41 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 </div>
               </div>
 
-              {/* 1. Growth Summary */}
-              <div className="mt-4">
-                <div className="flex items-center justify-between gap-2 text-[12px]">
-                  <span className="font-medium text-neutral-300">Почему клиент тёплый</span>
-                  <span className="text-neutral-500">{selectedBusiness.recommendedFormat}</span>
-                </div>
-                <p className="mt-1.5 text-[13.5px] leading-[1.6] text-neutral-200">
-                  {selectedBusiness.growthBreakdown}
-                </p>
-                {selectedBusiness.currentUrl && (
-                  <p className="mt-2 font-mono text-[12px] text-neutral-500">
-                    Текущий домен: {selectedBusiness.currentUrl}
-                    {selectedBusiness.adChannel ? ` · ${selectedBusiness.adChannel}` : ''}
+              {/* 1. Growth Point & Solution Pitch */}
+              <div className="mt-4 space-y-3">
+                <div>
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
+                    <span className="font-medium text-neutral-300">Точка роста</span>
+                    <span className="text-neutral-500">{selectedBusiness.nicheLabel}</span>
+                  </div>
+                  <p className="mt-1 text-[13.5px] leading-[1.6] text-neutral-200">
+                    {selectedBusiness.taskSummary}
                   </p>
+                </div>
+
+                {selectedBusiness.growthBreakdown &&
+                  selectedBusiness.growthBreakdown !== selectedBusiness.taskSummary && (
+                    <div className="rounded-2xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-3">
+                      <p className="text-[11.5px] font-medium text-neutral-400">
+                        Что предложить клиенту
+                      </p>
+                      <p className="mt-1 text-[13px] leading-[1.58] text-neutral-200">
+                        {selectedBusiness.growthBreakdown}
+                      </p>
+                    </div>
+                  )}
+
+                {selectedBusiness.currentUrl && (
+                  <a
+                    href={selectedBusiness.currentUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 font-mono text-[12px] text-neutral-400 transition-colors hover:text-white"
+                  >
+                    <Globe className="h-3.5 w-3.5 text-neutral-500" />
+                    <span>{selectedBusiness.currentUrl.replace(/^https?:\/\//, '')}</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </a>
                 )}
               </div>
 
@@ -845,7 +943,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[12.5px] font-medium text-neutral-400 transition-colors hover:text-white"
                   >
-                    Яндекс Карты
+                    Открыть на карте
                     <ArrowUpRight className="h-3.5 w-3.5" />
                   </a>
                 </div>

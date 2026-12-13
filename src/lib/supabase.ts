@@ -83,6 +83,21 @@ export function safeHref(raw?: string | null): string | undefined {
   }
 }
 
+export function normalizeTelegramUrl(raw?: unknown): string | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) {
+    return safeHref(trimmed);
+  }
+  if (/^(www\.)?(t\.me|telegram\.me)\//i.test(trimmed)) {
+    return safeHref(`https://${trimmed}`);
+  }
+  const cleanHandle = trimmed.replace(/^@+/, '').replace(/[^a-zA-Z0-9_]/g, '');
+  if (!cleanHandle) return undefined;
+  return `https://t.me/${cleanHandle}`;
+}
+
 export function safeMediaUrl(raw?: string | null): string | undefined {
   if (!raw || typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
@@ -182,42 +197,200 @@ const VALID_STATUSES: Set<SiteStatus> = new Set([
   'running_ads',
 ]);
 
+function normalizeWebsiteStatus(raw: unknown, hasWebsiteUrl: boolean): SiteStatus {
+  if (typeof raw === 'string') {
+    const clean = raw.trim().toLowerCase();
+    if (VALID_STATUSES.has(clean as SiteStatus)) {
+      return clean as SiteStatus;
+    }
+    if (
+      clean === 'none' ||
+      clean === 'no' ||
+      clean === 'missing' ||
+      clean.includes('нет сайта') ||
+      clean.includes('без сайта')
+    ) {
+      return 'no_site';
+    }
+    if (
+      clean.includes('broken') ||
+      clean.includes('error') ||
+      clean.includes('не работает') ||
+      clean.includes('сломан') ||
+      clean.includes('ошибк')
+    ) {
+      return 'broken_site';
+    }
+    if (
+      clean.includes('ads') ||
+      clean.includes('direct') ||
+      clean.includes('реклам') ||
+      clean.includes('трафик') ||
+      clean.includes('директ')
+    ) {
+      return 'running_ads';
+    }
+    if (
+      clean.includes('weak') ||
+      clean.includes('old') ||
+      clean.includes('слаб') ||
+      clean.includes('устарев') ||
+      clean.includes('редизайн')
+    ) {
+      return 'weak_site';
+    }
+  }
+  return hasWebsiteUrl ? 'weak_site' : 'no_site';
+}
+
+function normalizeSources(raw: unknown): ('yandex' | '2gis')[] {
+  const tokens: string[] = [];
+  if (Array.isArray(raw)) {
+    raw.forEach((item) => {
+      if (typeof item === 'string') tokens.push(item);
+    });
+  } else if (typeof raw === 'string' && raw.trim()) {
+    raw.split(/[,;|]+/).forEach((part) => tokens.push(part));
+  }
+
+  const out: ('yandex' | '2gis')[] = [];
+  for (const token of tokens) {
+    const lower = token.trim().toLowerCase();
+    if ((lower.includes('yandex') || lower.includes('яндекс')) && !out.includes('yandex')) {
+      out.push('yandex');
+    }
+    if ((lower.includes('2gis') || lower.includes('2гис') || lower.includes('гис')) && !out.includes('2gis')) {
+      out.push('2gis');
+    }
+  }
+  return out.length > 0 ? out : ['yandex'];
+}
+
+function normalizeWhatsappDigits(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw).trim();
+  if (!str) return '';
+  const digits = str.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 11 && digits.startsWith('8')) {
+    return `7${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+function normalizeTelegramHandle(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw).trim();
+  if (!str) return '';
+  return str
+    .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '')
+    .replace(/^@+/, '')
+    .split(/[/?#]/)[0]
+    .trim();
+}
+
+function parseEstimatedCheck(
+  rawCheck: unknown,
+  rawCheckNumber: unknown
+): { label: string; amount: number } {
+  if (typeof rawCheck === 'number' && Number.isFinite(rawCheck) && rawCheck > 0) {
+    const rounded = Math.round(rawCheck);
+    return {
+      label: `${rounded.toLocaleString('ru-RU')} ₽`,
+      amount: rounded,
+    };
+  }
+
+  if (typeof rawCheck === 'string' && rawCheck.trim()) {
+    const trimmed = rawCheck.trim();
+    const numericOnly = trimmed.replace(/\s+/g, '');
+    if (/^\d+$/.test(numericOnly)) {
+      const parsed = Number(numericOnly);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return {
+          label: `${parsed.toLocaleString('ru-RU')} ₽`,
+          amount: parsed,
+        };
+      }
+    }
+    const firstNumberMatch = trimmed.replace(/\s+/g, '').match(/\d{4,7}/);
+    const extracted = firstNumberMatch ? Number(firstNumberMatch[0]) : 65000;
+    return {
+      label: trimmed,
+      amount: Number.isFinite(extracted) && extracted > 0 ? extracted : 65000,
+    };
+  }
+
+  const fallbackNum = Number(rawCheckNumber ?? 65000);
+  const amount = Number.isFinite(fallbackNum) && fallbackNum > 0 ? Math.round(fallbackNum) : 65000;
+  return {
+    label: `${amount.toLocaleString('ru-RU')} ₽`,
+    amount,
+  };
+}
+
 export function mapCompanyRow(row: Record<string, unknown>): Business {
   const id = String(row.id ?? `cmp-${Math.random().toString(36).slice(2)}`);
-  const name = String(row.name ?? row.title ?? 'Компания без названия');
-  const city = String(row.city ?? 'Россия');
-  const district = row.district ? String(row.district) : undefined;
+  const name = String(row.name ?? row.title ?? 'Компания без названия').trim();
+  const city = String(row.city ?? 'Россия').trim();
+  const district =
+    typeof row.district === 'string' && row.district.trim()
+      ? row.district.trim()
+      : undefined;
   const nicheLabel = String(
-    row.niche_label ?? row.niche ?? row.category ?? 'Локальный бизнес'
-  );
-  const rawStatus = String(row.status ?? row.site_status ?? 'no_site') as SiteStatus;
-  const status: SiteStatus = VALID_STATUSES.has(rawStatus) ? rawStatus : 'no_site';
+    row.category ?? row.niche_label ?? row.niche ?? 'Локальный бизнес'
+  ).trim();
 
-  const phone = String(row.phone ?? '');
-  const digits = phone.replace(/\D/g, '');
-  const whatsappPhone = String(
-    row.whatsapp_phone ??
-      (digits.length === 11 && digits.startsWith('8')
-        ? `7${digits.slice(1)}`
-        : digits)
-  );
-  const telegramHandle = String(row.telegram_handle ?? row.telegram ?? '').replace(/^@/, '');
-  const rawCheckNum = Number(row.estimated_check_number ?? row.estimated_check_num ?? row.check_amount ?? 45000);
-  const estimatedCheckNumber = Number.isFinite(rawCheckNum) && rawCheckNum > 0 ? rawCheckNum : 45000;
-  const estimatedCheck = String(
-    row.estimated_check ?? `${estimatedCheckNumber.toLocaleString('ru-RU')} ₽`
+  const currentUrl = safeHref(
+    row.website_url
+      ? String(row.website_url)
+      : row.current_url
+        ? String(row.current_url)
+        : row.website
+          ? String(row.website)
+          : undefined
   );
 
-  const rawSources = Array.isArray(row.sources)
-    ? (row.sources.filter((s) => s === 'yandex' || s === '2gis') as ('yandex' | '2gis')[])
-    : (['yandex'] as ('yandex' | '2gis')[]);
+  const status = normalizeWebsiteStatus(
+    row.website_status ?? row.status ?? row.site_status,
+    Boolean(currentUrl)
+  );
+
+  const phone = String(row.phone ?? '').trim();
+  const hasExplicitWhatsapp = 'whatsapp' in row || 'whatsapp_phone' in row;
+  const whatsappPhone = hasExplicitWhatsapp
+    ? normalizeWhatsappDigits(row.whatsapp ?? row.whatsapp_phone)
+    : normalizeWhatsappDigits(phone);
+
+  const telegramHandle = normalizeTelegramHandle(row.telegram ?? row.telegram_handle);
+
+  const { label: estimatedCheck, amount: estimatedCheckNumber } = parseEstimatedCheck(
+    row.estimated_check,
+    row.estimated_check_number ?? row.estimated_check_num ?? row.check_amount
+  );
+
+  const sources = normalizeSources(row.sources);
+
+  const growthPoint = String(
+    row.growth_point ??
+      row.task_summary ??
+      row.description ??
+      'Компания из базы парсера — проверьте карточку и предложите современный сайт.'
+  ).trim();
+
+  const solutionPitch = String(
+    row.solution_pitch ??
+      row.growth_breakdown ??
+      row.task_summary ??
+      'Запуск современного сайта с быстрой заявкой в мессенджеры позволит собирать дополнительный спрос из поиска и Карт.'
+  ).trim();
 
   const rawKeywords = Array.isArray(row.keywords)
     ? row.keywords.map((k) => String(k))
-    : [name, city, district ?? '', nicheLabel].filter(Boolean);
+    : [name, city, district ?? '', nicheLabel, growthPoint].filter(Boolean);
 
-  const ratingNum = Number(row.rating ?? 4.7);
-  const reviewCountNum = Number(row.review_count ?? row.reviews_count ?? 0);
+  const ratingNum = Number(row.rating ?? 0);
+  const reviewCountNum = Number(row.reviews_count ?? row.review_count ?? 0);
 
   return {
     id,
@@ -226,40 +399,31 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     logoGradient: 'from-neutral-800 to-neutral-900',
     niche: String(row.niche ?? nicheLabel.toLowerCase()),
     nicheLabel,
-    sources: rawSources.length > 0 ? rawSources : ['yandex'],
-    hasMax: Boolean(row.has_max ?? true),
+    sources,
+    hasMax: Boolean(row.has_max ?? false),
     outreachCount: Number(row.outreach_count ?? 0),
     keywords: rawKeywords,
     city,
     district,
-    address: String(row.address ?? city),
-    rating: Number.isFinite(ratingNum) ? ratingNum : 4.7,
-    reviewCount: Number.isFinite(reviewCountNum) ? reviewCountNum : 0,
+    address: String(row.address ?? (district ? `${city}, ${district}` : city)),
+    rating: Number.isFinite(ratingNum) && ratingNum > 0 ? ratingNum : 0,
+    reviewCount: Number.isFinite(reviewCountNum) && reviewCountNum >= 0 ? reviewCountNum : 0,
     status,
-    currentUrl: row.current_url
-      ? String(row.current_url)
-      : row.website
-        ? String(row.website)
-        : undefined,
+    currentUrl,
     adChannel: row.ad_channel ? String(row.ad_channel) : undefined,
-    taskSummary: String(
-      row.task_summary ??
-        row.description ??
-        'Компания из базы парсера — проверьте сайт и предложите обновление.'
+    taskSummary: growthPoint,
+    growthBreakdown: solutionPitch,
+    recommendedFormat: String(
+      row.recommended_format ??
+        (status === 'no_site' ? 'Сайт с нуля + заявки' : 'Редизайн и рост заявок')
     ),
-    growthBreakdown: String(
-      row.growth_breakdown ??
-        row.task_summary ??
-        'Запуск современного сайта с быстрой заявкой в мессенджеры позволит собирать дополнительный спрос из поиска и Карт.'
-    ),
-    recommendedFormat: String(row.recommended_format ?? 'Лендинг + запись в мессенджеры'),
     estimatedCheck,
     estimatedCheckNumber,
     phone,
     whatsappPhone,
     telegramHandle,
     yandexMapsUrl:
-      safeHref(String(row.yandex_maps_url ?? row.maps_url ?? '')) ??
+      safeHref(String(row.map_url ?? row.yandex_maps_url ?? row.maps_url ?? '')) ??
       `https://yandex.ru/maps/?text=${encodeURIComponent(`${city} ${name}`)}`,
     auroraColors: ['#FFFFFF', '#A3A3A3'],
   };
@@ -288,6 +452,17 @@ export function mapProfileRow(
   const rawBadges = Array.isArray(row.badges)
     ? row.badges.map((b) => String(b)).filter((b) => b === 'verified')
     : [];
+  const isVerified =
+    typeof row.is_verified === 'boolean'
+      ? row.is_verified
+      : rawBadges.includes('verified');
+  const normalizedBadges = isVerified
+    ? Array.from(new Set([...rawBadges, 'verified']))
+    : rawBadges.filter((b) => b !== 'verified');
+  const rawCustomBadge =
+    typeof row.custom_badge === 'string' && row.custom_badge.trim()
+      ? row.custom_badge.trim()
+      : undefined;
   const rawAccountRole = String(row.account_role ?? 'member');
   const accountRole: PlatformUser['accountRole'] =
     rawAccountRole === 'admin' ||
@@ -311,10 +486,13 @@ export function mapProfileRow(
     skills,
     avatarUrl: safeMediaUrl(row.avatar_url ? String(row.avatar_url) : undefined),
     bannerUrl: safeMediaUrl(row.banner_url ? String(row.banner_url) : undefined),
-    badges: rawBadges,
+    badges: normalizedBadges,
+    isVerified,
+    customBadge: rawCustomBadge,
     accountRole,
     isPro: Boolean(row.is_pro ?? false),
     portfolioUrl: safeHref(row.portfolio_url ? String(row.portfolio_url) : undefined),
+    telegramUrl: normalizeTelegramUrl(row.telegram_url ?? row.telegram),
     online: Boolean(row.online ?? false),
   };
 }

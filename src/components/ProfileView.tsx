@@ -25,6 +25,7 @@ import {
   LogOut,
   MapPin,
   Plus,
+  Send,
   Settings,
   Shield,
   ShieldCheck,
@@ -38,6 +39,7 @@ import {
   DealStage,
   PlatformUser,
   ProfileTab,
+  SiteStatus,
   UserProfile,
 } from '../types';
 import {
@@ -49,7 +51,6 @@ import {
   XP_PER_VERIFIED_SITE,
 } from '../utils/vesperHelpers';
 import { STATUS_META } from '../data/businesses';
-import { ACCOUNT_ROLE_LABELS } from '../data/offers';
 import { isValidUsername, normalizeUsername, readFileAsDataUrl } from '../lib/supabase';
 import { CompanyLogo } from './BrandIcons';
 import {
@@ -57,6 +58,7 @@ import {
   ProfileBusinessCardTab,
   ProfileCalculatorTab,
 } from './ProfileExtras';
+import { AdminPanelTab } from './AdminPanelTab';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -87,8 +89,23 @@ interface ProfileViewProps {
   onUpdateProfile: (patch: Partial<UserProfile>) => void | Promise<{ error?: string }>;
   onAdminUpdateUser: (
     targetUserId: string,
-    patch: { accountRole?: AccountRole; badges?: string[]; isPro?: boolean }
+    patch: {
+      accountRole?: AccountRole;
+      badges?: string[];
+      isVerified?: boolean;
+      isPro?: boolean;
+      customBadge?: string;
+    }
   ) => Promise<{ error?: string }>;
+  onAdminCreateCompany: (params: {
+    name: string;
+    city: string;
+    category: string;
+    phone: string;
+    telegram: string;
+    websiteStatus: SiteStatus;
+  }) => Promise<{ company?: Business; error?: string }>;
+  onAdminDeleteCompany: (companyId: string) => Promise<{ error?: string }>;
   onSignOut: () => void;
   onNotify: (message: string) => void;
 }
@@ -122,10 +139,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onDeleteCustomScript,
   onUpdateProfile,
   onAdminUpdateUser,
+  onAdminCreateCompany,
+  onAdminDeleteCompany,
   onSignOut,
   onNotify,
 }) => {
-  const isSlimsAdmin = profile.username.toLowerCase() === 'slims';
+  const isAdmin =
+    profile.accountRole === 'admin' || profile.username.toLowerCase() === 'slims';
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('deals');
   const [dealsViewMode, setDealsViewMode] = useState<'list' | 'kanban'>('kanban');
@@ -159,6 +179,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [formUsername, setFormUsername] = useState(profile.username);
   const [formCity, setFormCity] = useState(profile.city);
   const [formRole, setFormRole] = useState(profile.senderRole);
+  const [formTelegram, setFormTelegram] = useState(profile.telegramUrl ?? '');
   const [formPortfolio, setFormPortfolio] = useState(profile.portfolioUrl);
   const [formBio, setFormBio] = useState(profile.bio ?? '');
   const [formAvatar, setFormAvatar] = useState(profile.avatarUrl);
@@ -175,6 +196,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setFormUsername(profile.username);
     setFormCity(profile.city);
     setFormRole(profile.senderRole);
+    setFormTelegram(profile.telegramUrl ?? '');
     setFormPortfolio(profile.portfolioUrl);
     setFormBio(profile.bio ?? '');
     setFormAvatar(profile.avatarUrl);
@@ -184,6 +206,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     profile.username,
     profile.city,
     profile.senderRole,
+    profile.telegramUrl,
     profile.portfolioUrl,
     profile.bio,
     profile.avatarUrl,
@@ -362,6 +385,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       username: cleanUsername,
       city: cleanCity,
       senderRole: cleanRole,
+      telegramUrl: formTelegram.trim(),
       portfolioUrl: formPortfolio.trim(),
       bio: formBio.trim(),
       avatarUrl: formAvatar.trim(),
@@ -389,16 +413,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const tabs: { id: ProfileTab; label: string; count?: number; icon: React.ReactNode }[] = [
-    { id: 'deals', label: 'Сделки', count: allDealsList.length, icon: <Briefcase className="h-4 w-4" /> },
-    { id: 'favorites', label: 'Избранное', count: favoriteBusinesses.length, icon: <Heart className="h-4 w-4" /> },
-    { id: 'my_scripts', label: 'Мои скрипты', count: customScripts.length, icon: <FileText className="h-4 w-4" /> },
-    { id: 'portfolio', label: 'Портфолио', count: completedPortfolio.length, icon: <FolderCheck className="h-4 w-4" /> },
-    { id: 'analytics', label: 'Аналитика', icon: <BarChart3 className="h-4 w-4" /> },
-    { id: 'calculator', label: 'Калькулятор КП', icon: <Calculator className="h-4 w-4" /> },
-    { id: 'card', label: 'Визитка', icon: <IdCard className="h-4 w-4" /> },
-    { id: 'settings', label: 'Настройки', icon: <Settings className="h-4 w-4" /> },
-    ...(isSlimsAdmin
-      ? [{ id: 'admin' as ProfileTab, label: 'Админ-панель', icon: <Shield className="h-4 w-4" /> }]
+    { id: 'deals', label: 'Сделки', count: allDealsList.length, icon: <Briefcase className="h-3.5 w-3.5" /> },
+    { id: 'favorites', label: 'Избранное', count: favoriteBusinesses.length, icon: <Heart className="h-3.5 w-3.5" /> },
+    { id: 'my_scripts', label: 'Мои скрипты', count: customScripts.length, icon: <FileText className="h-3.5 w-3.5" /> },
+    { id: 'portfolio', label: 'Портфолио', count: completedPortfolio.length, icon: <FolderCheck className="h-3.5 w-3.5" /> },
+    { id: 'analytics', label: 'Аналитика', icon: <BarChart3 className="h-3.5 w-3.5" /> },
+    { id: 'calculator', label: 'Калькулятор КП', icon: <Calculator className="h-3.5 w-3.5" /> },
+    { id: 'card', label: 'Визитка', icon: <IdCard className="h-3.5 w-3.5" /> },
+    { id: 'settings', label: 'Настройки', icon: <Settings className="h-3.5 w-3.5" /> },
+    ...(isAdmin
+      ? [{ id: 'admin' as ProfileTab, label: 'Админ-панель', icon: <Shield className="h-3.5 w-3.5" /> }]
       : []),
   ];
 
@@ -414,7 +438,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     .map((p) => p[0]?.toUpperCase() ?? '')
     .join('');
 
-  const isVerifiedProfile = Boolean(profile.badges?.includes('verified'));
+  const isVerifiedProfile = Boolean(
+    profile.isVerified ?? profile.badges?.includes('verified')
+  );
+  const customBadgeLabel = profile.customBadge?.trim() || '';
+  const activeDealsCount = useMemo(
+    () => allDealsList.filter((d) => d.stage !== 'completed').length,
+    [allDealsList]
+  );
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
@@ -485,17 +516,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <BadgeCheck className="h-5 w-5" />
                     </span>
                   )}
-                  {isSlimsAdmin && (
-                    <>
-                      <span className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white">
+                  {profile.isPro && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 font-mono text-[10.5px] font-bold tracking-wider text-black">
+                      PRO
+                    </span>
+                  )}
+                  {customBadgeLabel && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-neutral-100">
+                      {customBadgeLabel === 'Основатель' ? (
                         <Crown className="h-3 w-3" />
-                        Основатель
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-neutral-200">
+                      ) : (
                         <Code2 className="h-3 w-3" />
-                        Разработчик
-                      </span>
-                    </>
+                      )}
+                      {customBadgeLabel}
+                    </span>
                   )}
                 </div>
 
@@ -563,8 +597,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </section>
 
-      {/* Profile Tabs */}
-      <div className="no-scrollbar mt-6 flex items-center gap-1.5 overflow-x-auto border-b border-white/[0.08] pb-3">
+      {/* Profile Tabs — clean flex-wrap layout so all 9 tabs fit cleanly without right-edge clipping */}
+      <div className="mt-6 flex flex-wrap items-center gap-1.5 border-b border-white/[0.08] pb-3">
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -572,11 +606,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-all active:scale-[0.98] ${
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition-all active:scale-[0.98] ${
                 isActive
                   ? 'bg-white text-black'
                   : tab.id === 'admin'
-                    ? 'border border-white/[0.15] bg-white/[0.05] text-white hover:bg-white/[0.12]'
+                    ? 'border border-white/[0.16] bg-white/[0.05] text-white hover:bg-white/[0.12]'
                     : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
               }`}
             >
@@ -584,7 +618,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <span>{tab.label}</span>
               {typeof tab.count === 'number' && (
                 <span
-                  className={`font-mono text-[11.5px] tabular-nums ${
+                  className={`font-mono text-[11px] tabular-nums ${
                     isActive ? 'text-neutral-700' : 'text-neutral-500'
                   }`}
                 >
@@ -1534,15 +1568,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="text-[12px] text-neutral-400">Ссылка на портфолио</label>
-                <input
-                  type="text"
-                  value={formPortfolio}
-                  onChange={(e) => setFormPortfolio(e.target.value)}
-                  placeholder="https://my-portfolio.ru"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <div>
+                  <label className="text-[12px] text-neutral-400">Ссылка на Telegram</label>
+                  <input
+                    type="text"
+                    value={formTelegram}
+                    onChange={(e) => setFormTelegram(e.target.value)}
+                    placeholder="https://t.me/username или @username"
+                    className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[12px] text-neutral-400">Ссылка на портфолио</label>
+                  <input
+                    type="text"
+                    value={formPortfolio}
+                    onChange={(e) => setFormPortfolio(e.target.value)}
+                    placeholder="https://my-portfolio.ru"
+                    className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div>
@@ -1583,7 +1630,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </button>
             </form>
 
-            {/* RIGHT COLUMN: Live Discord-Style Profile Preview */}
+            {/* RIGHT COLUMN: Live Profile Preview */}
             <aside className="lg:sticky lg:top-20">
               <p className="mb-2.5 text-[12px] font-medium uppercase tracking-[0.06em] text-neutral-500">
                 Как ваш профиль видят другие
@@ -1640,17 +1687,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           <BadgeCheck className="h-4.5 w-4.5" />
                         </span>
                       )}
-                      {isSlimsAdmin && (
-                        <>
-                          <span className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                      {profile.isPro && (
+                        <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-black">
+                          PRO
+                        </span>
+                      )}
+                      {customBadgeLabel && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-medium text-neutral-100">
+                          {customBadgeLabel === 'Основатель' ? (
                             <Crown className="h-2.5 w-2.5" />
-                            Основатель
-                          </span>
-                          <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-neutral-200">
+                          ) : (
                             <Code2 className="h-2.5 w-2.5" />
-                            Разработчик
-                          </span>
-                        </>
+                          )}
+                          {customBadgeLabel}
+                        </span>
                       )}
                     </div>
                     <p className="font-mono text-[12.5px] text-neutral-400">
@@ -1662,10 +1712,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <p className="font-medium text-neutral-200">
                       {formRole || 'Веб-дизайнер и разработчик'}
                     </p>
-                    <p className="mt-1 inline-flex items-center gap-1 text-neutral-400">
-                      <MapPin className="h-3 w-3" />
-                      {formCity || 'Россия'}
-                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-neutral-400">
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="h-3 w-3" />
+                        {formCity || 'Россия'}
+                      </span>
+                      {formTelegram.trim() && (
+                        <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-sky-300">
+                          <Send className="h-3 w-3" />
+                          {formTelegram
+                            .trim()
+                            .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '@')}
+                        </span>
+                      )}
+                    </div>
                     {formBio && (
                       <p className="mt-2.5 border-t border-white/[0.06] pt-2.5 leading-relaxed text-neutral-300">
                         {formBio}
@@ -1678,140 +1738,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         )}
 
-        {/* 9. СКРЫТАЯ АДМИН-ПАНЕЛЬ (СТРОГО ДЛЯ @slims) */}
-        {activeTab === 'admin' && isSlimsAdmin && (
-          <div className="space-y-4">
-            <div className="vesper-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5">
-              <div>
-                <div className="inline-flex items-center gap-2">
-                  <Shield className="h-4.5 w-4.5 text-white" />
-                  <h2 className="font-display text-[18px] font-bold text-white">
-                    Админ-панель VesperX (@slims)
-                  </h2>
-                </div>
-                <p className="mt-1 text-[13px] text-neutral-400">
-                  Управление ролями участников, галочкой «Верифицирован» и активацией статуса VesperX Pro.
-                </p>
-              </div>
-              <span className="rounded-xl border border-white/[0.14] bg-white/[0.06] px-3 py-1.5 font-mono text-[12px] text-white">
-                Участников: {platformUsers.length}
-              </span>
-            </div>
-
-            <div className="space-y-3">
-              {platformUsers.map((user) => {
-                const isUserVerified = Boolean(user.badges?.includes('verified'));
-                return (
-                  <div key={user.id} className="vesper-glass rounded-2xl p-5">
-                    <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-                      <div className="flex items-center gap-3.5">
-                        <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.12] bg-neutral-900 font-display text-[13px] font-bold text-white">
-                          {user.avatarUrl ? (
-                            <img
-                              src={user.avatarUrl}
-                              alt={user.name}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            user.name.slice(0, 2).toUpperCase()
-                          )}
-                        </div>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-display text-[15px] font-semibold text-white">
-                              {user.name}
-                            </p>
-                            {isUserVerified && (
-                              <BadgeCheck className="h-4 w-4 text-sky-400" />
-                            )}
-                            <span className="font-mono text-[12px] text-neutral-400">
-                              @{user.username}
-                            </span>
-                            {user.isPro && (
-                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold text-black">
-                                PRO
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[12px] text-neutral-500">
-                            {user.city} · {user.role} · Ур. {user.level}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {/* Verified Checkmark Toggle */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextBadges = isUserVerified ? [] : ['verified'];
-                            void onAdminUpdateUser(user.id, { badges: nextBadges }).then(() =>
-                              onNotify(
-                                isUserVerified
-                                  ? `Верификация снята с @${user.username}`
-                                  : `Выдана галочка «Верифицирован» для @${user.username}`
-                              )
-                            );
-                          }}
-                          className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-medium transition-all active:scale-[0.98] ${
-                            isUserVerified
-                              ? 'border-sky-400/35 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
-                              : 'border-white/[0.12] bg-white/[0.04] text-neutral-300 hover:border-white/25 hover:text-white'
-                          }`}
-                        >
-                          <BadgeCheck className="h-3.5 w-3.5" />
-                          {isUserVerified ? 'Верифицирован' : 'Выдать галочку'}
-                        </button>
-
-                        {/* Role Selector */}
-                        <select
-                          value={user.accountRole ?? 'member'}
-                          onChange={(e) => {
-                            const nextRole = e.target.value as AccountRole;
-                            void onAdminUpdateUser(user.id, { accountRole: nextRole }).then(() =>
-                              onNotify(
-                                `Роль @${user.username}: ${ACCOUNT_ROLE_LABELS[nextRole]}`
-                              )
-                            );
-                          }}
-                          className="h-9 rounded-xl border border-white/[0.12] bg-[#0B0B0F] px-3 text-[12.5px] text-white focus:border-white/30 focus:outline-none"
-                        >
-                          {(Object.keys(ACCOUNT_ROLE_LABELS) as AccountRole[]).map((r) => (
-                            <option key={r} value={r} className="bg-[#0B0B0F]">
-                              Роль: {ACCOUNT_ROLE_LABELS[r]}
-                            </option>
-                          ))}
-                        </select>
-
-                        {/* VesperX Pro Activation Toggle (Triggers 3.5s Ceremony!) */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextPro = !user.isPro;
-                            void onAdminUpdateUser(user.id, { isPro: nextPro }).then(() =>
-                              onNotify(
-                                nextPro
-                                  ? `Активирован VesperX Pro для @${user.username}`
-                                  : `Статус VesperX Pro снят с @${user.username}`
-                              )
-                            );
-                          }}
-                          className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12.5px] font-semibold transition-all active:scale-[0.98] ${
-                            user.isPro
-                              ? 'border border-white/25 bg-white/[0.12] text-white hover:bg-white/[0.2]'
-                              : 'bg-white text-black hover:bg-neutral-200'
-                          }`}
-                        >
-                          <Crown className="h-3.5 w-3.5" />
-                          {user.isPro ? 'Снять VesperX Pro' : 'Выдать VesperX Pro'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+        {/* 9. АДМИН-ПАНЕЛЬ (ДОСТУПНА ТОЛЬКО ДЛЯ role === 'admin' ИЛИ @slims) */}
+        {activeTab === 'admin' && isAdmin && (
+          <AdminPanelTab
+            platformUsers={platformUsers}
+            businesses={businesses}
+            activeDealsCount={activeDealsCount}
+            onAdminUpdateUser={onAdminUpdateUser}
+            onAdminCreateCompany={onAdminCreateCompany}
+            onAdminDeleteCompany={onAdminDeleteCompany}
+            onNotify={onNotify}
+          />
         )}
       </div>
     </div>

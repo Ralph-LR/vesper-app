@@ -253,6 +253,7 @@ export default function App() {
             {activeTab === 'search' && (
               <SearchWorkspaceView
                 businesses={store.companies}
+                isLoading={store.dataLoading}
                 platformUsers={store.platformUsers}
                 favorites={store.favorites}
                 friendUsernames={store.friendUsernames}
@@ -272,6 +273,7 @@ export default function App() {
             {activeTab === 'volna' && (
               <VolnaView
                 businesses={store.companies}
+                isLoading={store.dataLoading}
                 favorites={store.favorites}
                 deals={store.deals}
                 customScripts={store.customScripts}
@@ -355,6 +357,8 @@ export default function App() {
                 onDeleteCustomScript={store.deleteCustomScript}
                 onUpdateProfile={store.updateProfile}
                 onAdminUpdateUser={store.adminUpdateUser}
+                onAdminCreateCompany={store.adminCreateCompany}
+                onAdminDeleteCompany={store.adminDeleteCompany}
                 onSignOut={() => void handleSignOut()}
                 onNotify={notify}
               />

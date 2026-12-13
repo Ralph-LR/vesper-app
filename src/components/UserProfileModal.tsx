@@ -10,6 +10,7 @@ import {
   Handshake,
   MapPin,
   MessageSquare,
+  Send,
   Shield,
   UserCheck,
   UserPlus,
@@ -58,8 +59,10 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [user, onClose]);
 
-  const isSlims = user?.username.toLowerCase() === 'slims';
-  const isVerified = Boolean(user?.badges?.includes('verified'));
+  const isVerified = Boolean(
+    user?.isVerified ?? user?.badges?.includes('verified')
+  );
+  const customBadgeLabel = user?.customBadge?.trim() || '';
 
   return (
     <AnimatePresence>
@@ -154,17 +157,20 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                       <BadgeCheck className="h-5 w-5" />
                     </span>
                   )}
-                  {isSlims && (
-                    <>
-                      <span className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white">
+                  {user.isPro && (
+                    <span className="rounded-md bg-white px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-black">
+                      PRO
+                    </span>
+                  )}
+                  {customBadgeLabel && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/[0.08] px-2 py-0.5 text-[11px] font-medium text-neutral-100">
+                      {customBadgeLabel === 'Основатель' ? (
                         <Crown className="h-3 w-3" />
-                        Основатель
-                      </span>
-                      <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-neutral-200">
+                      ) : (
                         <Code2 className="h-3 w-3" />
-                        Разработчик
-                      </span>
-                    </>
+                      )}
+                      {customBadgeLabel}
+                    </span>
                   )}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-neutral-400">
@@ -250,6 +256,18 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     <Handshake className="h-4 w-4" />
                     Совместный проект
                   </button>
+
+                  {user.telegramUrl && (
+                    <a
+                      href={user.telegramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-sky-400/25 bg-sky-500/10 px-4 text-[13px] font-medium text-sky-200 transition-colors hover:bg-sky-500/20"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      Telegram
+                    </a>
+                  )}
                 </div>
               </div>
 

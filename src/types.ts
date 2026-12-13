@@ -73,6 +73,9 @@ export interface PlatformUser {
   badges?: string[];
   accountRole?: AccountRole;
   isPro?: boolean;
+  isVerified?: boolean;
+  customBadge?: string;
+  telegramUrl?: string;
   portfolioUrl?: string;
   online?: boolean;
 }
@@ -217,6 +220,9 @@ export interface UserProfile {
   badges?: string[];
   accountRole?: AccountRole;
   isPro?: boolean;
+  isVerified?: boolean;
+  customBadge?: string;
+  telegramUrl?: string;
   joinedLabel: string;
   senderRole: string;
   portfolioUrl: string;

@@ -13,6 +13,7 @@ import {
   GroupChat,
   PlatformUser,
   RealtimeChatMessage,
+  SiteStatus,
   SupportAttachment,
   SupportMessage,
   UserProfile,
@@ -29,6 +30,7 @@ import {
   mapCompanyRow,
   mapMessageRow,
   mapProfileRow,
+  normalizeTelegramUrl,
   normalizeUsername,
   safeHref,
   safeMediaUrl,
@@ -50,8 +52,11 @@ interface ProfileLocalOverride {
   avatarUrl?: string;
   bannerUrl?: string;
   badges?: string[];
+  isVerified?: boolean;
+  customBadge?: string;
   accountRole?: AccountRole;
   isPro?: boolean;
+  telegramUrl?: string;
 }
 
 const DEFAULT_SUPPORT_MESSAGE: SupportMessage = {
@@ -159,11 +164,14 @@ function buildFallbackProfileFromAuth(user: User, monthlyGoal = 300000): UserPro
     avatarUrl: String(meta.avatar_url ?? meta.picture ?? ''),
     bannerUrl: String(meta.banner_url ?? ''),
     badges: [],
+    isVerified: false,
+    customBadge: '',
     accountRole: rawUser.toLowerCase() === 'slims' ? 'admin' : 'member',
     isPro: false,
     joinedLabel: formatJoinedLabel(user.created_at),
     senderRole: String(meta.specialization ?? meta.role ?? 'Веб-дизайнер и разработчик'),
     portfolioUrl: String(meta.portfolio_url ?? ''),
+    telegramUrl: normalizeTelegramUrl(meta.telegram_url ?? meta.telegram) ?? '',
     bio: String(meta.bio ?? ''),
     monthlyGoal,
   };
@@ -178,9 +186,12 @@ async function upsertProfileResilient(params: {
   avatarUrl?: string;
   bannerUrl?: string;
   badges?: string[];
+  isVerified?: boolean;
+  customBadge?: string;
   accountRole?: AccountRole;
   isPro?: boolean;
   portfolioUrl?: string;
+  telegramUrl?: string;
   bio?: string;
   level?: number;
 }): Promise<{ error?: string }> {
@@ -194,9 +205,40 @@ async function upsertProfileResilient(params: {
       avatar_url: params.avatarUrl || null,
       banner_url: params.bannerUrl || null,
       badges: params.badges ?? [],
+      is_verified: Boolean(params.isVerified),
+      custom_badge: params.customBadge || null,
       account_role: params.accountRole ?? 'member',
       is_pro: Boolean(params.isPro),
       portfolio_url: params.portfolioUrl || null,
+      telegram_url: params.telegramUrl || null,
+      bio: params.bio || null,
+      level: params.level ?? 1,
+    },
+    {
+      id: params.id,
+      username: params.username,
+      name: params.name,
+      city: params.city,
+      specialization: params.specialization,
+      avatar_url: params.avatarUrl || null,
+      banner_url: params.bannerUrl || null,
+      badges: params.badges ?? [],
+      account_role: params.accountRole ?? 'member',
+      is_pro: Boolean(params.isPro),
+      portfolio_url: params.portfolioUrl || null,
+      telegram_url: params.telegramUrl || null,
+      bio: params.bio || null,
+      level: params.level ?? 1,
+    },
+    {
+      id: params.id,
+      username: params.username,
+      name: params.name,
+      city: params.city,
+      specialization: params.specialization,
+      avatar_url: params.avatarUrl || null,
+      portfolio_url: params.portfolioUrl || null,
+      telegram_url: params.telegramUrl || null,
       bio: params.bio || null,
       level: params.level ?? 1,
     },
@@ -265,7 +307,7 @@ async function upsertProfileResilient(params: {
 export function useVesperStore() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [dataLoading, setDataLoading] = useState(false);
+  const [dataLoading, setDataLoading] = useState(true);
 
   const [showLoginSplash, setShowLoginSplash] = useState(false);
   const [proCeremonyTargetName, setProCeremonyTargetName] = useState<string | null>(null);
@@ -374,6 +416,7 @@ export function useVesperStore() {
       setRawCases([]);
       setRawArticles([]);
       setRawMessages([]);
+      setDataLoading(false);
       return;
     }
 
@@ -420,7 +463,10 @@ export function useVesperStore() {
         scriptsRes,
         groupsRes,
       ] = await Promise.all([
-        supabase.from('companies').select('*'),
+        supabase
+          .from('companies')
+          .select('*')
+          .order('created_at', { ascending: false }),
         supabase.from('profiles').select('*'),
         supabase
           .from('friendships')
@@ -440,6 +486,11 @@ export function useVesperStore() {
       if (companiesRes.data && Array.isArray(companiesRes.data)) {
         setCompanies(
           companiesRes.data.map((r) => mapCompanyRow(r as Record<string, unknown>))
+        );
+      } else if (companiesRes.error && isSchemaColumnError(companiesRes.error)) {
+        const retry = await supabase.from('companies').select('*');
+        setCompanies(
+          (retry.data ?? []).map((r) => mapCompanyRow(r as Record<string, unknown>))
         );
       } else {
         setCompanies([]);
@@ -580,6 +631,40 @@ export function useVesperStore() {
           );
         }
       )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'companies' },
+        (payload) => {
+          const nextRow = payload.new as Record<string, unknown> | undefined;
+          if (!nextRow || !nextRow.id) return;
+          const mapped = mapCompanyRow(nextRow);
+          setCompanies((prev) =>
+            prev.some((c) => c.id === mapped.id) ? prev : [mapped, ...prev]
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'companies' },
+        (payload) => {
+          const nextRow = payload.new as Record<string, unknown> | undefined;
+          if (!nextRow || !nextRow.id) return;
+          const mapped = mapCompanyRow(nextRow);
+          setCompanies((prev) =>
+            prev.map((c) => (c.id === mapped.id ? mapped : c))
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'companies' },
+        (payload) => {
+          const oldRow = payload.old as Record<string, unknown> | undefined;
+          if (!oldRow || !oldRow.id) return;
+          const deletedId = String(oldRow.id);
+          setCompanies((prev) => prev.filter((c) => c.id !== deletedId));
+        }
+      )
       .subscribe();
 
     return () => {
@@ -602,19 +687,34 @@ export function useVesperStore() {
       const base = mapProfileRow(r, casesCountByAuthor);
       const ov = profileOverrides[base.id];
       if (!ov) return base;
+      const mergedBadges = ov.badges !== undefined ? ov.badges : base.badges;
+      const mergedVerified =
+        ov.isVerified !== undefined
+          ? ov.isVerified
+          : base.isVerified ?? mergedBadges?.includes('verified') ?? false;
+      const mergedCustomBadge =
+        ov.customBadge !== undefined ? ov.customBadge || undefined : base.customBadge;
+      const mergedTelegram =
+        ov.telegramUrl !== undefined
+          ? normalizeTelegramUrl(ov.telegramUrl)
+          : base.telegramUrl;
       return {
         ...base,
         avatarUrl: ov.avatarUrl !== undefined ? safeMediaUrl(ov.avatarUrl) : base.avatarUrl,
         bannerUrl: ov.bannerUrl !== undefined ? safeMediaUrl(ov.bannerUrl) : base.bannerUrl,
-        badges: ov.badges !== undefined ? ov.badges : base.badges,
+        badges: mergedBadges,
+        isVerified: mergedVerified,
+        customBadge: mergedCustomBadge,
         accountRole: ov.accountRole !== undefined ? ov.accountRole : base.accountRole,
         isPro: ov.isPro !== undefined ? ov.isPro : base.isPro,
+        telegramUrl: mergedTelegram,
       };
     });
 
     if (session?.user && !list.some((u) => u.id === session.user.id)) {
       const fb = buildFallbackProfileFromAuth(session.user, workspace.monthlyGoal);
       const ov = profileOverrides[fb.id];
+      const mergedBadges = ov?.badges ?? fb.badges ?? [];
       list.unshift({
         id: fb.id,
         username: fb.username,
@@ -628,10 +728,13 @@ export function useVesperStore() {
         skills: fb.senderRole ? [fb.senderRole] : [],
         avatarUrl: safeMediaUrl(ov?.avatarUrl ?? fb.avatarUrl) || undefined,
         bannerUrl: safeMediaUrl(ov?.bannerUrl ?? fb.bannerUrl) || undefined,
-        badges: ov?.badges ?? fb.badges ?? [],
+        badges: mergedBadges,
+        isVerified: ov?.isVerified ?? fb.isVerified ?? mergedBadges.includes('verified'),
+        customBadge: ov?.customBadge || fb.customBadge || undefined,
         accountRole: ov?.accountRole ?? fb.accountRole ?? 'member',
         isPro: ov?.isPro ?? fb.isPro ?? false,
         portfolioUrl: fb.portfolioUrl || undefined,
+        telegramUrl: normalizeTelegramUrl(ov?.telegramUrl ?? fb.telegramUrl),
         online: true,
       });
     }
@@ -657,11 +760,14 @@ export function useVesperStore() {
         avatarUrl: '',
         bannerUrl: '',
         badges: [],
+        isVerified: false,
+        customBadge: '',
         accountRole: 'member',
         isPro: false,
         joinedLabel: '',
         senderRole: '',
         portfolioUrl: '',
+        telegramUrl: '',
         monthlyGoal: workspace.monthlyGoal,
       };
     }
@@ -677,11 +783,15 @@ export function useVesperStore() {
       avatarUrl: cloud.avatarUrl ?? '',
       bannerUrl: cloud.bannerUrl ?? '',
       badges: cloud.badges ?? [],
-      accountRole: cloud.accountRole ?? (cloud.username.toLowerCase() === 'slims' ? 'admin' : 'member'),
+      isVerified: Boolean(cloud.isVerified ?? cloud.badges?.includes('verified')),
+      customBadge: cloud.customBadge ?? '',
+      accountRole:
+        cloud.accountRole ?? (cloud.username.toLowerCase() === 'slims' ? 'admin' : 'member'),
       isPro: Boolean(cloud.isPro),
       joinedLabel: fallback.joinedLabel,
       senderRole: cloud.role || fallback.senderRole,
       portfolioUrl: cloud.portfolioUrl ?? '',
+      telegramUrl: cloud.telegramUrl ?? fallback.telegramUrl ?? '',
       bio: cloud.bio ?? '',
       monthlyGoal: workspace.monthlyGoal,
     };
@@ -1361,6 +1471,9 @@ export function useVesperStore() {
       const nextRole = (patch.senderRole ?? profile.senderRole).trim();
       const nextPortfolio =
         patch.portfolioUrl !== undefined ? patch.portfolioUrl.trim() : profile.portfolioUrl;
+      const rawTelegram =
+        patch.telegramUrl !== undefined ? patch.telegramUrl.trim() : (profile.telegramUrl ?? '');
+      const nextTelegram = rawTelegram ? (normalizeTelegramUrl(rawTelegram) ?? rawTelegram) : '';
       const nextAvatar =
         patch.avatarUrl !== undefined ? patch.avatarUrl.trim() : profile.avatarUrl;
       const nextBanner =
@@ -1369,7 +1482,7 @@ export function useVesperStore() {
         patch.badges !== undefined ? patch.badges : (profile.badges ?? []);
       const nextBio = patch.bio !== undefined ? patch.bio.trim() : profile.bio;
 
-      // Save visual fields immediately in local override map too
+      // Save visual & social fields immediately in local override map too
       setProfileOverrides((prev) => ({
         ...prev,
         [currentUserId]: {
@@ -1377,6 +1490,7 @@ export function useVesperStore() {
           avatarUrl: nextAvatar,
           bannerUrl: nextBanner,
           badges: nextBadges,
+          telegramUrl: nextTelegram,
         },
       }));
 
@@ -1389,9 +1503,12 @@ export function useVesperStore() {
         avatarUrl: nextAvatar,
         bannerUrl: nextBanner,
         badges: nextBadges,
+        isVerified: profile.isVerified,
+        customBadge: profile.customBadge,
         accountRole: profile.accountRole,
         isPro: profile.isPro,
         portfolioUrl: nextPortfolio,
+        telegramUrl: nextTelegram,
         bio: nextBio,
         level: rankInfo.level,
       });
@@ -1407,6 +1524,7 @@ export function useVesperStore() {
             specialization: nextRole,
             role: nextRole,
             portfolio_url: nextPortfolio,
+            telegram_url: nextTelegram,
             bio: nextBio ?? '',
           },
         });
@@ -1425,6 +1543,7 @@ export function useVesperStore() {
             banner_url: nextBanner || null,
             badges: nextBadges,
             portfolio_url: nextPortfolio || null,
+            telegram_url: nextTelegram || null,
             bio: nextBio || null,
             level: rankInfo.level,
           };
@@ -1440,14 +1559,22 @@ export function useVesperStore() {
     [currentUserId, profile, rankInfo.level]
   );
 
-  // Strictly gated Admin action for @slims only
+  // Admin action gated to accountRole === 'admin' or @slims
   const adminUpdateUser = useCallback(
     async (
       targetUserId: string,
-      patch: { accountRole?: AccountRole; badges?: string[]; isPro?: boolean }
+      patch: {
+        accountRole?: AccountRole;
+        badges?: string[];
+        isVerified?: boolean;
+        isPro?: boolean;
+        customBadge?: string;
+      }
     ): Promise<{ error?: string }> => {
-      if (profile.username.toLowerCase() !== 'slims') {
-        return { error: 'Доступ разрешён только администратору @slims.' };
+      const isAdmin =
+        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'slims';
+      if (!isAdmin) {
+        return { error: 'Доступ разрешён только администраторам VesperX.' };
       }
       const target = profileMapRef.current.get(targetUserId);
       if (!target) return { error: 'Пользователь не найден.' };
@@ -1455,7 +1582,23 @@ export function useVesperStore() {
       const wasPro = Boolean(target.isPro);
       const nextIsPro = patch.isPro !== undefined ? patch.isPro : wasPro;
       const nextRole = patch.accountRole ?? target.accountRole ?? 'member';
-      const nextBadges = patch.badges ?? target.badges ?? [];
+      const currentVerified = Boolean(
+        target.isVerified ?? target.badges?.includes('verified')
+      );
+      const nextIsVerified =
+        patch.isVerified !== undefined
+          ? patch.isVerified
+          : patch.badges !== undefined
+            ? patch.badges.includes('verified')
+            : currentVerified;
+      const baseBadges = patch.badges ?? target.badges ?? [];
+      const nextBadges = nextIsVerified
+        ? Array.from(new Set([...baseBadges, 'verified']))
+        : baseBadges.filter((b) => b !== 'verified');
+      const nextCustomBadge =
+        patch.customBadge !== undefined
+          ? patch.customBadge.trim()
+          : (target.customBadge ?? '');
 
       setProfileOverrides((prev) => ({
         ...prev,
@@ -1463,31 +1606,206 @@ export function useVesperStore() {
           ...prev[targetUserId],
           accountRole: nextRole,
           badges: nextBadges,
+          isVerified: nextIsVerified,
+          customBadge: nextCustomBadge,
           isPro: nextIsPro,
         },
       }));
+
+      setRawProfiles((prev) =>
+        prev.map((row) =>
+          String(row.id) === targetUserId
+            ? {
+                ...row,
+                account_role: nextRole,
+                is_verified: nextIsVerified,
+                is_pro: nextIsPro,
+                custom_badge: nextCustomBadge || null,
+                badges: nextBadges,
+              }
+            : row
+        )
+      );
 
       if (!wasPro && nextIsPro) {
         setProCeremonyTargetName(`@${target.username}`);
       }
 
-      // Best-effort sync to Supabase public.profiles
-      try {
-        await supabase
+      // Persist resiliently to public.profiles (handles optional columns gracefully)
+      const payloads: Record<string, unknown>[] = [
+        {
+          account_role: nextRole,
+          is_verified: nextIsVerified,
+          is_pro: nextIsPro,
+          custom_badge: nextCustomBadge || null,
+          badges: nextBadges,
+        },
+        {
+          account_role: nextRole,
+          is_verified: nextIsVerified,
+          is_pro: nextIsPro,
+          badges: nextBadges,
+        },
+        {
+          account_role: nextRole,
+          is_pro: nextIsPro,
+          badges: nextBadges,
+        },
+        {
+          account_role: nextRole,
+          is_verified: nextIsVerified,
+          is_pro: nextIsPro,
+        },
+        {
+          is_verified: nextIsVerified,
+          is_pro: nextIsPro,
+        },
+      ];
+
+      for (const payload of payloads) {
+        const { error } = await supabase
           .from('profiles')
-          .update({
-            account_role: nextRole,
-            badges: nextBadges,
-            is_pro: nextIsPro,
-          })
+          .update(payload)
           .eq('id', targetUserId);
-      } catch {
-        // Local override preserves admin changes cleanly even without extra columns
+        if (!error) return {};
+        if (!isSchemaColumnError(error)) {
+          return { error: error.message };
+        }
       }
 
       return {};
     },
-    [profile.username]
+    [profile.accountRole, profile.username]
+  );
+
+  const adminCreateCompany = useCallback(
+    async (params: {
+      name: string;
+      city: string;
+      category: string;
+      phone: string;
+      telegram: string;
+      websiteStatus: SiteStatus;
+    }): Promise<{ company?: Business; error?: string }> => {
+      const isAdmin =
+        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'slims';
+      if (!isAdmin) {
+        return { error: 'Доступ разрешён только администраторам VesperX.' };
+      }
+
+      const name = params.name.trim();
+      const city = params.city.trim() || 'Москва';
+      const category = params.category.trim() || 'Локальный бизнес';
+      const phone = params.phone.trim();
+      const telegram = params.telegram.trim().replace(/^@+/, '');
+      const status = params.websiteStatus;
+
+      if (!name) {
+        return { error: 'Укажите название компании.' };
+      }
+
+      const growthPoint =
+        status === 'no_site'
+          ? 'У компании нет собственного сайта — заявки идут только с карт и звонков.'
+          : status === 'broken_site'
+            ? 'Текущий сайт работает с ошибками или не открывается с мобильных.'
+            : status === 'running_ads'
+              ? 'Компания уже вкладывается в рекламу, но посадочная требует усиления конверсии.'
+              : 'Сайт устарел и нуждается в современном редизайне под мобильный трафик.';
+
+      const solutionPitch =
+        status === 'no_site'
+          ? 'Запуск быстрого лендинга или мини-сайта с формой записи в Telegram и WhatsApp.'
+          : 'Редизайн ключевых экранов, ускорение загрузки и квиз-форма захвата заявок.';
+
+      const payloads: Record<string, unknown>[] = [
+        {
+          name,
+          city,
+          category,
+          phone: phone || null,
+          telegram: telegram || null,
+          website_status: status,
+          sources: ['yandex'],
+          growth_point: growthPoint,
+          solution_pitch: solutionPitch,
+          estimated_check: '65 000 ₽',
+        },
+        {
+          name,
+          city,
+          category,
+          phone: phone || null,
+          telegram: telegram || null,
+          website_status: status,
+          sources: ['yandex'],
+        },
+        {
+          name,
+          city,
+          niche_label: category,
+          phone: phone || null,
+          telegram_handle: telegram || null,
+          status,
+        },
+        {
+          name,
+          city,
+          category,
+          phone: phone || null,
+        },
+      ];
+
+      let lastErr = 'Не удалось добавить компанию в базу.';
+      for (const payload of payloads) {
+        const { data, error } = await supabase
+          .from('companies')
+          .insert(payload)
+          .select('*')
+          .single();
+
+        if (!error && data) {
+          const mapped = mapCompanyRow(data as Record<string, unknown>);
+          setCompanies((prev) =>
+            prev.some((c) => c.id === mapped.id) ? prev : [mapped, ...prev]
+          );
+          return { company: mapped };
+        }
+
+        if (error) {
+          lastErr = error.message;
+          if (!isSchemaColumnError(error)) {
+            return { error: error.message };
+          }
+        }
+      }
+
+      return { error: lastErr };
+    },
+    [profile.accountRole, profile.username]
+  );
+
+  const adminDeleteCompany = useCallback(
+    async (companyId: string): Promise<{ error?: string }> => {
+      const isAdmin =
+        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'slims';
+      if (!isAdmin) {
+        return { error: 'Доступ разрешён только администраторам VesperX.' };
+      }
+
+      const { error } = await supabase
+        .from('companies')
+        .delete()
+        .eq('id', companyId);
+
+      if (error) {
+        return { error: error.message };
+      }
+
+      setCompanies((prev) => prev.filter((c) => c.id !== companyId));
+      return {};
+    },
+    [profile.accountRole, profile.username]
   );
 
   // 6. Local workspace actions (favorites, CRM deals, custom scripts, AI support, pins)
@@ -1748,6 +2066,8 @@ export function useVesperStore() {
     sendRoomMessage,
     updateProfile,
     adminUpdateUser,
+    adminCreateCompany,
+    adminDeleteCompany,
     toggleFavorite,
     addFavorite,
     upsertDealFromBusiness,

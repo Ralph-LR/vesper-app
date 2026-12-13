@@ -650,7 +650,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </>
               ) : (
                 <>
-                  <span>{mode === 'login' ? 'Войти в VesperX' : 'Открыть VesperX бесплатно'}</span>
+                  <span>{mode === 'login' ? 'Войти в кабинет' : 'Создать аккаунт'}</span>
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
