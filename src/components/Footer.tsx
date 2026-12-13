@@ -1,12 +1,10 @@
 import React from 'react';
 import { Globe2 } from 'lucide-react';
 import { ActiveTab } from '../types';
-import { PWAInstallButton } from './PWAInstallButton';
 
 interface FooterProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
-  onNotify: (message: string) => void;
 }
 
 const FOOTER_NAV: { id: ActiveTab; label: string }[] = [
@@ -14,7 +12,8 @@ const FOOTER_NAV: { id: ActiveTab; label: string }[] = [
   { id: 'volna', label: 'Волна' },
   { id: 'scripts', label: 'Скрипты' },
   { id: 'cases', label: 'Кейсы' },
-  { id: 'support', label: 'Поддержка' },
+  { id: 'articles', label: 'Статьи' },
+  { id: 'chats', label: 'Чаты' },
   { id: 'profile', label: 'Профиль' },
 ];
 
@@ -33,11 +32,11 @@ const RF_CITIES = [
   'Нижний Новгород',
 ];
 
-export const Footer: React.FC<FooterProps> = ({ activeTab, onSelectTab, onNotify }) => {
+export const Footer: React.FC<FooterProps> = ({ activeTab, onSelectTab }) => {
   return (
-    <footer className="relative z-10 mt-14 border-t border-white/[0.08] bg-black/80 backdrop-blur-2xl">
+    <footer className="relative z-10 mt-14 border-t border-white/[0.06] bg-black/75 backdrop-blur-2xl">
       <div className="mx-auto max-w-[1360px] px-4 py-10 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.2fr_1.4fr_auto] lg:items-start">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.15fr_1.6fr] lg:items-start">
           {/* Brand & Tagline */}
           <div>
             <button
@@ -45,7 +44,7 @@ export const Footer: React.FC<FooterProps> = ({ activeTab, onSelectTab, onNotify
               onClick={() => onSelectTab('search')}
               className="group inline-flex items-center gap-2.5 text-left"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.14] bg-white/[0.06] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.05] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]">
                 <svg
                   width="14"
                   height="14"
@@ -67,11 +66,8 @@ export const Footer: React.FC<FooterProps> = ({ activeTab, onSelectTab, onNotify
                 Vesper
               </span>
             </button>
-            <p className="mt-3 max-w-[340px] text-[13px] leading-relaxed text-neutral-400">
-              B2B-маркетплейс локального бизнеса и ИИ-ассистент сделки для веб-разработчиков, дизайнеров и студий по всей России.
-            </p>
-            <p className="mt-3 text-[12px] text-neutral-500">
-              Все инструменты, «Волна» и Gemini-усиление открыты полностью
+            <p className="mt-3 max-w-[360px] text-[13px] leading-relaxed text-neutral-400">
+              Рабочая B2B-платформа поиска локальных клиентов, обмена опытом и совместных проектов для веб-разработчиков и дизайнеров по всей России.
             </p>
           </div>
 
@@ -108,18 +104,10 @@ export const Footer: React.FC<FooterProps> = ({ activeTab, onSelectTab, onNotify
               </p>
             </div>
           </div>
-
-          {/* PWA Install CTA */}
-          <div className="flex flex-col items-start gap-2.5 lg:items-end">
-            <PWAInstallButton variant="full" onNotify={onNotify} />
-            <p className="text-[12px] text-neutral-500 lg:text-right">
-              Работает на macOS, Windows, iOS и Android
-            </p>
-          </div>
         </div>
 
-        <div className="mt-8 flex flex-col items-start justify-between gap-2 border-t border-white/[0.07] pt-5 text-[12px] text-neutral-500 sm:flex-row sm:items-center">
-          <span>© 2026 Vesper · Платформа поиска клиентов для веб-студий и дизайнеров</span>
+        <div className="mt-8 flex flex-col items-start justify-between gap-2 border-t border-white/[0.06] pt-5 text-[12px] text-neutral-500 sm:flex-row sm:items-center">
+          <span>© 2026 Vesper · Платформа для веб-студий, разработчиков и дизайнеров</span>
           <span className="font-mono text-neutral-500">WhatsApp · Telegram · MAX</span>
         </div>
       </div>

@@ -1,62 +1,46 @@
 import React from 'react';
-import {
-  Armchair,
-  Building2,
-  Car,
-  Coffee,
-  Dumbbell,
-  Hammer,
-  Scale,
-  Sparkles,
-  Stethoscope,
-} from 'lucide-react';
 
 interface CompanyLogoProps {
-  niche: string;
+  monogram?: string;
+  name?: string;
+  niche?: string;
   gradient?: string;
   size?: 'sm' | 'md' | 'lg';
 }
 
+function buildMonogram(monogram?: string, name?: string): string {
+  if (monogram && monogram.trim()) {
+    return monogram.trim().slice(0, 2).toUpperCase();
+  }
+  if (!name) return 'VS';
+  const cleaned = name.replace(/[«»"']/g, '').trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0] ?? ''}${words[1][0] ?? ''}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase() || 'VS';
+}
+
 export const CompanyLogo: React.FC<CompanyLogoProps> = ({
-  niche,
+  monogram,
+  name,
   size = 'md',
 }) => {
   const dim =
     size === 'sm'
-      ? 'h-10 w-10 rounded-xl'
+      ? 'h-10 w-10 rounded-xl text-[13px]'
       : size === 'lg'
-        ? 'h-13 w-13 rounded-2xl'
-        : 'h-11 w-11 rounded-xl';
-  const iconSize = size === 'sm' ? 'h-4 w-4' : size === 'lg' ? 'h-5.5 w-5.5' : 'h-5 w-5';
+        ? 'h-13 w-13 rounded-2xl text-[16px]'
+        : 'h-11 w-11 rounded-xl text-[14px]';
 
-  const renderIcon = () => {
-    switch (niche) {
-      case 'auto':
-        return <Car className={iconSize} strokeWidth={1.75} />;
-      case 'medicine':
-        return <Stethoscope className={iconSize} strokeWidth={1.75} />;
-      case 'construction':
-        return <Hammer className={iconSize} strokeWidth={1.75} />;
-      case 'beauty':
-        return <Sparkles className={iconSize} strokeWidth={1.75} />;
-      case 'food':
-        return <Coffee className={iconSize} strokeWidth={1.75} />;
-      case 'sport':
-        return <Dumbbell className={iconSize} strokeWidth={1.75} />;
-      case 'legal':
-        return <Scale className={iconSize} strokeWidth={1.75} />;
-      case 'realestate':
-        return <Building2 className={iconSize} strokeWidth={1.75} />;
-      default:
-        return <Armchair className={iconSize} strokeWidth={1.75} />;
-    }
-  };
+  const letters = buildMonogram(monogram, name);
 
   return (
     <div
-      className={`relative flex shrink-0 items-center justify-center border border-white/[0.1] bg-white/[0.05] text-white/85 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)] backdrop-blur-xl ${dim}`}
+      aria-hidden="true"
+      className={`relative flex shrink-0 select-none items-center justify-center border border-white/[0.08] bg-white/[0.04] font-display font-medium tracking-[0.02em] text-white/85 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-xl ${dim}`}
     >
-      <span className="relative z-10">{renderIcon()}</span>
+      <span>{letters}</span>
     </div>
   );
 };
@@ -147,20 +131,39 @@ export const TelegramLogo: React.FC<{ className?: string }> = ({ className = 'h-
   </svg>
 );
 
-export const MaxLogo: React.FC<{ className?: string }> = ({ className = 'h-4 w-4' }) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    className={className}
-    xmlns="http://www.w3.org/2000/svg"
-    aria-hidden="true"
-  >
-    <rect width="24" height="24" rx="6" fill="#2688EB" />
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M12.15 4.7C7.92 4.7 4.7 7.82 4.7 11.86C4.7 13.78 5.42 15.52 6.62 16.82L5.72 19.3C5.64 19.52 5.86 19.72 6.08 19.63L8.88 18.49C9.88 18.88 10.99 19.09 12.15 19.09C16.38 19.09 19.3 15.98 19.3 11.86C19.3 7.82 16.38 4.7 12.15 4.7ZM9.15 14.35V9.55C9.15 9.15 9.61 8.93 9.93 9.17L12.08 10.82L14.23 9.17C14.55 8.93 15.01 9.15 15.01 9.55V14.35C15.01 14.68 14.74 14.95 14.41 14.95C14.08 14.95 13.81 14.68 13.81 14.35V11.02L12.44 12.07C12.23 12.23 11.93 12.23 11.72 12.07L10.35 11.02V14.35C10.35 14.68 10.08 14.95 9.75 14.95C9.42 14.95 9.15 14.68 9.15 14.35Z"
-      fill="#FFFFFF"
-    />
-  </svg>
-);
+export const MaxLogo: React.FC<{ className?: string }> = ({ className = 'h-4 w-4' }) => {
+  const gradientId = React.useId();
+
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      className={className}
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient
+          id={gradientId}
+          x1="2"
+          y1="2"
+          x2="22"
+          y2="22"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="48%" stopColor="#3B82F6" />
+          <stop offset="100%" stopColor="#8B5CF6" />
+        </linearGradient>
+      </defs>
+      <rect width="24" height="24" rx="6" fill={`url(#${gradientId})`} />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M12.35 4.4C16.45 4.4 19.75 7.65 19.75 11.65C19.75 15.65 16.45 18.9 12.35 18.9C11.15 18.9 10.02 18.62 9.02 18.14C8.16 18.78 6.96 19.24 5.72 19.3C5.18 19.32 4.82 18.78 5.06 18.28C5.58 17.24 5.92 16.28 6.04 15.42C5.34 14.32 4.95 13.04 4.95 11.65C4.95 7.65 8.25 4.4 12.35 4.4ZM12.35 8.1C10.39 8.1 8.8 9.69 8.8 11.65C8.8 13.61 10.39 15.2 12.35 15.2C14.31 15.2 15.9 13.61 15.9 11.65C15.9 9.69 14.31 8.1 12.35 8.1Z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+};
+

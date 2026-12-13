@@ -5,6 +5,7 @@ import { formatRub } from '../utils/vesperHelpers';
 
 interface CasesViewProps {
   cases: CaseStudy[];
+  onOpenUserProfile: (username: string) => void;
 }
 
 function extractDomain(url: string): string {
@@ -15,7 +16,7 @@ function extractDomain(url: string): string {
   }
 }
 
-export const CasesView: React.FC<CasesViewProps> = ({ cases }) => {
+export const CasesView: React.FC<CasesViewProps> = ({ cases, onOpenUserProfile }) => {
   const avgCheck =
     cases.length > 0
       ? Math.round(cases.reduce((acc, c) => acc + c.checkAmount, 0) / cases.length)
@@ -23,13 +24,13 @@ export const CasesView: React.FC<CasesViewProps> = ({ cases }) => {
 
   return (
     <div className="mx-auto max-w-[1220px] px-4 pb-16 pt-8 sm:px-6 lg:px-8">
-      <div className="flex flex-col justify-between gap-4 border-b border-white/[0.08] pb-6 sm:flex-row sm:items-end">
+      <div className="flex flex-col justify-between gap-4 border-b border-white/[0.06] pb-6 sm:flex-row sm:items-end">
         <div>
           <h1 className="font-display text-[26px] font-bold tracking-[-0.02em] text-white sm:text-[28px]">
             Кейсы Vesper
           </h1>
           <p className="mt-1 text-[14px] text-neutral-400">
-            Реальные сайты, закрытые через платформу — с визуальными превью, сроком запуска и итоговым чеком.
+            Реальные сайты участников платформы — с превью, сроком запуска, чеком и профилем автора.
           </p>
         </div>
 
@@ -53,14 +54,12 @@ export const CasesView: React.FC<CasesViewProps> = ({ cases }) => {
           return (
             <article
               key={item.id}
-              className={`group flex flex-col overflow-hidden rounded-3xl border shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-all duration-200 hover:-translate-y-0.5 ${
-                item.isUserProject
-                  ? 'border-white/[0.22] bg-white/[0.05] hover:border-white/[0.3]'
-                  : 'border-white/[0.08] bg-white/[0.03] hover:border-white/[0.18] hover:bg-white/[0.045]'
+              className={`group vesper-glass vesper-glass-hover flex flex-col overflow-hidden rounded-3xl hover:-translate-y-0.5 ${
+                item.isUserProject ? '!border-white/[0.18] !bg-white/[0.05]' : ''
               }`}
             >
               {/* 16:9 Website Preview Frame */}
-              <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-white/[0.08] bg-[#0B0B0E]">
+              <div className="relative aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-[#0B0B0E]">
                 {/* Monochrome Apple Dark Glass browser fallback preview */}
                 <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-br from-[#141418] via-[#0B0B0E] to-[#050507] p-4">
                   <div className="flex items-center justify-between">
@@ -69,7 +68,7 @@ export const CasesView: React.FC<CasesViewProps> = ({ cases }) => {
                       <span className="h-2 w-2 rounded-full bg-white/15" />
                       <span className="h-2 w-2 rounded-full bg-white/10" />
                     </div>
-                    <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-black/50 px-2 py-0.5 font-mono text-[10.5px] text-neutral-300">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-black/50 px-2 py-0.5 font-mono text-[10.5px] text-neutral-300">
                       <Globe className="h-3 w-3 text-neutral-400" />
                       {domain}
                     </span>
@@ -98,13 +97,13 @@ export const CasesView: React.FC<CasesViewProps> = ({ cases }) => {
 
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 z-20 bg-gradient-to-t from-[#0A0A0D] via-transparent to-black/25"
+                  className="pointer-events-none absolute inset-0 z-20 bg-gradient-to-t from-[#0A0A0D]/80 via-transparent to-black/20"
                 />
 
                 {item.isUserProject && (
-                  <span className="absolute left-3 top-3 z-30 inline-flex items-center gap-1 rounded-lg border border-white/20 bg-black/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
+                  <span className="absolute left-3 top-3 z-30 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
                     <ShieldCheck className="h-3.5 w-3.5 text-white" />
-                    Ваш подтверждённый кейс
+                    Ваш кейс
                   </span>
                 )}
               </div>
@@ -127,9 +126,21 @@ export const CasesView: React.FC<CasesViewProps> = ({ cases }) => {
                   <p className="mt-3 text-[12.5px] font-medium text-neutral-200">
                     {item.resultMetric}
                   </p>
+
+                  {/* Clickable Author @username */}
+                  <div className="mt-3 flex items-center gap-1.5 text-[12px] text-neutral-500">
+                    <span>Автор:</span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenUserProfile(item.authorUsername)}
+                      className="font-mono text-neutral-300 transition-colors hover:text-white hover:underline"
+                    >
+                      @{item.authorUsername}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="mt-5 flex items-end justify-between gap-3 border-t border-white/[0.08] pt-4">
+                <div className="mt-4 flex items-end justify-between gap-3 border-t border-white/[0.06] pt-4">
                   <div className="flex items-center gap-4">
                     <div>
                       <p className="text-[11px] text-neutral-500">Чек</p>
@@ -149,7 +160,7 @@ export const CasesView: React.FC<CasesViewProps> = ({ cases }) => {
                     href={item.liveUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-white/[0.2] hover:bg-white/[0.12] hover:text-white whitespace-nowrap active:scale-[0.97]"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white whitespace-nowrap active:scale-[0.97]"
                   >
                     Сайт
                     <ArrowUpRight className="h-3.5 w-3.5" />

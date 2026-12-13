@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Bell, Globe2, X } from 'lucide-react';
 import { ActiveTab, NewsItem, UserProfile } from '../types';
-import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   activeTab: ActiveTab;
@@ -12,7 +11,6 @@ interface TopBarProps {
   news: NewsItem[];
   unreadNewsCount: number;
   onMarkNewsRead: (ids: string[]) => void;
-  onNotify: (message: string) => void;
 }
 
 const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
@@ -20,7 +18,8 @@ const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'volna', label: 'Волна' },
   { id: 'scripts', label: 'Скрипты' },
   { id: 'cases', label: 'Кейсы' },
-  { id: 'support', label: 'Поддержка' },
+  { id: 'articles', label: 'Статьи' },
+  { id: 'chats', label: 'Чаты' },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -31,7 +30,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   news,
   unreadNewsCount,
   onMarkNewsRead,
-  onNotify,
 }) => {
   const [updatesOpen, setUpdatesOpen] = useState(false);
 
@@ -60,15 +58,15 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-50 border-b border-white/[0.08] bg-[#050507]/80 backdrop-blur-2xl">
+      <header className="sticky top-0 z-50 border-b border-white/[0.06] bg-[#050507]/82 backdrop-blur-2xl">
         <div className="mx-auto flex h-15 max-w-[1360px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          {/* Left: Monochrome Apple Dark Glass Wordmark */}
+          {/* Left: Clean Monochrome Wordmark */}
           <button
             type="button"
             onClick={() => onSelectTab('search')}
             className="group flex items-center gap-2.5 shrink-0 focus:outline-none active:scale-[0.98]"
           >
-            <span className="flex h-7.5 w-7.5 items-center justify-center rounded-xl border border-white/[0.14] bg-white/[0.06] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16)] transition-colors duration-150 group-hover:bg-white/[0.11]">
+            <span className="flex h-7.5 w-7.5 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.05] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] transition-colors duration-150 group-hover:bg-white/[0.1]">
               <svg
                 width="14"
                 height="14"
@@ -91,7 +89,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
           </button>
 
-          {/* Center: 5 Clean Sections */}
+          {/* Center: 6 Clean Navigation Items */}
           <nav aria-label="Основная навигация" className="hidden md:flex items-center gap-1">
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
@@ -102,8 +100,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onClick={() => onSelectTab(item.id)}
                   className={`relative inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13.5px] font-medium whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.98] ${
                     isActive
-                      ? 'bg-white text-black shadow-[0_2px_12px_rgba(255,255,255,0.15)]'
-                      : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
+                      ? 'bg-white text-black shadow-[0_2px_10px_rgba(255,255,255,0.12)]'
+                      : 'text-neutral-400 hover:bg-white/[0.05] hover:text-white'
                   }`}
                 >
                   <span>{item.label}</span>
@@ -112,10 +110,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             })}
           </nav>
 
-          {/* Right: Compact PWA Install + Frosted Bell Updates Trigger + Profile Chip */}
+          {/* Right: Bell Updates Trigger + Profile Chip (No PWA Install) */}
           <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton variant="compact" onNotify={onNotify} />
-
             <button
               type="button"
               onClick={handleOpenUpdates}
@@ -123,8 +119,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               title="Обновления базы и платформы"
               className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition-all duration-150 active:scale-[0.96] ${
                 updatesOpen
-                  ? 'border-white/30 bg-white/[0.14] text-white'
-                  : 'border-white/[0.1] bg-white/[0.04] text-neutral-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] hover:border-white/[0.2] hover:bg-white/[0.1] hover:text-white'
+                  ? 'border-white/25 bg-white/[0.12] text-white'
+                  : 'border-white/[0.08] bg-white/[0.035] text-neutral-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white'
               }`}
             >
               <Bell className="h-4 w-4" />
@@ -141,11 +137,11 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => onSelectTab('profile')}
               className={`flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-left transition-all duration-150 shrink-0 active:scale-[0.98] ${
                 activeTab === 'profile'
-                  ? 'border-white/30 bg-white/[0.12] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16)]'
-                  : 'border-white/[0.1] bg-white/[0.04] text-neutral-200 hover:border-white/[0.2] hover:bg-white/[0.08]'
+                  ? 'border-white/25 bg-white/[0.11] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]'
+                  : 'border-white/[0.08] bg-white/[0.035] text-neutral-200 hover:border-white/[0.16] hover:bg-white/[0.07]'
               }`}
             >
-              <span className="relative flex h-6.5 w-6.5 items-center justify-center overflow-hidden rounded-full bg-neutral-900 text-[10px] font-bold text-neutral-200 ring-1 ring-white/15">
+              <span className="relative flex h-6.5 w-6.5 items-center justify-center overflow-hidden rounded-full bg-neutral-900 text-[10px] font-bold text-neutral-200 ring-1 ring-white/12">
                 <span>{initials || 'V'}</span>
                 <img
                   src={profile.avatarUrl}
@@ -164,7 +160,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         {/* Compact Mobile Navigation Row */}
-        <div className="no-scrollbar flex md:hidden items-center gap-1 overflow-x-auto border-t border-white/[0.07] px-3 py-1.5">
+        <div className="no-scrollbar flex md:hidden items-center gap-1 overflow-x-auto border-t border-white/[0.06] px-3 py-1.5">
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
             return (
@@ -204,22 +200,22 @@ export const TopBar: React.FC<TopBarProps> = ({
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 flex h-full w-full max-w-[420px] flex-col border-l border-white/[0.1] bg-[#09090C]/92 shadow-[-24px_0_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
+              className="relative z-10 flex h-full w-full max-w-[420px] flex-col border-l border-white/[0.08] bg-[#09090C]/94 shadow-[-24px_0_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
             >
-              <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-5">
+              <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-5">
                 <div>
                   <h2 className="font-display text-[17px] font-semibold text-white">
                     Обновления базы и платформы
                   </h2>
                   <p className="mt-0.5 text-[12px] text-neutral-400">
-                    Свежие города, функции и улучшения Vesper
+                    Свежие города, инструменты и релизы Vesper
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setUpdatesOpen(false)}
                   aria-label="Закрыть панель обновлений"
-                  className="flex h-8.5 w-8.5 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.05] text-neutral-300 transition-colors hover:bg-white/[0.12] hover:text-white"
+                  className="flex h-8.5 w-8.5 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-neutral-300 transition-colors hover:bg-white/[0.1] hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -229,7 +225,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 {news.map((item) => (
                   <article
                     key={item.id}
-                    className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)]"
+                    className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]"
                   >
                     <div className="flex items-center gap-2 text-[11.5px] text-neutral-500">
                       <span className="font-medium text-neutral-300">{item.tag}</span>
@@ -246,7 +242,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 ))}
               </div>
 
-              <div className="border-t border-white/[0.08] bg-white/[0.02] px-6 py-4">
+              <div className="border-t border-white/[0.06] bg-white/[0.02] px-6 py-4">
                 <div className="flex items-center gap-2 text-[12px] font-medium text-neutral-300">
                   <Globe2 className="h-4 w-4 text-neutral-400" />
                   <span>Мониторинг 12 городов РФ · Яндекс Карты и 2ГИС</span>

@@ -1,0 +1,300 @@
+import React, { useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowUpRight,
+  BookOpen,
+  Briefcase,
+  Handshake,
+  MapPin,
+  MessageSquare,
+  UserCheck,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { Article, CaseStudy, PlatformUser } from '../types';
+import { formatRub } from '../utils/vesperHelpers';
+
+interface UserProfileModalProps {
+  user: PlatformUser | null;
+  isFriend: boolean;
+  cases: CaseStudy[];
+  articles: Article[];
+  onClose: () => void;
+  onToggleFriend: (username: string) => void;
+  onMessageUser: (username: string) => void;
+  onProposeCollaboration: (user: PlatformUser) => void;
+  onNotify: (message: string) => void;
+}
+
+function getInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
+export const UserProfileModal: React.FC<UserProfileModalProps> = ({
+  user,
+  isFriend,
+  cases,
+  articles,
+  onClose,
+  onToggleFriend,
+  onMessageUser,
+  onProposeCollaboration,
+  onNotify,
+}) => {
+  useEffect(() => {
+    if (!user) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [user, onClose]);
+
+  return (
+    <AnimatePresence>
+      {user && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Профиль ${user.name}`}
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6"
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={onClose}
+            className="fixed inset-0 bg-black/75 backdrop-blur-md"
+          />
+
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="relative z-10 flex max-h-[86vh] w-full max-w-[680px] flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0B0B0F]/95 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1),0_32px_90px_rgba(0,0,0,0.92)] backdrop-blur-2xl"
+          >
+            {/* Header */}
+            <div className="flex items-start justify-between gap-4 border-b border-white/[0.06] px-6 py-5">
+              <div className="flex items-center gap-4">
+                <div className="relative flex h-15 w-15 shrink-0 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.06] font-display text-[18px] font-bold text-white">
+                  {getInitials(user.name)}
+                  {user.online && (
+                    <span
+                      aria-label="В сети"
+                      className="absolute bottom-0.5 right-0.5 h-3 w-3 rounded-full bg-emerald-400 ring-2 ring-[#0B0B0F]"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-[20px] font-bold tracking-[-0.02em] text-white">
+                      {user.name}
+                    </h2>
+                    <span className="font-mono text-[12px] text-neutral-400">
+                      Ур. {user.level} · {user.rankTitle}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-neutral-400">
+                    <span className="font-mono text-neutral-300">@{user.username}</span>
+                    <span aria-hidden="true" className="text-neutral-600">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="h-3.5 w-3.5 text-neutral-500" />
+                      {user.city}
+                    </span>
+                    <span aria-hidden="true" className="text-neutral-600">
+                      ·
+                    </span>
+                    <span>{user.role}</span>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Закрыть профиль"
+                className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-neutral-400 transition-colors hover:bg-white/[0.1] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+              {/* Bio + Skills + Actions */}
+              <div>
+                <p className="text-[14px] leading-[1.65] text-neutral-200">{user.bio}</p>
+
+                {user.skills.length > 0 && (
+                  <div className="mt-3.5 flex flex-wrap gap-1.5">
+                    {user.skills.map((skill) => (
+                      <span
+                        key={skill}
+                        className="rounded-lg border border-white/[0.07] bg-white/[0.035] px-2.5 py-1 text-[12px] text-neutral-300"
+                      >
+                        {skill}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-5 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleFriend(user.username);
+                      onNotify(
+                        isFriend
+                          ? `@${user.username} удалён из друзей`
+                          : `@${user.username} добавлен в друзья`
+                      );
+                    }}
+                    className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-4 text-[13px] font-medium transition-colors active:scale-[0.98] ${
+                      isFriend
+                        ? 'border-white/[0.16] bg-white/[0.09] text-white hover:bg-white/[0.14]'
+                        : 'border-white/[0.08] bg-white/[0.04] text-neutral-200 hover:border-white/[0.18] hover:bg-white/[0.09] hover:text-white'
+                    }`}
+                  >
+                    {isFriend ? (
+                      <>
+                        <UserCheck className="h-4 w-4" />
+                        В друзьях
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="h-4 w-4" />
+                        Добавить в друзья
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onMessageUser(user.username);
+                    }}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                    Написать
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onProposeCollaboration(user);
+                    }}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-4 text-[13px] font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98]"
+                  >
+                    <Handshake className="h-4 w-4" />
+                    Совместный проект
+                  </button>
+                </div>
+              </div>
+
+              {/* Portfolio Cases */}
+              <div className="border-t border-white/[0.06] pt-5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="inline-flex items-center gap-2 font-display text-[15px] font-semibold text-white">
+                    <Briefcase className="h-4 w-4 text-neutral-400" />
+                    Портфолио ({cases.length})
+                  </h3>
+                  {user.portfolioUrl && (
+                    <a
+                      href={user.portfolioUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[12px] text-neutral-400 hover:text-white"
+                    >
+                      {user.portfolioUrl.replace(/^https?:\/\//, '')}
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </a>
+                  )}
+                </div>
+
+                {cases.length === 0 ? (
+                  <p className="mt-3 text-[13px] text-neutral-500">
+                    Подтверждённые кейсы участника появятся здесь после публикации.
+                  </p>
+                ) : (
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {cases.map((item) => (
+                      <a
+                        key={item.id}
+                        href={item.liveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group rounded-2xl border border-white/[0.06] bg-white/[0.03] p-4 transition-colors hover:border-white/[0.16] hover:bg-white/[0.05]"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11.5px] text-neutral-500">
+                          <span>
+                            {item.nicheLabel} · {item.city}
+                          </span>
+                          <ArrowUpRight className="h-3.5 w-3.5 text-neutral-500 group-hover:text-white" />
+                        </div>
+                        <p className="mt-1 font-display text-[14.5px] font-semibold text-white">
+                          {item.clientName}
+                        </p>
+                        <p className="mt-1 text-[12.5px] text-neutral-400">{item.format}</p>
+                        <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-2.5 font-mono text-[11.5px]">
+                          <span className="text-white">{formatRub(item.checkAmount)}</span>
+                          <span className="text-neutral-500">{item.duration}</span>
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Published Articles */}
+              <div className="border-t border-white/[0.06] pt-5">
+                <h3 className="inline-flex items-center gap-2 font-display text-[15px] font-semibold text-white">
+                  <BookOpen className="h-4 w-4 text-neutral-400" />
+                  Статьи участника ({articles.length})
+                </h3>
+
+                {articles.length === 0 ? (
+                  <p className="mt-3 text-[13px] text-neutral-500">
+                    Участник пока не публиковал статьи в базе знаний.
+                  </p>
+                ) : (
+                  <div className="mt-3 space-y-2.5">
+                    {articles.map((art) => (
+                      <div
+                        key={art.id}
+                        className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-4"
+                      >
+                        <div className="flex items-center gap-2 text-[11.5px] text-neutral-500">
+                          <span className="text-neutral-300">{art.tag}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">{art.readMinutes} мин чтения</span>
+                        </div>
+                        <p className="mt-1 font-display text-[14.5px] font-semibold text-white">
+                          {art.title}
+                        </p>
+                        <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-neutral-400">
+                          {art.body}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
+  );
+};

@@ -2,7 +2,14 @@ export type SiteStatus = 'no_site' | 'broken_site' | 'weak_site' | 'running_ads'
 
 export type OfferTone = 'short' | 'expert' | 'soft';
 
-export type ActiveTab = 'search' | 'volna' | 'scripts' | 'cases' | 'support' | 'profile';
+export type ActiveTab =
+  | 'search'
+  | 'volna'
+  | 'scripts'
+  | 'cases'
+  | 'articles'
+  | 'chats'
+  | 'profile';
 
 export type ProfileTab =
   | 'deals'
@@ -47,6 +54,22 @@ export interface Business {
   auroraColors: [string, string];
 }
 
+export interface PlatformUser {
+  id: string;
+  username: string;
+  name: string;
+  role: string;
+  city: string;
+  level: number;
+  rankTitle: string;
+  casesCount: number;
+  bio: string;
+  skills: string[];
+  avatarUrl?: string;
+  portfolioUrl?: string;
+  online?: boolean;
+}
+
 export interface DealRecord {
   businessId: string;
   clientName: string;
@@ -83,6 +106,23 @@ export interface CaseStudy {
   previewImage?: string;
   isUserProject?: boolean;
   completedAt?: string;
+  authorUsername: string;
+  authorName: string;
+}
+
+export type ArticleTag = 'Продажи' | 'Дизайн' | 'Разработка' | 'Офферы' | 'Кейсы';
+
+export interface Article {
+  id: string;
+  title: string;
+  tag: ArticleTag;
+  body: string;
+  authorUsername: string;
+  authorName: string;
+  authorRole: string;
+  createdAt: string;
+  readMinutes: number;
+  isUserArticle?: boolean;
 }
 
 export interface NewsItem {
@@ -105,6 +145,27 @@ export interface SupportAttachment {
 export interface SupportMessage {
   id: string;
   role: 'user' | 'support';
+  text: string;
+  createdAt: string;
+  attachments?: SupportAttachment[];
+}
+
+export interface CommunityMessage {
+  id: string;
+  authorUsername: string;
+  authorName: string;
+  authorRole: string;
+  authorCity: string;
+  authorLevel: number;
+  isCurrentUser?: boolean;
+  text: string;
+  createdAt: string;
+  attachments?: SupportAttachment[];
+}
+
+export interface DirectMessage {
+  id: string;
+  senderUsername: string;
   text: string;
   createdAt: string;
   attachments?: SupportAttachment[];

@@ -6,18 +6,24 @@ import {
   Copy,
   Heart,
   Loader2,
+  MapPin,
+  MessageSquare,
   Phone,
   Search,
-  Sparkles,
   Star,
+  UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
-import { Business, DealRecord, OfferTone, UserProfile } from '../types';
 import {
-  SEARCH_HINTS,
-  searchAndRankBusinesses,
-  STATUS_META,
-} from '../data/businesses';
+  Business,
+  DealRecord,
+  OfferTone,
+  PlatformUser,
+  UserProfile,
+} from '../types';
+import { searchAndRankBusinesses, STATUS_META } from '../data/businesses';
+import { searchPlatformUsers } from '../data/community';
 import { generateInstantOffer } from '../data/offers';
 import {
   CompanyLogo,
@@ -29,10 +35,15 @@ import {
 
 interface SearchWorkspaceViewProps {
   businesses: Business[];
+  platformUsers: PlatformUser[];
   favorites: string[];
+  friendUsernames: string[];
   deals: Record<string, DealRecord>;
   profile: UserProfile;
   onToggleFavorite: (businessId: string) => void;
+  onToggleFriend: (username: string) => void;
+  onOpenUserProfile: (username: string) => void;
+  onMessageUser: (username: string) => void;
   onAddToDeals: (business: Business, note?: string) => void;
   onNotify: (message: string) => void;
 }
@@ -43,12 +54,25 @@ const TONE_OPTIONS: { id: OfferTone; label: string }[] = [
   { id: 'soft', label: 'Мягкий' },
 ];
 
+function getInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
 export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   businesses,
+  platformUsers,
   favorites,
+  friendUsernames,
   deals,
   profile,
   onToggleFavorite,
+  onToggleFriend,
+  onOpenUserProfile,
+  onMessageUser,
   onAddToDeals,
   onNotify,
 }) => {
@@ -65,10 +89,18 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const results = useMemo(
-    () => searchAndRankBusinesses(businesses, query),
-    [businesses, query]
+  const trimmedQuery = query.trim();
+  const isAtMentionQuery = trimmedQuery.startsWith('@');
+
+  const matchedUsers = useMemo(
+    () => searchPlatformUsers(platformUsers, trimmedQuery),
+    [platformUsers, trimmedQuery]
   );
+
+  const results = useMemo(() => {
+    if (isAtMentionQuery) return [];
+    return searchAndRankBusinesses(businesses, trimmedQuery);
+  }, [businesses, trimmedQuery, isAtMentionQuery]);
 
   const selectedBusiness = useMemo(() => {
     if (results.length === 0) return null;
@@ -138,7 +170,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       };
 
       if (!response.ok || !data.offerText) {
-        throw new Error(data.error || 'Не удалось получить ответ от ИИ-ассистента.');
+        throw new Error(data.error || 'Не удалось обновить формулировку.');
       }
 
       if (data.growthPoint) {
@@ -146,7 +178,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       }
       setOfferDraft(data.offerText);
       setAiEnhanced(true);
-      onNotify('Оффер и разбор усилены через ИИ');
+      onNotify('Текст предложения доработан');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Ошибка соединения с сервером.';
       setAiError(msg);
@@ -159,7 +191,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     try {
       await navigator.clipboard.writeText(offerDraft);
       setCopiedOffer(true);
-      onNotify('Оффер скопирован в буфер обмена');
+      onNotify('Текст скопирован в буфер обмена');
       window.setTimeout(() => setCopiedOffer(false), 1800);
     } catch {
       onNotify('Не удалось скопировать текст');
@@ -180,6 +212,25 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
   const handleOpenMessenger = async (channel: 'whatsapp' | 'telegram' | 'max') => {
     if (!selectedBusiness) return;
+
+    if (channel === 'max') {
+      try {
+        await navigator.clipboard.writeText(selectedBusiness.phone);
+      } catch {
+        // Ignore clipboard denial
+      }
+      onNotify('Номер скопирован — вставьте в поиск MAX');
+
+      const a = document.createElement('a');
+      a.href = 'https://web.max.ru';
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
+
     try {
       await navigator.clipboard.writeText(offerDraft);
     } catch {
@@ -189,9 +240,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     const url =
       channel === 'whatsapp'
         ? `https://wa.me/${selectedBusiness.whatsappPhone}?text=${encodeURIComponent(offerDraft)}`
-        : channel === 'telegram'
-          ? `https://t.me/${selectedBusiness.telegramHandle}?text=${encodeURIComponent(offerDraft)}`
-          : `https://max.ru/`;
+        : `https://t.me/${selectedBusiness.telegramHandle}?text=${encodeURIComponent(offerDraft)}`;
 
     const a = document.createElement('a');
     a.href = url;
@@ -203,14 +252,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
     if (channel === 'whatsapp') {
       onNotify(`Открыт WhatsApp для «${selectedBusiness.name}»`);
-    } else if (channel === 'telegram') {
-      onNotify(`Текст скопирован и открыт Telegram @${selectedBusiness.telegramHandle}`);
     } else {
-      onNotify(
-        selectedBusiness.hasMax
-          ? `Оффер скопирован — открыт MAX для ${selectedBusiness.phone}`
-          : `Оффер скопирован — проверьте номер ${selectedBusiness.phone} в MAX`
-      );
+      onNotify(`Текст скопирован и открыт Telegram @${selectedBusiness.telegramHandle}`);
     }
   };
 
@@ -224,11 +267,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   };
 
   const activeDeal = selectedBusiness ? deals[selectedBusiness.id] : undefined;
+  const totalMatches = results.length + matchedUsers.length;
 
   return (
     <div className="mx-auto max-w-[1360px] px-4 pb-16 pt-8 sm:px-6 lg:px-8">
-      {/* Spotlight / macOS Free-Form Search */}
-      <section aria-label="Умный поиск" className="mx-auto max-w-[800px]">
+      {/* Pure Spotlight / Raycast Global Search Bar (No Hints Row) */}
+      <section aria-label="Глобальный поиск" className="mx-auto max-w-[820px]">
         <div className="relative">
           <Search className="pointer-events-none absolute left-4 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-neutral-500" />
           <input
@@ -236,8 +280,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Город, район или задача — например, «кофейня Сочи» или «кому сделать лендинг в Екатеринбурге»"
-            className="h-13.5 w-full rounded-2xl border border-white/[0.1] bg-white/[0.04] pl-12 pr-20 text-[14.5px] text-white placeholder:text-neutral-500 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-all focus:border-white/25 focus:bg-white/[0.06] focus:outline-none"
+            placeholder="Поиск компаний по городу и нише или участников по @username..."
+            className="h-13.5 w-full rounded-2xl border border-white/[0.08] bg-white/[0.035] pl-12 pr-20 text-[14.5px] text-white placeholder:text-neutral-500 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-all focus:border-white/[0.22] focus:bg-white/[0.055] focus:outline-none"
           />
 
           <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
@@ -251,61 +295,150 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 <X className="h-3.5 w-3.5" />
               </button>
             ) : (
-              <kbd className="hidden sm:inline-flex h-6 items-center rounded-md border border-white/[0.1] bg-white/[0.05] px-1.5 font-mono text-[11px] text-neutral-400">
+              <kbd className="hidden sm:inline-flex h-6 items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 font-mono text-[11px] text-neutral-400">
                 ⌘K
               </kbd>
             )}
           </div>
         </div>
-
-        {/* 4 Light One-Click Prompt Hints */}
-        <div className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[12.5px] text-neutral-500">
-          <span>Попробуйте:</span>
-          {SEARCH_HINTS.map((hint) => (
-            <button
-              key={hint}
-              type="button"
-              onClick={() => setQuery(hint)}
-              className="text-neutral-400 underline decoration-white/20 underline-offset-4 transition-colors hover:text-white hover:decoration-white/60"
-            >
-              {hint}
-            </button>
-          ))}
-        </div>
       </section>
 
-      {/* Subtle Results Meta Line */}
-      <div className="mt-8 flex items-center justify-between border-b border-white/[0.08] pb-3 text-[12.5px] text-neutral-400">
-        <span>
-          {query.trim()
-            ? `По запросу «${query.trim()}» найдено ${results.length}`
-            : `Приоритетная выдача по 12 городам РФ · ${results.length} компаний`}
-        </span>
-        <span className="hidden sm:inline text-neutral-500">
-          Сортировка: от самых горячих к остальным
-        </span>
-      </div>
+      {/* Matched Platform Users Section (when searching @username or member name) */}
+      {matchedUsers.length > 0 && (
+        <section aria-label="Участники Vesper" className="mt-7">
+          <div className="mb-3 flex items-center justify-between text-[12.5px] text-neutral-400">
+            <span>Участники Vesper · {matchedUsers.length}</span>
+            <span className="font-mono text-[11.5px] text-neutral-500">@username</span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {matchedUsers.map((user) => {
+              const isFriend = friendUsernames.includes(user.username);
+              return (
+                <article
+                  key={user.id}
+                  onClick={() => onOpenUserProfile(user.username)}
+                  className="vesper-glass vesper-glass-hover flex cursor-pointer flex-col justify-between rounded-2xl p-4"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.05] font-display text-[13px] font-semibold text-white">
+                      {getInitials(user.name)}
+                      {user.online && (
+                        <span
+                          aria-label="В сети"
+                          className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#070709]"
+                        />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="truncate font-display text-[15px] font-semibold text-white">
+                          {user.name}
+                        </h3>
+                        <span className="shrink-0 font-mono text-[11px] text-neutral-400">
+                          Ур. {user.level}
+                        </span>
+                      </div>
+                      <p className="font-mono text-[12px] text-neutral-400">@{user.username}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-neutral-500">
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3 w-3" />
+                          {user.city}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{user.rankTitle}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums text-neutral-400">
+                          {user.casesCount} кейсов
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    className="mt-4 flex items-center gap-2 border-t border-white/[0.06] pt-3"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleFriend(user.username);
+                        onNotify(
+                          isFriend
+                            ? `@${user.username} удалён из друзей`
+                            : `@${user.username} добавлен в друзья`
+                        );
+                      }}
+                      className={`inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[12px] font-medium transition-colors active:scale-[0.98] ${
+                        isFriend
+                          ? 'border-white/[0.14] bg-white/[0.08] text-white hover:bg-white/[0.12]'
+                          : 'border-white/[0.08] bg-white/[0.04] text-neutral-200 hover:border-white/[0.18] hover:bg-white/[0.09] hover:text-white'
+                      }`}
+                    >
+                      {isFriend ? (
+                        <>
+                          <UserCheck className="h-3.5 w-3.5" />
+                          В друзьях
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="h-3.5 w-3.5" />
+                          Добавить в друзья
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onMessageUser(user.username)}
+                      className="inline-flex h-8.5 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 text-[12px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      Написать в чат
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Results Meta Line */}
+      {(!isAtMentionQuery || results.length > 0) && (
+        <div className="mt-7 flex items-center justify-between border-b border-white/[0.06] pb-3 text-[12.5px] text-neutral-400">
+          <span>
+            {trimmedQuery
+              ? `Компании по запросу «${trimmedQuery}» · ${results.length}`
+              : `Приоритетная выдача по 12 городам РФ · ${results.length} компаний`}
+          </span>
+          <span className="hidden sm:inline text-neutral-500">
+            Сортировка: по приоритету сделки
+          </span>
+        </div>
+      )}
 
       {/* Main 55% / 45% Split Workspace */}
-      {results.length === 0 ? (
-        <div className="mt-10 flex flex-col items-center justify-center rounded-3xl border border-white/[0.08] bg-white/[0.03] px-6 py-16 text-center shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
+      {totalMatches === 0 ? (
+        <div className="vesper-glass mt-10 flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
           <p className="font-display text-[17px] font-semibold text-white">
-            По запросу «{query}» ничего не нашлось
+            По запросу «{trimmedQuery}» ничего не найдено
           </p>
           <p className="mt-1.5 max-w-md text-[13.5px] text-neutral-400">
-            Попробуйте указать город (Москва, Казань, Сочи, Екатеринбург, Самара, Тюмень, Нижний Новгород) или нишу.
+            Введите город, нишу компании или имя участника через @username (например, @alina_ui или @max_dev).
           </p>
           <button
             type="button"
             onClick={() => setQuery('')}
             className="mt-5 rounded-xl bg-white px-4 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
           >
-            Показать все 24 компании
+            Сбросить поиск
           </button>
         </div>
-      ) : (
+      ) : results.length > 0 ? (
         <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,55%)_minmax(0,45%)] lg:items-start">
-          {/* LEFT COLUMN (55%): Apple Dark Glass Priority Cards */}
+          {/* LEFT COLUMN (55%): Priority Business Cards */}
           <div className="space-y-2.5">
             {results.map((biz) => {
               const isSelected = selectedBusiness?.id === biz.id;
@@ -317,14 +450,14 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 <article
                   key={biz.id}
                   onClick={() => setSelectedId(biz.id)}
-                  className={`group cursor-pointer rounded-2xl border px-4.5 py-4 backdrop-blur-2xl transition-all duration-150 active:scale-[0.99] ${
+                  className={`group vesper-glass vesper-glass-hover cursor-pointer rounded-2xl px-4.5 py-4 active:scale-[0.99] ${
                     isSelected
-                      ? 'border-white/[0.24] bg-white/[0.06] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_18px_40px_-24px_rgba(0,0,0,0.9)]'
-                      : 'border-white/[0.08] bg-white/[0.03] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] hover:border-white/[0.18] hover:bg-white/[0.045]'
+                      ? '!border-white/[0.2] !bg-white/[0.06] !shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16),0_22px_50px_-24px_rgba(0,0,0,0.92)]'
+                      : ''
                   }`}
                 >
                   <div className="flex items-start gap-3.5">
-                    <CompanyLogo niche={biz.niche} size="sm" />
+                    <CompanyLogo monogram={biz.monogram} name={biz.name} size="sm" />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
@@ -391,7 +524,6 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         </button>
                       </div>
 
-                      {/* Single-line «Суть задачи» */}
                       <p className="mt-2 truncate text-[13.5px] text-neutral-300">
                         {biz.taskSummary}
                       </p>
@@ -402,22 +534,25 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             })}
           </div>
 
-          {/* RIGHT COLUMN (45%, Sticky): Monochrome Apple Dark Glass «ИИ-ассистент сделки» */}
+          {/* RIGHT COLUMN (45%, Sticky): Clean Deal Workspace Card */}
           {selectedBusiness && (
-            <aside className="rounded-3xl border border-white/[0.1] bg-white/[0.03] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1),0_28px_70px_-28px_rgba(0,0,0,0.9)] backdrop-blur-2xl lg:sticky lg:top-20">
-              {/* Assistant Header with Monochrome Logo & Official Sources */}
-              <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
+            <aside className="vesper-glass rounded-3xl p-6 lg:sticky lg:top-20">
+              {/* Header: Typographic Monogram + Full-Width Title + Inline Sources & Check */}
+              <div className="border-b border-white/[0.06] pb-4">
                 <div className="flex min-w-0 items-start gap-3.5">
-                  <CompanyLogo niche={selectedBusiness.niche} size="md" />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-medium text-neutral-400">
-                      <Sparkles className="h-3.5 w-3.5 text-white/80" />
-                      <span>ИИ-ассистент сделки</span>
+                  <CompanyLogo
+                    monogram={selectedBusiness.monogram}
+                    name={selectedBusiness.name}
+                    size="md"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-[11.5px] font-medium text-neutral-500">
+                      <span>Карточка сделки</span>
                       {aiEnhanced && (
-                        <span className="text-neutral-300">· усилено Gemini</span>
+                        <span className="text-neutral-400">· текст обновлён</span>
                       )}
                     </div>
-                    <h3 className="mt-1 truncate font-display text-[19.5px] font-bold tracking-[-0.02em] text-white">
+                    <h3 className="mt-0.5 font-display text-[19.5px] font-bold leading-snug tracking-[-0.02em] text-white">
                       {selectedBusiness.name}
                     </h3>
                     <div className="mt-1 text-[12.5px] text-neutral-400">
@@ -425,17 +560,13 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       {selectedBusiness.district ? `, ${selectedBusiness.district}` : ''} ·{' '}
                       {selectedBusiness.nicheLabel}
                     </div>
-                    <div className="mt-2">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                       <SourceBadges sources={selectedBusiness.sources} />
+                      <span className="font-mono text-xs tabular-nums text-white/50">
+                        Ориентир чека: {selectedBusiness.estimatedCheck}
+                      </span>
                     </div>
                   </div>
-                </div>
-
-                <div className="shrink-0 text-right pt-0.5">
-                  <p className="text-[10.5px] text-neutral-500">Ориентир чека</p>
-                  <p className="mt-0.5 font-mono text-[12.5px] font-medium tabular-nums text-neutral-300">
-                    {selectedBusiness.estimatedCheck}
-                  </p>
                 </div>
               </div>
 
@@ -456,13 +587,13 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 )}
               </div>
 
-              {/* 2. Personalized Offer + Tone Switcher + Pure White AI Enhance Button */}
-              <div className="mt-5 border-t border-white/[0.08] pt-5">
+              {/* 2. Personalized Offer + Tone Switcher */}
+              <div className="mt-5 border-t border-white/[0.06] pt-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div
                     role="group"
                     aria-label="Тон оффера"
-                    className="inline-flex items-center gap-0.5 rounded-xl border border-white/[0.09] bg-black/50 p-1"
+                    className="inline-flex items-center gap-0.5 rounded-xl border border-white/[0.06] bg-black/50 p-1"
                   >
                     {TONE_OPTIONS.map((opt) => (
                       <button
@@ -486,20 +617,17 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     onClick={handleEnhanceWithAi}
                     className={`inline-flex h-8.5 items-center gap-1.5 rounded-xl px-3.5 text-[12px] font-semibold transition-all active:scale-[0.97] disabled:opacity-80 whitespace-nowrap ${
                       aiLoading
-                        ? 'vesper-shimmer-bg border border-white/20 text-white'
+                        ? 'vesper-shimmer-bg border border-white/15 text-white'
                         : 'bg-white text-black hover:bg-neutral-200'
                     }`}
                   >
                     {aiLoading ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Усиливаем...
+                        Дорабатываем...
                       </>
                     ) : (
-                      <>
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Усилить через ИИ
-                      </>
+                      <span>Усилить текст</span>
                     )}
                   </button>
                 </div>
@@ -510,15 +638,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     value={offerDraft}
                     onChange={(e) => setOfferDraft(e.target.value)}
                     aria-label="Текст персонального оффера"
-                    className={`w-full resize-none rounded-2xl border bg-black/50 p-3.5 text-[13.5px] leading-[1.6] text-neutral-100 transition-colors focus:border-white/30 focus:bg-black/65 focus:outline-none ${
-                      aiLoading ? 'border-white/25 opacity-80' : 'border-white/[0.09]'
+                    className={`w-full resize-none rounded-2xl border bg-black/50 p-3.5 text-[13.5px] leading-[1.6] text-neutral-100 transition-colors focus:border-white/25 focus:bg-black/65 focus:outline-none ${
+                      aiLoading ? 'border-white/20 opacity-80' : 'border-white/[0.06]'
                     }`}
                   />
                   <button
                     type="button"
                     onClick={handleCopyOffer}
                     title="Скопировать текст"
-                    className="absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#0D0D10]/90 px-2.5 py-1 text-[11.5px] font-medium text-neutral-200 backdrop-blur-md transition-colors hover:border-white/[0.22] hover:text-white active:scale-[0.97]"
+                    className="absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#0D0D10]/90 px-2.5 py-1 text-[11.5px] font-medium text-neutral-200 backdrop-blur-md transition-colors hover:border-white/[0.2] hover:text-white active:scale-[0.97]"
                   >
                     {copiedOffer ? (
                       <>
@@ -539,16 +667,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 )}
               </div>
 
-              {/* 3. Contacts Block: Phone Pill + Strict Dark-Glass WhatsApp / Telegram / MAX + Deal & Maps */}
-              <div className="mt-5 space-y-3 border-t border-white/[0.08] pt-5">
-                {/* Interactive Phone Pill */}
+              {/* 3. Contacts Block: Phone Pill + WhatsApp / Telegram / Smart MAX */}
+              <div className="mt-5 space-y-3 border-t border-white/[0.06] pt-5">
                 <button
                   type="button"
                   onClick={handleCopyPhone}
-                  className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-white/[0.09] bg-white/[0.035] px-4 py-3 text-left shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-all hover:border-white/[0.18] hover:bg-white/[0.06] active:scale-[0.99]"
+                  className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3 text-left transition-all hover:border-white/[0.14] hover:bg-white/[0.05] active:scale-[0.99]"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="flex h-8.5 w-8.5 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.05] text-white/85">
+                    <span className="flex h-8.5 w-8.5 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-white/85">
                       <Phone className="h-4 w-4" />
                     </span>
                     <div>
@@ -563,7 +690,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors ${
                       copiedPhone
                         ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                        : 'border-white/[0.1] bg-white/[0.05] text-neutral-300 group-hover:border-white/[0.2] group-hover:text-white'
+                        : 'border-white/[0.08] bg-white/[0.04] text-neutral-300 group-hover:border-white/[0.18] group-hover:text-white'
                     }`}
                   >
                     {copiedPhone ? (
@@ -580,12 +707,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   </span>
                 </button>
 
-                {/* 3 Strict Dark-Glass Messenger Buttons with Delicate Official Brand Marks */}
                 <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => handleOpenMessenger('whatsapp')}
-                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.97] whitespace-nowrap"
+                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 text-[13px] font-medium text-white transition-all hover:border-white/[0.18] hover:bg-white/[0.09] active:scale-[0.97] whitespace-nowrap"
                   >
                     <WhatsAppLogo className="h-4 w-4 shrink-0 text-[#25D366]" />
                     <span>WhatsApp</span>
@@ -594,7 +720,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenMessenger('telegram')}
-                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.97] whitespace-nowrap"
+                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 text-[13px] font-medium text-white transition-all hover:border-white/[0.18] hover:bg-white/[0.09] active:scale-[0.97] whitespace-nowrap"
                   >
                     <TelegramLogo className="h-4 w-4 shrink-0 text-[#29A9EB]" />
                     <span>Telegram</span>
@@ -603,12 +729,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenMessenger('max')}
-                    title={
-                      selectedBusiness.hasMax
-                        ? 'Контакт доступен в российском мессенджере MAX'
-                        : 'Проверить наличие аккаунта в MAX по номеру'
-                    }
-                    className="relative inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.97] whitespace-nowrap"
+                    title="Скопировать номер и открыть MAX (web.max.ru)"
+                    className="relative inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 text-[13px] font-medium text-white transition-all hover:border-white/[0.18] hover:bg-white/[0.09] active:scale-[0.97] whitespace-nowrap"
                   >
                     <MaxLogo className="h-4 w-4 shrink-0" />
                     <span>MAX</span>
@@ -621,15 +743,14 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   </button>
                 </div>
 
-                {/* Bottom Row: Deal Action + Yandex Maps Link */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
                     onClick={handleAddToDealsClick}
                     className={`inline-flex h-9.5 items-center gap-1.5 rounded-xl border px-3.5 text-[12.5px] font-medium transition-all active:scale-[0.98] whitespace-nowrap ${
                       activeDeal
-                        ? 'border-white/30 bg-white text-black hover:bg-neutral-200'
-                        : 'border-white/[0.1] bg-white/[0.05] text-neutral-200 hover:border-white/[0.2] hover:bg-white/[0.1] hover:text-white'
+                        ? 'border-white/25 bg-white text-black hover:bg-neutral-200'
+                        : 'border-white/[0.08] bg-white/[0.04] text-neutral-200 hover:border-white/[0.18] hover:bg-white/[0.09] hover:text-white'
                     }`}
                   >
                     <Briefcase className="h-3.5 w-3.5" />
@@ -650,7 +771,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             </aside>
           )}
         </div>
-      )}
+      ) : null}
     </div>
   );
 };

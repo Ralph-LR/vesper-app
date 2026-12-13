@@ -25,6 +25,9 @@ interface ProfileAnalyticsTabProps {
   onNotify: (message: string) => void;
 }
 
+const GOAL_MIN = 50000;
+const GOAL_MAX = 1500000;
+const GOAL_STEP = 10000;
 const GOAL_PRESETS = [200000, 350000, 500000, 1000000];
 
 const STAGE_META: { id: DealStage; label: string }[] = [
@@ -75,13 +78,23 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
     };
   }, [deals]);
 
-  const safeGoal = Math.max(10000, monthlyGoal);
+  const safeGoal = Math.min(GOAL_MAX, Math.max(GOAL_MIN, monthlyGoal));
   const goalPercent = Math.min(100, Math.round((rankInfo.monthlyIncome / safeGoal) * 100));
+  const sliderFillPercent = ((safeGoal - GOAL_MIN) / (GOAL_MAX - GOAL_MIN)) * 100;
   const remaining = Math.max(0, safeGoal - rankInfo.monthlyIncome);
+
+  const handleSliderChange = (value: number) => {
+    const clamped = Math.min(GOAL_MAX, Math.max(GOAL_MIN, Math.round(value / GOAL_STEP) * GOAL_STEP));
+    setGoalDraft(String(clamped));
+    onChangeMonthlyGoal(clamped);
+  };
 
   const handleApplyGoal = (e: React.FormEvent) => {
     e.preventDefault();
-    const numeric = Math.max(10000, Math.round(Number(goalDraft) || 350000));
+    const numeric = Math.min(
+      GOAL_MAX,
+      Math.max(GOAL_MIN, Math.round((Number(goalDraft) || 350000) / GOAL_STEP) * GOAL_STEP)
+    );
     setGoalDraft(String(numeric));
     onChangeMonthlyGoal(numeric);
     onNotify(`Цель на месяц обновлена: ${formatRub(numeric)}`);
@@ -91,7 +104,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
     <div className="space-y-6">
       {/* Top 3 Monochrome Glass KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
+        <div className="vesper-glass vesper-glass-hover rounded-2xl p-5">
           <p className="text-[12px] text-neutral-400">Конверсия в закрытую сделку</p>
           <p className="mt-2 font-mono text-[28px] font-bold tabular-nums text-white">
             {stats.conversion}%
@@ -101,7 +114,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
+        <div className="vesper-glass vesper-glass-hover rounded-2xl p-5">
           <p className="text-[12px] text-neutral-400">Средний чек</p>
           <p className="mt-2 font-mono text-[28px] font-bold tabular-nums text-white">
             {formatRub(stats.avgCheck)}
@@ -111,7 +124,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
+        <div className="vesper-glass vesper-glass-hover rounded-2xl p-5">
           <p className="text-[12px] text-neutral-400">Потенциал активных сделок</p>
           <p className="mt-2 font-mono text-[28px] font-bold tabular-nums text-white">
             {formatRub(stats.pipelineSum)}
@@ -122,20 +135,23 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
         </div>
       </div>
 
-      {/* Interactive Monthly Goal Card */}
-      <div className="rounded-3xl border border-white/[0.09] bg-white/[0.03] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.09)] backdrop-blur-2xl">
+      {/* Interactive Monthly Goal Slider Card */}
+      <div className="vesper-glass rounded-3xl p-6">
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div>
             <div className="flex items-center gap-2 text-[12.5px] font-medium text-neutral-400">
               <Target className="h-4 w-4 text-white" />
               <span>Цель на месяц</span>
+              <span className="font-mono text-[11.5px] text-neutral-500">
+                · выполнено {goalPercent}%
+              </span>
             </div>
             <div className="mt-2 flex flex-wrap items-baseline gap-3">
               <span className="font-mono text-[26px] font-bold tabular-nums text-white">
                 {formatRub(rankInfo.monthlyIncome)}
               </span>
-              <span className="font-mono text-[14px] tabular-nums text-neutral-500">
-                из {formatRub(safeGoal)} ({goalPercent}%)
+              <span className="font-mono text-[14px] tabular-nums text-neutral-400">
+                из {formatRub(safeGoal)}
               </span>
             </div>
           </div>
@@ -145,8 +161,9 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
               <span className="text-[12px] text-neutral-500">Цель:</span>
               <input
                 type="number"
-                min={10000}
-                step={10000}
+                min={GOAL_MIN}
+                max={GOAL_MAX}
+                step={GOAL_STEP}
                 value={goalDraft}
                 onChange={(e) => setGoalDraft(e.target.value)}
                 aria-label="Сумма цели на месяц в рублях"
@@ -163,18 +180,39 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
           </form>
         </div>
 
-        {/* Progress Bar */}
-        <div className="mt-5 h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-          <div
-            className="h-full rounded-full bg-white transition-all duration-500"
-            style={{ width: `${Math.max(4, goalPercent)}%` }}
-          />
+        {/* Interactive Range Slider (50 000 ₽ – 1 500 000 ₽, step 10 000 ₽) */}
+        <div className="mt-6">
+          <div className="relative flex h-6 items-center">
+            <div className="pointer-events-none relative h-2.5 w-full overflow-hidden rounded-full bg-white/[0.09] shadow-[inset_0_1px_2px_rgba(0,0,0,0.45)]">
+              <div
+                className="h-full rounded-full bg-white transition-[width] duration-75"
+                style={{ width: `${sliderFillPercent}%` }}
+              />
+            </div>
+            <input
+              type="range"
+              min={GOAL_MIN}
+              max={GOAL_MAX}
+              step={GOAL_STEP}
+              value={safeGoal}
+              onChange={(e) => handleSliderChange(Number(e.target.value))}
+              aria-label="Ползунок цели на месяц от 50 000 до 1 500 000 рублей"
+              className="vesper-range-slider absolute inset-0 h-full w-full cursor-pointer"
+            />
+          </div>
+
+          <div className="mt-2 flex items-center justify-between font-mono text-[11px] tabular-nums text-neutral-500">
+            <span>50 000 ₽</span>
+            <span className="hidden sm:inline">500 000 ₽</span>
+            <span className="hidden sm:inline">1 000 000 ₽</span>
+            <span>1 500 000 ₽</span>
+          </div>
         </div>
 
-        <div className="mt-3.5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div className="mt-4 flex flex-col justify-between gap-3 border-t border-white/[0.07] pt-4 sm:flex-row sm:items-center">
           <p className="text-[12.5px] text-neutral-400">
             {remaining > 0
-              ? `До выполнения цели осталось ${formatRub(remaining)}`
+              ? `До выполнения цели осталось ${formatRub(remaining)} (${goalPercent}%)`
               : 'Цель на месяц выполнена — отличный темп!'}
           </p>
 
@@ -183,10 +221,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
               <button
                 key={preset}
                 type="button"
-                onClick={() => {
-                  setGoalDraft(String(preset));
-                  onChangeMonthlyGoal(preset);
-                }}
+                onClick={() => handleSliderChange(preset)}
                 className={`rounded-lg border px-2.5 py-1 font-mono text-[11.5px] tabular-nums transition-colors ${
                   safeGoal === preset
                     ? 'border-white/30 bg-white text-black font-semibold'
@@ -201,7 +236,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
       </div>
 
       {/* Funnel Stage Distribution */}
-      <div className="rounded-3xl border border-white/[0.08] bg-white/[0.03] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
+      <div className="vesper-glass rounded-3xl p-6">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-[16px] font-semibold text-white">
             Распределение сделок по этапам
@@ -381,7 +416,7 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.25fr_0.95fr] lg:items-start">
       {/* Left: Configurator */}
-      <div className="space-y-5 rounded-3xl border border-white/[0.08] bg-white/[0.03] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
+      <div className="vesper-glass space-y-5 rounded-3xl p-6">
         <div>
           <label className="block text-[12px] font-medium text-neutral-400">
             Клиент (необязательно — подставится в заголовок сметы)
@@ -479,7 +514,7 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
       </div>
 
       {/* Right: Client Proposal Card */}
-      <aside className="rounded-3xl border border-white/[0.12] bg-white/[0.04] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] backdrop-blur-2xl lg:sticky lg:top-20">
+      <aside className="vesper-glass rounded-3xl p-6 lg:sticky lg:top-20">
         <div className="border-b border-white/[0.08] pb-4">
           <p className="text-[11.5px] text-neutral-400">Коммерческое предложение</p>
           <h3 className="mt-1 font-display text-[19px] font-bold text-white">
@@ -613,7 +648,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
       </div>
 
       {/* Public Card Preview Frame */}
-      <article className="overflow-hidden rounded-3xl border border-white/[0.12] bg-white/[0.03] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1),0_30px_80px_-30px_rgba(0,0,0,0.9)] backdrop-blur-2xl">
+      <article className="vesper-glass overflow-hidden rounded-3xl">
         {/* Subtle Browser Bar */}
         <div className="flex items-center justify-between border-b border-white/[0.08] bg-black/45 px-5 py-3">
           <div className="flex items-center gap-1.5">
@@ -689,10 +724,10 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
                 WhatsApp
               </button>
               <a
-                href="https://max.ru/"
+                href="https://web.max.ru"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.1]"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.18] hover:bg-white/[0.09]"
               >
                 <MaxLogo className="h-4 w-4" />
                 MAX

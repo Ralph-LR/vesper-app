@@ -78,7 +78,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
           return (
             <article
               key={script.id}
-              className="flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-all duration-150 hover:border-white/[0.18] hover:bg-white/[0.045]"
+              className="vesper-glass vesper-glass-hover flex flex-col justify-between rounded-2xl p-5"
             >
               <div>
                 <div className="flex items-center justify-between gap-2 text-[12px]">

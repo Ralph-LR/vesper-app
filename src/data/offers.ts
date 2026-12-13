@@ -1,4 +1,10 @@
 import { Business, CaseStudy, NewsItem, OfferTone, UserProfile } from '../types';
+import caseDetailingRu from '../assets/images/case_detailing_ru_1797143493299.jpg';
+import caseDentalRu from '../assets/images/case_dental_ru_1797143495088.jpg';
+import caseCoffeeRu from '../assets/images/case_coffee_ru_1797143505534.jpg';
+import caseHousesRu from '../assets/images/case_houses_ru_1797143501192.jpg';
+import caseBeautyRu from '../assets/images/case_beauty_ru_1797143499859.jpg';
+import caseKitchensRu from '../assets/images/case_kitchens_ru_1797143497460.jpg';
 
 export function generateInstantOffer(
   business: Business,
@@ -102,10 +108,12 @@ export const PLATFORM_CASES: CaseStudy[] = [
     nicheLabel: 'Автосервис и детейлинг',
     format: 'Лендинг + калькулятор оклейки',
     duration: '12 дней',
-    checkAmount: 165000,
+    checkAmount: 65000,
     resultMetric: '+38 заявок в первый месяц с органики',
     liveUrl: 'https://apex-detailing-demo.ru',
-    previewImage: '/src/assets/images/case_detailing_web_1797095002863.jpg',
+    previewImage: caseDetailingRu,
+    authorUsername: 'dmitry_sokolov',
+    authorName: 'Дмитрий Соколов',
   },
   {
     id: 'case-2',
@@ -113,11 +121,13 @@ export const PLATFORM_CASES: CaseStudy[] = [
     city: 'Санкт-Петербург',
     nicheLabel: 'Стоматология',
     format: 'Многостраничный сайт + запись',
-    duration: '21 день',
-    checkAmount: 270000,
+    duration: '16 дней',
+    checkAmount: 75000,
     resultMetric: 'Цена заявки из Директа снизилась на 34%',
     liveUrl: 'https://belykit-dent.ru',
-    previewImage: '/src/assets/images/case_dental_web_1797095004931.jpg',
+    previewImage: caseDentalRu,
+    authorUsername: 'alina_ui',
+    authorName: 'Алина Кравцова',
   },
   {
     id: 'case-3',
@@ -126,10 +136,12 @@ export const PLATFORM_CASES: CaseStudy[] = [
     nicheLabel: 'Кофейня и обжарка',
     format: 'Витрина зерна + B2B-кейтеринг',
     duration: '10 дней',
-    checkAmount: 120000,
+    checkAmount: 48000,
     resultMetric: '6 новых корпоративных контрактов за 3 недели',
     liveUrl: 'https://volgaroast.ru',
-    previewImage: '/src/assets/images/case_coffee_web_1797095008246.jpg',
+    previewImage: caseCoffeeRu,
+    authorUsername: 'max_dev',
+    authorName: 'Максим Орлов',
   },
   {
     id: 'case-4',
@@ -138,10 +150,12 @@ export const PLATFORM_CASES: CaseStudy[] = [
     nicheLabel: 'Загородное строительство',
     format: 'Каталог проектов + ипотечный калькулятор',
     duration: '18 дней',
-    checkAmount: 240000,
+    checkAmount: 72000,
     resultMetric: 'Конверсия рекламы выросла с 1.4% до 4.2%',
     liveUrl: 'https://uralstroy-doma.ru',
-    previewImage: '/src/assets/images/case_houses_web_1797095006697.jpg',
+    previewImage: caseHousesRu,
+    authorUsername: 'egor_studio',
+    authorName: 'Егор Власов',
   },
   {
     id: 'case-5',
@@ -150,10 +164,12 @@ export const PLATFORM_CASES: CaseStudy[] = [
     nicheLabel: 'Бьюти и уход',
     format: 'Имиджевый сайт + подарочные сертификаты',
     duration: '9 дней',
-    checkAmount: 135000,
+    checkAmount: 45000,
     resultMetric: '410 000 ₽ продаж сертификатов за первый месяц',
     liveUrl: 'https://kedr-sochi.ru',
-    previewImage: '/src/assets/images/case_beauty_web_1797095005419.jpg',
+    previewImage: caseBeautyRu,
+    authorUsername: 'sofia_brand',
+    authorName: 'София Белова',
   },
   {
     id: 'case-6',
@@ -161,11 +177,13 @@ export const PLATFORM_CASES: CaseStudy[] = [
     city: 'Красногорск',
     nicheLabel: 'Мебель на заказ',
     format: 'Каталог кухонь + квиз замера',
-    duration: '15 дней',
-    checkAmount: 185000,
+    duration: '14 дней',
+    checkAmount: 62000,
     resultMetric: '19 выездов замерщика за 2 недели',
     liveUrl: 'https://skandi-kuhni-mo.ru',
-    previewImage: '/src/assets/images/case_kitchens_web_1797095007395.jpg',
+    previewImage: caseKitchensRu,
+    authorUsername: 'artem_code',
+    authorName: 'Артём Никитин',
   },
 ];
 

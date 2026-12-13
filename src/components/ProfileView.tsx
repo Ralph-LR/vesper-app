@@ -289,7 +289,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   return (
     <div className="mx-auto max-w-[1160px] px-4 pb-16 pt-8 sm:px-6 lg:px-8">
       {/* Telegram-Style Profile Header + Monthly Income + 10-Rank XP Bar */}
-      <section className="rounded-3xl border border-white/[0.09] bg-white/[0.03] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.09)] backdrop-blur-2xl sm:p-7">
+      <section className="vesper-glass rounded-3xl p-6 sm:p-7">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           {/* Identity */}
           <div className="flex items-center gap-4">
@@ -423,7 +423,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 return (
                   <div
                     key={deal.businessId}
-                    className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-colors hover:border-white/[0.16]"
+                    className="vesper-glass vesper-glass-hover rounded-2xl p-5"
                   >
                     <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
                       <div>
@@ -629,14 +629,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-white/[0.07] overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl">
+              <div className="vesper-glass divide-y divide-white/[0.07] overflow-hidden rounded-2xl">
                 {favoriteBusinesses.map((biz) => (
                   <div
                     key={biz.id}
                     className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center"
                   >
                     <div className="flex min-w-0 items-center gap-3.5">
-                      <CompanyLogo niche={biz.niche} size="sm" />
+                      <CompanyLogo monogram={biz.monogram} name={biz.name} size="sm" />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-display text-[15px] font-semibold text-white">
@@ -693,7 +693,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.35fr] lg:items-start">
             <form
               onSubmit={handleCreateScript}
-              className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
+              className="vesper-glass rounded-2xl p-5"
             >
               <h2 className="font-display text-[16px] font-semibold text-white">
                 Новый шаблон
@@ -756,7 +756,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 customScripts.map((script) => (
                   <div
                     key={script.id}
-                    className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
+                    className="vesper-glass vesper-glass-hover rounded-2xl p-5"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
@@ -931,7 +931,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {completedPortfolio.map((proj) => (
                 <div
                   key={proj.businessId}
-                  className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
+                  className="vesper-glass vesper-glass-hover rounded-2xl p-5"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
@@ -1005,7 +1005,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {activeTab === 'settings' && (
           <form
             onSubmit={handleSaveSettings}
-            className="max-w-[660px] rounded-2xl border border-white/[0.08] bg-white/[0.03] p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
+            className="vesper-glass max-w-[660px] rounded-2xl p-6"
           >
             <h2 className="font-display text-[17px] font-semibold text-white">
               Настройки профиля и автоподстановки

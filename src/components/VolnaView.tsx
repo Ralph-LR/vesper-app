@@ -6,14 +6,19 @@ import {
   ArrowUpRight,
   Check,
   Copy,
-  Flame,
   Heart,
+  MapPin,
   Phone,
   RotateCcw,
   Star,
+  X,
 } from 'lucide-react';
 import { Business, DealRecord, UserProfile } from '../types';
-import { computeLeadPriority, STATUS_META } from '../data/businesses';
+import {
+  computeLeadPriority,
+  searchAndRankBusinesses,
+  STATUS_META,
+} from '../data/businesses';
 import { generateInstantOffer } from '../data/offers';
 import {
   CompanyLogo,
@@ -33,17 +38,6 @@ interface VolnaViewProps {
   onNotify: (message: string) => void;
 }
 
-const CITY_FILTERS = [
-  'Все города',
-  'Москва',
-  'Санкт-Петербург',
-  'Екатеринбург',
-  'Казань',
-  'Сочи',
-] as const;
-
-type CityFilter = (typeof CITY_FILTERS)[number];
-
 export const VolnaView: React.FC<VolnaViewProps> = ({
   businesses,
   favorites,
@@ -53,16 +47,17 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
   onAddToDeals,
   onNotify,
 }) => {
-  const [selectedCity, setSelectedCity] = useState<CityFilter>('Все города');
+  const [cityQuery, setCityQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<'left' | 'right'>('right');
   const [copiedPhone, setCopiedPhone] = useState(false);
 
+  const trimmedCity = cityQuery.trim();
+
   const queue = useMemo(() => {
-    const filtered =
-      selectedCity === 'Все города'
-        ? businesses
-        : businesses.filter((b) => b.city.toLowerCase() === selectedCity.toLowerCase());
+    const filtered = !trimmedCity
+      ? businesses
+      : searchAndRankBusinesses(businesses, trimmedCity);
 
     return [...filtered].sort((a, b) => {
       const aFresh = !deals[a.id] && a.outreachCount === 0 ? 1 : 0;
@@ -70,7 +65,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       if (bFresh !== aFresh) return bFresh - aFresh;
       return computeLeadPriority(b) - computeLeadPriority(a);
     });
-  }, [businesses, deals, selectedCity]);
+  }, [businesses, deals, trimmedCity]);
 
   const current = queue[index] ?? null;
 
@@ -78,8 +73,14 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     setCopiedPhone(false);
   }, [current?.id]);
 
-  const handleCitySelect = (city: CityFilter) => {
-    setSelectedCity(city);
+  const handleCityInputChange = (value: string) => {
+    setCityQuery(value);
+    setIndex(0);
+    setDirection('right');
+  };
+
+  const handleResetCity = () => {
+    setCityQuery('');
     setIndex(0);
     setDirection('right');
   };
@@ -135,6 +136,26 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
 
   const handleQuickSend = async (channel: 'whatsapp' | 'telegram' | 'max') => {
     if (!current) return;
+
+    if (channel === 'max') {
+      try {
+        await navigator.clipboard.writeText(current.phone);
+      } catch {
+        // ignore
+      }
+      onAddToDeals(current, 'Контакт из «Волны» — переход в MAX.');
+      onNotify('Номер скопирован — вставьте в поиск MAX');
+
+      const a = document.createElement('a');
+      a.href = 'https://web.max.ru';
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
+
     const text = generateInstantOffer(current, 'short', profile);
     try {
       await navigator.clipboard.writeText(text);
@@ -142,16 +163,13 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       // ignore
     }
 
-    const channelLabel =
-      channel === 'whatsapp' ? 'WhatsApp' : channel === 'telegram' ? 'Telegram' : 'MAX';
+    const channelLabel = channel === 'whatsapp' ? 'WhatsApp' : 'Telegram';
     onAddToDeals(current, `Быстрый оффер из «Волны» в ${channelLabel}.`);
 
     const url =
       channel === 'whatsapp'
         ? `https://wa.me/${current.whatsappPhone}?text=${encodeURIComponent(text)}`
-        : channel === 'telegram'
-          ? `https://t.me/${current.telegramHandle}?text=${encodeURIComponent(text)}`
-          : `https://max.ru/`;
+        : `https://t.me/${current.telegramHandle}?text=${encodeURIComponent(text)}`;
 
     const a = document.createElement('a');
     a.href = url;
@@ -164,9 +182,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     onNotify(
       channel === 'whatsapp'
         ? `Оффер для «${current.name}» открыт в WhatsApp`
-        : channel === 'telegram'
-          ? `Оффер скопирован и открыт Telegram @${current.telegramHandle}`
-          : `Оффер скопирован — открыт MAX для ${current.phone}`
+        : `Оффер скопирован и открыт Telegram @${current.telegramHandle}`
     );
   };
 
@@ -206,42 +222,45 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
         />
       </div>
 
-      {/* Top Bar: Compact Frosted-Glass City Filter Strip + Live Counter */}
-      <div className="relative z-10 flex w-full max-w-[720px] flex-col items-center gap-3">
-        <div
-          role="group"
-          aria-label="Фильтр потока по городам"
-          className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-white/[0.09] bg-white/[0.035] p-1 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
-        >
-          {CITY_FILTERS.map((city) => {
-            const active = selectedCity === city;
-            return (
-              <button
-                key={city}
-                type="button"
-                onClick={() => handleCitySelect(city)}
-                className={`rounded-xl px-3 py-1.5 text-[12.5px] font-medium whitespace-nowrap shrink-0 transition-all active:scale-[0.98] ${
-                  active
-                    ? 'bg-white text-black shadow-[0_2px_10px_rgba(255,255,255,0.14)]'
-                    : 'text-neutral-400 hover:bg-white/[0.06] hover:text-white'
-                }`}
-              >
-                {city}
-              </button>
-            );
-          })}
+      {/* Top Bar: Compact Frosted-Glass Free-Text City Input + Reset + Live Counter */}
+      <div className="relative z-10 flex w-full max-w-[660px] flex-col items-center gap-3">
+        <div className="flex w-full items-center gap-2 rounded-2xl border border-white/[0.1] bg-white/[0.035] p-1.5 pl-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-colors focus-within:border-white/[0.24] focus-within:bg-white/[0.05]">
+          <MapPin className="h-4 w-4 shrink-0 text-neutral-400" />
+          <input
+            type="text"
+            value={cityQuery}
+            onChange={(e) => handleCityInputChange(e.target.value)}
+            placeholder="Введите любой город, например: Москва, Краснодар, Тюмень..."
+            aria-label="Поиск компаний в Волне по любому городу РФ"
+            className="h-9 min-w-0 flex-1 bg-transparent text-[13.5px] text-white placeholder:text-neutral-500 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleResetCity}
+            disabled={!trimmedCity}
+            className={`inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-xl px-3 text-[12.5px] font-medium transition-all active:scale-[0.98] ${
+              trimmedCity
+                ? 'bg-white text-black hover:bg-neutral-200'
+                : 'border border-white/[0.08] bg-white/[0.04] text-neutral-500 cursor-default'
+            }`}
+          >
+            {trimmedCity && <X className="h-3.5 w-3.5" />}
+            <span>Все города</span>
+          </button>
         </div>
 
         <p className="text-[12.5px] text-neutral-400">
           {current ? (
             <>
-              Поток «Волна» · {selectedCity} ·{' '}
+              Поток «Волна» · {trimmedCity || 'Вся Россия'} ·{' '}
               <span className="font-mono tabular-nums text-white">
                 {index + 1} / {queue.length}
               </span>
             </>
+          ) : queue.length === 0 ? (
+            `По запросу «${trimmedCity}» компании не найдены`
           ) : (
-            `Поток «${selectedCity}» завершён`
+            `Поток «${trimmedCity || 'Все города'}» завершён`
           )}
         </p>
       </div>
@@ -251,7 +270,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
         <AnimatePresence mode="wait" custom={direction}>
           {current ? (
             <motion.div
-              key={`${selectedCity}-${current.id}`}
+              key={`${trimmedCity || 'all'}-${current.id}`}
               custom={direction}
               initial={{
                 opacity: 0,
@@ -267,27 +286,32 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                 transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
               }}
               transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="relative w-full overflow-hidden rounded-[28px] border border-white/[0.11] bg-[#0B0B0F]/82 p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_32px_90px_-24px_rgba(0,0,0,0.92)] backdrop-blur-2xl sm:p-8"
+              className="vesper-glass relative w-full overflow-hidden rounded-[28px] !bg-[#0C0C11]/78 p-6 sm:p-8"
             >
-              {/* Fresh Lead Highlight Strip */}
+              {/* Fresh Lead Highlight Strip + Sources & Calm Check Estimate */}
               <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
                 {isFreshLead ? (
-                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-white">
-                    <Flame className="h-3.5 w-3.5 text-neutral-300" />
-                    Свежий лид · 0 обращений · Шанс 100%
+                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-neutral-200">
+                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                    Свежий лид · 0 обращений
                   </span>
                 ) : (
                   <span className="text-[12.5px] font-medium text-neutral-400">
                     Уже в ваших сделках
                   </span>
                 )}
-                <SourceBadges sources={current.sources} />
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <SourceBadges sources={current.sources} compact />
+                  <span className="font-mono text-xs tabular-nums text-white/50">
+                    {current.estimatedCheck}
+                  </span>
+                </div>
               </div>
 
               {/* Company Header */}
               <div className="flex items-start justify-between gap-4">
                 <div className="flex min-w-0 items-start gap-4">
-                  <CompanyLogo niche={current.niche} size="lg" />
+                  <CompanyLogo monogram={current.monogram} name={current.name} size="lg" />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-[13px] text-neutral-400">
                       <span>
@@ -326,8 +350,8 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                   />
                   {STATUS_META[current.status].label}
                 </span>
-                <span className="font-mono text-[12.5px] font-medium tabular-nums text-neutral-300">
-                  Ориентир чека: {current.estimatedCheck}
+                <span className="text-[12.5px] text-neutral-400">
+                  {current.recommendedFormat}
                 </span>
               </div>
 
@@ -405,27 +429,37 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
               className="w-full rounded-[28px] border border-white/[0.1] bg-[#0B0B0F]/85 p-10 text-center shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
             >
               <h2 className="font-display text-[22px] font-bold text-white">
-                {selectedCity === 'Все города'
-                  ? `Вы просмотрели все ${queue.length} компаний`
-                  : `По городу «${selectedCity}» просмотрены все ${queue.length} компаний`}
+                {queue.length === 0
+                  ? `По городу «${trimmedCity}» пока нет компаний в потоке`
+                  : !trimmedCity
+                    ? `Вы просмотрели все ${queue.length} компаний`
+                    : `По запросу «${trimmedCity}» просмотрены все ${queue.length} компаний`}
               </h2>
               <p className="mt-2 text-[14px] text-neutral-400">
-                Переключите город сверху, перезапустите поток или перейдите к сохранённым компаниям в «Профиле».
+                {queue.length === 0
+                  ? 'Попробуйте ввести другой город РФ или сбросьте фильтр, чтобы открыть всю базу.'
+                  : 'Введите другой город сверху, перезапустите поток или перейдите к сохранённым компаниям в «Профиле».'}
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setIndex(0)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[14px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  Начать заново
-                </button>
-                {selectedCity !== 'Все города' && (
+                {queue.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => handleCitySelect('Все города')}
-                    className="inline-flex items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.06] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-white/[0.12] active:scale-[0.98]"
+                    onClick={() => setIndex(0)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[14px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    Начать заново
+                  </button>
+                )}
+                {trimmedCity && (
+                  <button
+                    type="button"
+                    onClick={handleResetCity}
+                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px] transition-colors active:scale-[0.98] ${
+                      queue.length === 0
+                        ? 'bg-white font-semibold text-black hover:bg-neutral-200'
+                        : 'border border-white/[0.12] bg-white/[0.06] font-medium text-white hover:bg-white/[0.12]'
+                    }`}
                   >
                     Все города
                   </button>

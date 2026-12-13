@@ -1,8 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CheckCircle2 } from 'lucide-react';
-import { ActiveTab, Business } from './types';
+import { ActiveTab, Business, PlatformUser } from './types';
 import { BUSINESSES } from './data/businesses';
+import { PLATFORM_USERS } from './data/community';
 import { VESPER_NEWS } from './data/offers';
 import { useVesperStore } from './hooks/useVesperStore';
 import { TopBar } from './components/TopBar';
@@ -10,10 +11,11 @@ import { SearchWorkspaceView } from './components/SearchWorkspaceView';
 import { VolnaView } from './components/VolnaView';
 import { ScriptsView } from './components/ScriptsView';
 import { CasesView } from './components/CasesView';
-import { SupportView } from './components/SupportView';
+import { ArticlesView } from './components/ArticlesView';
+import { ChatsView, ChatTarget } from './components/ChatsView';
 import { ProfileView } from './components/ProfileView';
+import { UserProfileModal } from './components/UserProfileModal';
 import { Footer } from './components/Footer';
-import { OfflineIndicator } from './components/PWAInstallButton';
 
 interface ToastItem {
   id: number;
@@ -24,6 +26,9 @@ export default function App() {
   const store = useVesperStore();
   const [activeTab, setActiveTab] = useState<ActiveTab>('search');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [chatTarget, setChatTarget] = useState<ChatTarget>({ type: 'community' });
+  const [chatInitialDraft, setChatInitialDraft] = useState<string>('');
+  const [profileModalUsername, setProfileModalUsername] = useState<string | null>(null);
 
   const notify = useCallback((message: string) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -50,8 +55,115 @@ export default function App() {
     [store]
   );
 
+  const handleOpenUserProfile = useCallback(
+    (username: string) => {
+      const normalized = username.replace(/^@/, '').toLowerCase();
+      const myUsername = store.profile.username.replace(/^@/, '').toLowerCase();
+      if (normalized === myUsername) {
+        setProfileModalUsername(null);
+        setActiveTab('profile');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      const found = PLATFORM_USERS.find(
+        (u) => u.username.toLowerCase() === normalized
+      );
+      if (found) {
+        setProfileModalUsername(found.username);
+      } else {
+        notify(`Профиль @${normalized} пока не заполнен`);
+      }
+    },
+    [store.profile.username, notify]
+  );
+
+  const handleMessageUser = useCallback((username: string, prefill?: string) => {
+    const normalized = username.replace(/^@/, '').toLowerCase();
+    setProfileModalUsername(null);
+    setChatTarget({ type: 'dm', username: normalized });
+    setChatInitialDraft(prefill ?? '');
+    setActiveTab('chats');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleProposeCollaboration = useCallback(
+    (user: PlatformUser) => {
+      const firstName = user.name.split(' ')[0] || user.name;
+      const draft = `Привет, ${firstName}! Посмотрел твой профиль в Vesper — давай обсудим совместный проект для клиента?`;
+      handleMessageUser(user.username, draft);
+    },
+    [handleMessageUser]
+  );
+
+  const activeModalUser = useMemo(() => {
+    if (!profileModalUsername) return null;
+    return (
+      PLATFORM_USERS.find(
+        (u) => u.username.toLowerCase() === profileModalUsername.toLowerCase()
+      ) ?? null
+    );
+  }, [profileModalUsername]);
+
+  const modalUserCases = useMemo(() => {
+    if (!activeModalUser) return [];
+    const target = activeModalUser.username.toLowerCase();
+    return store.allCases.filter(
+      (c) => c.authorUsername?.toLowerCase() === target
+    );
+  }, [activeModalUser, store.allCases]);
+
+  const modalUserArticles = useMemo(() => {
+    if (!activeModalUser) return [];
+    const target = activeModalUser.username.toLowerCase();
+    return store.allArticles.filter(
+      (a) => a.authorUsername.toLowerCase() === target
+    );
+  }, [activeModalUser, store.allArticles]);
+
   return (
-    <div className="relative flex min-h-screen flex-col bg-[#050507] text-[#F5F5F7]">
+    <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#050507] text-[#F5F5F7]">
+      {/* Multi-layered Apple Pro Display / macOS Dark Liquid Glass Ambient Background */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      >
+        <div
+          className="absolute left-1/2 top-[-140px] h-[540px] w-[1120px] -translate-x-1/2 rounded-full blur-[120px]"
+          style={{
+            background:
+              'radial-gradient(ellipse at center, rgba(255,255,255,0.065) 0%, rgba(226,232,240,0.024) 44%, transparent 72%)',
+          }}
+        />
+        <div
+          className="absolute -left-40 top-[14%] h-[520px] w-[520px] rounded-full blur-[140px]"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(220,230,245,0.042) 0%, rgba(255,255,255,0.014) 48%, transparent 74%)',
+          }}
+        />
+        <div
+          className="absolute -right-32 top-[42%] h-[560px] w-[560px] rounded-full blur-[150px]"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(255,255,255,0.036) 0%, rgba(214,224,240,0.014) 50%, transparent 76%)',
+          }}
+        />
+        <div
+          className="absolute bottom-[-160px] left-[22%] h-[420px] w-[760px] rounded-full blur-[140px]"
+          style={{
+            background:
+              'radial-gradient(ellipse at center, rgba(235,240,248,0.032) 0%, transparent 70%)',
+          }}
+        />
+        <div
+          className="absolute inset-x-0 top-14 h-px opacity-60"
+          style={{
+            background:
+              'linear-gradient(90deg, transparent 8%, rgba(255,255,255,0.12) 50%, transparent 92%)',
+          }}
+        />
+      </div>
+
       <TopBar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -60,7 +172,6 @@ export default function App() {
         news={VESPER_NEWS}
         unreadNewsCount={unreadNewsCount}
         onMarkNewsRead={store.markAllNewsRead}
-        onNotify={notify}
       />
 
       <main className="relative z-10 flex-1">
@@ -75,10 +186,15 @@ export default function App() {
             {activeTab === 'search' && (
               <SearchWorkspaceView
                 businesses={BUSINESSES}
+                platformUsers={PLATFORM_USERS}
                 favorites={store.favorites}
+                friendUsernames={store.friendUsernames}
                 deals={store.deals}
                 profile={store.profile}
                 onToggleFavorite={store.toggleFavorite}
+                onToggleFriend={store.toggleFriend}
+                onOpenUserProfile={handleOpenUserProfile}
+                onMessageUser={(username) => handleMessageUser(username)}
                 onAddToDeals={handleAddToDeals}
                 onNotify={notify}
               />
@@ -103,14 +219,40 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'cases' && <CasesView cases={store.allCases} />}
+            {activeTab === 'cases' && (
+              <CasesView
+                cases={store.allCases}
+                onOpenUserProfile={handleOpenUserProfile}
+              />
+            )}
 
-            {activeTab === 'support' && (
-              <SupportView
-                messages={store.supportMessages}
+            {activeTab === 'articles' && (
+              <ArticlesView
+                articles={store.allArticles}
+                onPublishArticle={store.addUserArticle}
+                onOpenUserProfile={handleOpenUserProfile}
+                onNotify={notify}
+              />
+            )}
+
+            {activeTab === 'chats' && (
+              <ChatsView
+                initialTarget={chatTarget}
+                initialDraft={chatInitialDraft}
+                onConsumeInitialDraft={() => setChatInitialDraft('')}
+                platformUsers={PLATFORM_USERS}
+                friendUsernames={store.friendUsernames}
+                supportMessages={store.supportMessages}
+                communityMessages={store.communityMessages}
+                directThreads={store.directThreads}
                 profile={store.profile}
-                onAppendMessage={store.appendSupportMessage}
-                onClearMessages={store.clearSupportMessages}
+                userLevel={store.rankInfo.level}
+                onAppendSupportMessage={store.appendSupportMessage}
+                onClearSupportMessages={store.clearSupportMessages}
+                onAppendCommunityMessage={store.appendCommunityMessage}
+                onAppendDirectMessage={store.appendDirectMessage}
+                onToggleFriend={store.toggleFriend}
+                onOpenUserProfile={handleOpenUserProfile}
                 onNotify={notify}
               />
             )}
@@ -139,13 +281,23 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      <Footer
-        activeTab={activeTab}
-        onSelectTab={handleSelectTab}
+      <Footer activeTab={activeTab} onSelectTab={handleSelectTab} />
+
+      <UserProfileModal
+        user={activeModalUser}
+        isFriend={
+          activeModalUser
+            ? store.friendUsernames.includes(activeModalUser.username)
+            : false
+        }
+        cases={modalUserCases}
+        articles={modalUserArticles}
+        onClose={() => setProfileModalUsername(null)}
+        onToggleFriend={store.toggleFriend}
+        onMessageUser={(username) => handleMessageUser(username)}
+        onProposeCollaboration={handleProposeCollaboration}
         onNotify={notify}
       />
-
-      <OfflineIndicator />
 
       {/* Monochrome Apple Dark Glass Toast Stack */}
       <div
@@ -160,7 +312,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.97 }}
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/[0.14] bg-[#101014]/95 px-4 py-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1),0_18px_40px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
+              className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/[0.12] bg-[#101014]/95 px-4 py-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1),0_18px_40px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
             >
               <CheckCircle2 className="h-4 w-4 shrink-0 text-white" />
               <span>{toast.message}</span>
