@@ -158,7 +158,7 @@ function buildFallbackProfileFromAuth(user: User, monthlyGoal = 300000): UserPro
     city: String(meta.city ?? 'Россия'),
     avatarUrl: String(meta.avatar_url ?? meta.picture ?? ''),
     bannerUrl: String(meta.banner_url ?? ''),
-    badges: ['early_access'],
+    badges: [],
     accountRole: rawUser.toLowerCase() === 'slims' ? 'admin' : 'member',
     isPro: false,
     joinedLabel: formatJoinedLabel(user.created_at),
@@ -193,7 +193,7 @@ async function upsertProfileResilient(params: {
       specialization: params.specialization,
       avatar_url: params.avatarUrl || null,
       banner_url: params.bannerUrl || null,
-      badges: params.badges ?? ['early_access'],
+      badges: params.badges ?? [],
       account_role: params.accountRole ?? 'member',
       is_pro: Boolean(params.isPro),
       portfolio_url: params.portfolioUrl || null,
@@ -628,7 +628,7 @@ export function useVesperStore() {
         skills: fb.senderRole ? [fb.senderRole] : [],
         avatarUrl: safeMediaUrl(ov?.avatarUrl ?? fb.avatarUrl) || undefined,
         bannerUrl: safeMediaUrl(ov?.bannerUrl ?? fb.bannerUrl) || undefined,
-        badges: ov?.badges ?? fb.badges ?? ['early_access'],
+        badges: ov?.badges ?? fb.badges ?? [],
         accountRole: ov?.accountRole ?? fb.accountRole ?? 'member',
         isPro: ov?.isPro ?? fb.isPro ?? false,
         portfolioUrl: fb.portfolioUrl || undefined,
@@ -656,7 +656,7 @@ export function useVesperStore() {
         city: '',
         avatarUrl: '',
         bannerUrl: '',
-        badges: ['early_access'],
+        badges: [],
         accountRole: 'member',
         isPro: false,
         joinedLabel: '',
@@ -676,7 +676,7 @@ export function useVesperStore() {
       city: cloud.city || fallback.city,
       avatarUrl: cloud.avatarUrl ?? '',
       bannerUrl: cloud.bannerUrl ?? '',
-      badges: cloud.badges ?? ['early_access'],
+      badges: cloud.badges ?? [],
       accountRole: cloud.accountRole ?? (cloud.username.toLowerCase() === 'slims' ? 'admin' : 'member'),
       isPro: Boolean(cloud.isPro),
       joinedLabel: fallback.joinedLabel,
@@ -816,7 +816,7 @@ export function useVesperStore() {
           name: params.name,
           city: params.city,
           specialization: params.specialization,
-          badges: ['early_access'],
+          badges: [],
           accountRole: cleanUsername.toLowerCase() === 'slims' ? 'admin' : 'member',
           level: 1,
         });
@@ -1354,10 +1354,10 @@ export function useVesperStore() {
       const nextBanner =
         patch.bannerUrl !== undefined ? patch.bannerUrl.trim() : (profile.bannerUrl ?? '');
       const nextBadges =
-        patch.badges !== undefined ? patch.badges : (profile.badges ?? ['early_access']);
+        patch.badges !== undefined ? patch.badges : (profile.badges ?? []);
       const nextBio = patch.bio !== undefined ? patch.bio.trim() : profile.bio;
 
-      // Save Discord-style visual fields immediately in local override map too
+      // Save visual fields immediately in local override map too
       setProfileOverrides((prev) => ({
         ...prev,
         [currentUserId]: {
@@ -1385,6 +1385,20 @@ export function useVesperStore() {
       });
 
       if (!res.error) {
+        // Also persist core identity fields into Supabase Auth user_metadata
+        void supabase.auth.updateUser({
+          data: {
+            name: nextName,
+            full_name: nextName,
+            username: nextUsername,
+            city: nextCity,
+            specialization: nextRole,
+            role: nextRole,
+            portfolio_url: nextPortfolio,
+            bio: nextBio ?? '',
+          },
+        });
+
         setRawProfiles((prev) => {
           const updatedRow: Record<string, unknown> = {
             ...(prev.find((p) => String(p.id) === currentUserId) ?? {}),
@@ -1429,7 +1443,7 @@ export function useVesperStore() {
       const wasPro = Boolean(target.isPro);
       const nextIsPro = patch.isPro !== undefined ? patch.isPro : wasPro;
       const nextRole = patch.accountRole ?? target.accountRole ?? 'member';
-      const nextBadges = patch.badges ?? target.badges ?? ['early_access'];
+      const nextBadges = patch.badges ?? target.badges ?? [];
 
       setProfileOverrides((prev) => ({
         ...prev,

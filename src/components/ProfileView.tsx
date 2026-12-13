@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  BadgeCheck,
   BarChart3,
   Briefcase,
   Calculator,
@@ -8,6 +9,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  Code2,
   Copy,
   Crown,
   Download,
@@ -47,8 +49,8 @@ import {
   XP_PER_VERIFIED_SITE,
 } from '../utils/vesperHelpers';
 import { STATUS_META } from '../data/businesses';
-import { ACCOUNT_ROLE_LABELS, PROFILE_BADGES } from '../data/offers';
-import { readFileAsDataUrl } from '../lib/supabase';
+import { ACCOUNT_ROLE_LABELS } from '../data/offers';
+import { isValidUsername, normalizeUsername, readFileAsDataUrl } from '../lib/supabase';
 import { CompanyLogo } from './BrandIcons';
 import {
   ProfileAnalyticsTab,
@@ -152,7 +154,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [newScriptBody, setNewScriptBody] = useState('');
   const [copiedScriptId, setCopiedScriptId] = useState<string | null>(null);
 
-  // Settings + Discord live preview state
+  // Settings + Live Preview state
   const [formName, setFormName] = useState(profile.name);
   const [formUsername, setFormUsername] = useState(profile.username);
   const [formCity, setFormCity] = useState(profile.city);
@@ -161,7 +163,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [formBio, setFormBio] = useState(profile.bio ?? '');
   const [formAvatar, setFormAvatar] = useState(profile.avatarUrl);
   const [formBanner, setFormBanner] = useState(profile.bannerUrl ?? '');
-  const [formBadges, setFormBadges] = useState<string[]>(profile.badges ?? ['early_access']);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -176,7 +179,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setFormBio(profile.bio ?? '');
     setFormAvatar(profile.avatarUrl);
     setFormBanner(profile.bannerUrl ?? '');
-    setFormBadges(profile.badges ?? ['early_access']);
   }, [
     profile.name,
     profile.username,
@@ -186,7 +188,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     profile.bio,
     profile.avatarUrl,
     profile.bannerUrl,
-    profile.badges,
   ]);
 
   const businessMap = useMemo(() => {
@@ -329,37 +330,53 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  const toggleFormBadge = (badgeId: string) => {
-    setFormBadges((prev) =>
-      prev.includes(badgeId) ? prev.filter((id) => id !== badgeId) : [...prev, badgeId]
-    );
-  };
-
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSettingsError(null);
+
+    const cleanName = formName.trim();
+    const cleanUsername = normalizeUsername(formUsername);
+    const cleanCity = formCity.trim();
+    const cleanRole = formRole.trim();
+
+    if (cleanName.length < 2) {
+      setSettingsError('Укажите имя (минимум 2 символа).');
+      return;
+    }
+    if (!isValidUsername(cleanUsername)) {
+      setSettingsError('Никнейм @username должен содержать от 3 до 24 латинских букв, цифр или _.');
+      return;
+    }
+    if (cleanCity.length < 2) {
+      setSettingsError('Укажите ваш город.');
+      return;
+    }
+    if (cleanRole.length < 2) {
+      setSettingsError('Укажите вашу специализацию.');
+      return;
+    }
+
+    setSavingSettings(true);
     const res = await onUpdateProfile({
-      name: formName.trim() || profile.name,
-      username:
-        formUsername
-          .trim()
-          .replace(/^@/, '')
-          .toLowerCase()
-          .replace(/[^a-z0-9_]/g, '') || profile.username,
-      city: formCity.trim() || profile.city,
-      senderRole: formRole.trim() || profile.senderRole,
+      name: cleanName,
+      username: cleanUsername,
+      city: cleanCity,
+      senderRole: cleanRole,
       portfolioUrl: formPortfolio.trim(),
       bio: formBio.trim(),
       avatarUrl: formAvatar.trim(),
       bannerUrl: formBanner.trim(),
-      badges: formBadges.length > 0 ? formBadges : ['early_access'],
     });
+    setSavingSettings(false);
+
     if (res && res.error) {
+      setSettingsError(res.error);
       onNotify(res.error);
       return;
     }
     setSavedNotice(true);
-    onNotify('Профиль VesperX сохранён');
-    window.setTimeout(() => setSavedNotice(false), 1800);
+    onNotify('Профиль сохранён в Supabase');
+    window.setTimeout(() => setSavedNotice(false), 2000);
   };
 
   const handleExportCsv = () => {
@@ -397,10 +414,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     .map((p) => p[0]?.toUpperCase() ?? '')
     .join('');
 
-  const activeProfileBadges = PROFILE_BADGES.filter((b) =>
-    (profile.badges ?? ['early_access']).includes(b.id)
-  );
-  const previewBadges = PROFILE_BADGES.filter((b) => formBadges.includes(b.id));
+  const isVerifiedProfile = Boolean(profile.badges?.includes('verified'));
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
@@ -462,36 +476,48 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <h1 className="font-display text-[23px] font-bold tracking-[-0.02em] text-white sm:text-[26px]">
                     {profile.name}
                   </h1>
-                  <span className="font-mono text-[12px] font-medium text-neutral-300">
-                    Ур. {rankInfo.level} · {rankInfo.rankTitle}
-                  </span>
+                  {isVerifiedProfile && (
+                    <span
+                      title="Верифицирован"
+                      aria-label="Верифицирован"
+                      className="inline-flex items-center text-sky-400"
+                    >
+                      <BadgeCheck className="h-5 w-5" />
+                    </span>
+                  )}
+                  {isSlimsAdmin && (
+                    <>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white">
+                        <Crown className="h-3 w-3" />
+                        Основатель
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-neutral-200">
+                        <Code2 className="h-3 w-3" />
+                        Разработчик
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-neutral-400">
                   <span className="font-mono text-neutral-200">@{profile.username}</span>
                   <span aria-hidden="true" className="text-neutral-600">·</span>
+                  <span>{profile.senderRole}</span>
+                  <span aria-hidden="true" className="text-neutral-600">·</span>
                   <span className="inline-flex items-center gap-1">
                     <MapPin className="h-3.5 w-3.5 text-neutral-500" />
                     {profile.city}
                   </span>
-                  <span aria-hidden="true" className="text-neutral-600">·</span>
-                  <span>{profile.joinedLabel}</span>
                 </div>
 
-                {/* Badges + Sign out */}
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                  {activeProfileBadges.map((b) => (
-                    <span
-                      key={b.id}
-                      className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium ${b.accent}`}
-                    >
-                      {b.label}
-                    </span>
-                  ))}
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[11.5px] text-neutral-400">
+                    Ур. {rankInfo.level} · {rankInfo.rankTitle}
+                  </span>
                   <button
                     type="button"
                     onClick={onSignOut}
-                    className="ml-1 inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 text-[11.5px] font-medium text-neutral-400 transition-colors hover:border-white/[0.2] hover:bg-white/[0.08] hover:text-white"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 text-[11.5px] font-medium text-neutral-400 transition-colors hover:border-white/[0.2] hover:bg-white/[0.08] hover:text-white"
                   >
                     <LogOut className="h-3 w-3" />
                     Выйти
@@ -1530,41 +1556,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 />
               </div>
 
-              {/* Badges Selector */}
-              <div>
-                <label className="text-[12px] text-neutral-400">
-                  Бейджи в профиле (выберите до 4)
-                </label>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {PROFILE_BADGES.map((badge) => {
-                    const selected = formBadges.includes(badge.id);
-                    return (
-                      <button
-                        key={badge.id}
-                        type="button"
-                        onClick={() => toggleFormBadge(badge.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] font-medium transition-all ${
-                          selected
-                            ? badge.accent
-                            : 'border-white/[0.08] bg-white/[0.02] text-neutral-500 hover:border-white/[0.2] hover:text-neutral-200'
-                        }`}
-                      >
-                        {selected && <Check className="h-3 w-3" />}
-                        {badge.label}
-                      </button>
-                    );
-                  })}
+              {settingsError && (
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-[12.5px] text-rose-200">
+                  {settingsError}
                 </div>
-              </div>
+              )}
 
               <button
                 type="submit"
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-white px-5 text-[13.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                disabled={savingSettings}
+                className="inline-flex h-11 items-center gap-2 rounded-xl bg-white px-5 text-[13.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
               >
-                {savedNotice ? (
+                {savingSettings ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Сохраняем...</span>
+                  </>
+                ) : savedNotice ? (
                   <>
                     <Check className="h-4 w-4 text-emerald-700" />
-                    Сохранено
+                    <span>Сохранено в Supabase</span>
                   </>
                 ) : (
                   <span>Сохранить изменения</span>
@@ -1616,26 +1627,36 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
 
                   <div className="mt-3">
-                    <h3 className="font-display text-[19px] font-bold text-white">
-                      {formName || 'Ваше имя'}
-                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h3 className="font-display text-[19px] font-bold text-white">
+                        {formName || 'Ваше имя'}
+                      </h3>
+                      {isVerifiedProfile && (
+                        <span
+                          title="Верифицирован"
+                          aria-label="Верифицирован"
+                          className="inline-flex items-center text-sky-400"
+                        >
+                          <BadgeCheck className="h-4.5 w-4.5" />
+                        </span>
+                      )}
+                      {isSlimsAdmin && (
+                        <>
+                          <span className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                            <Crown className="h-2.5 w-2.5" />
+                            Основатель
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-neutral-200">
+                            <Code2 className="h-2.5 w-2.5" />
+                            Разработчик
+                          </span>
+                        </>
+                      )}
+                    </div>
                     <p className="font-mono text-[12.5px] text-neutral-400">
                       @{formUsername || 'username'}
                     </p>
                   </div>
-
-                  {previewBadges.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {previewBadges.map((b) => (
-                        <span
-                          key={b.id}
-                          className={`rounded-md border px-2 py-0.5 text-[10.5px] font-medium ${b.accent}`}
-                        >
-                          {b.label}
-                        </span>
-                      ))}
-                    </div>
-                  )}
 
                   <div className="mt-4 rounded-2xl border border-white/[0.07] bg-black/50 p-3.5 text-[12.5px]">
                     <p className="font-medium text-neutral-200">
@@ -1669,7 +1690,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </h2>
                 </div>
                 <p className="mt-1 text-[13px] text-neutral-400">
-                  Управление ролями участников, бейджами достижений и активацией статуса VesperX Pro с 3.5-секундной церемонией.
+                  Управление ролями участников, галочкой «Верифицирован» и активацией статуса VesperX Pro.
                 </p>
               </div>
               <span className="rounded-xl border border-white/[0.14] bg-white/[0.06] px-3 py-1.5 font-mono text-[12px] text-white">
@@ -1679,7 +1700,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <div className="space-y-3">
               {platformUsers.map((user) => {
-                const userBadges = user.badges ?? ['early_access'];
+                const isUserVerified = Boolean(user.badges?.includes('verified'));
                 return (
                   <div key={user.id} className="vesper-glass rounded-2xl p-5">
                     <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
@@ -1700,6 +1721,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             <p className="font-display text-[15px] font-semibold text-white">
                               {user.name}
                             </p>
+                            {isUserVerified && (
+                              <BadgeCheck className="h-4 w-4 text-sky-400" />
+                            )}
                             <span className="font-mono text-[12px] text-neutral-400">
                               @{user.username}
                             </span>
@@ -1716,6 +1740,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {/* Verified Checkmark Toggle */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextBadges = isUserVerified ? [] : ['verified'];
+                            void onAdminUpdateUser(user.id, { badges: nextBadges }).then(() =>
+                              onNotify(
+                                isUserVerified
+                                  ? `Верификация снята с @${user.username}`
+                                  : `Выдана галочка «Верифицирован» для @${user.username}`
+                              )
+                            );
+                          }}
+                          className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-medium transition-all active:scale-[0.98] ${
+                            isUserVerified
+                              ? 'border-sky-400/35 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+                              : 'border-white/[0.12] bg-white/[0.04] text-neutral-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          <BadgeCheck className="h-3.5 w-3.5" />
+                          {isUserVerified ? 'Верифицирован' : 'Выдать галочку'}
+                        </button>
+
                         {/* Role Selector */}
                         <select
                           value={user.accountRole ?? 'member'}
@@ -1759,34 +1806,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           {user.isPro ? 'Снять VesperX Pro' : 'Выдать VesperX Pro'}
                         </button>
                       </div>
-                    </div>
-
-                    {/* Badges Toggles */}
-                    <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-3">
-                      <span className="mr-1 text-[11.5px] text-neutral-500">Бейджи:</span>
-                      {PROFILE_BADGES.map((badge) => {
-                        const has = userBadges.includes(badge.id);
-                        return (
-                          <button
-                            key={badge.id}
-                            type="button"
-                            onClick={() => {
-                              const nextBadges = has
-                                ? userBadges.filter((id) => id !== badge.id)
-                                : [...userBadges, badge.id];
-                              void onAdminUpdateUser(user.id, { badges: nextBadges });
-                            }}
-                            className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-all ${
-                              has
-                                ? badge.accent
-                                : 'border-white/[0.07] bg-white/[0.02] text-neutral-500 hover:text-neutral-200'
-                            }`}
-                          >
-                            {has ? '✓ ' : '+ '}
-                            {badge.label}
-                          </button>
-                        );
-                      })}
                     </div>
                   </div>
                 );

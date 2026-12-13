@@ -63,7 +63,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [username, setUsername] = useState('');
   const [city, setCity] = useState('');
   const [specialization, setSpecialization] = useState('');
-  const [pdnAccepted, setPdnAccepted] = useState(true);
+  const [pdnAccepted, setPdnAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -158,14 +158,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
       setError(res.error);
       setOauthLoading(null);
     }
-  };
-
-  const handleTelegramAuth = () => {
-    setError(null);
-    if (!ensureConsent()) return;
-    setInfoNotice(
-      'Для быстрого входа через Telegram подключите Telegram Login Widget в настройках проекта Supabase или войдите по Email / Google / GitHub прямо сейчас.'
-    );
   };
 
   return (
@@ -341,7 +333,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </button>
           </div>
 
-          {/* Primary OAuth: Google (4-color SVG) + GitHub */}
+          {/* OAuth Quick Sign-in: Google (4-color SVG), GitHub, Figma, Discord */}
           <div className="mt-4 grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -370,15 +362,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
               )}
               <span>GitHub</span>
             </button>
-          </div>
 
-          {/* Secondary OAuth: Figma, Discord, Telegram */}
-          <div className="mt-2 grid grid-cols-3 gap-2">
             <button
               type="button"
               disabled={oauthLoading !== null || submitting}
               onClick={() => handleOAuth('figma')}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 text-[12.5px] font-medium text-neutral-200 transition-all hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98] disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-[12.5px] font-medium text-neutral-200 transition-all hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98] disabled:opacity-50"
             >
               {oauthLoading === 'figma' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -392,7 +381,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
               type="button"
               disabled={oauthLoading !== null || submitting}
               onClick={() => handleOAuth('discord')}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 text-[12.5px] font-medium text-neutral-200 transition-all hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98] disabled:opacity-50"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-[12.5px] font-medium text-neutral-200 transition-all hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98] disabled:opacity-50"
             >
               {oauthLoading === 'discord' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -400,16 +389,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 <DiscordLogo className="h-3.5 w-3.5 text-[#5865F2]" />
               )}
               <span>Discord</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={oauthLoading !== null || submitting}
-              onClick={handleTelegramAuth}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-2.5 text-[12.5px] font-medium text-neutral-200 transition-all hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98] disabled:opacity-50"
-            >
-              <TelegramLogo className="h-3.5 w-3.5 text-[#29A9EB]" />
-              <span>Telegram</span>
             </button>
           </div>
 
@@ -596,7 +575,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
             <button
               type="submit"
               disabled={submitting || oauthLoading !== null || !pdnAccepted}
-              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-[13.5px] font-semibold text-black shadow-[0_6px_24px_rgba(255,255,255,0.14)] transition-all hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-45"
+              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-[13.5px] font-semibold text-black shadow-[0_6px_24px_rgba(255,255,255,0.14)] transition-all hover:bg-neutral-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {submitting ? (
                 <>

@@ -286,8 +286,8 @@ export function mapProfileRow(
         .slice(0, 4);
 
   const rawBadges = Array.isArray(row.badges)
-    ? row.badges.map((b) => String(b)).filter(Boolean)
-    : ['early_access'];
+    ? row.badges.map((b) => String(b)).filter((b) => b === 'verified')
+    : [];
   const rawAccountRole = String(row.account_role ?? 'member');
   const accountRole: PlatformUser['accountRole'] =
     rawAccountRole === 'admin' ||
@@ -311,7 +311,7 @@ export function mapProfileRow(
     skills,
     avatarUrl: safeMediaUrl(row.avatar_url ? String(row.avatar_url) : undefined),
     bannerUrl: safeMediaUrl(row.banner_url ? String(row.banner_url) : undefined),
-    badges: rawBadges.length > 0 ? rawBadges : ['early_access'],
+    badges: rawBadges,
     accountRole,
     isPro: Boolean(row.is_pro ?? false),
     portfolioUrl: safeHref(row.portfolio_url ? String(row.portfolio_url) : undefined),

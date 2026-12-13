@@ -2,8 +2,11 @@ import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
+  BadgeCheck,
   BookOpen,
   Briefcase,
+  Code2,
+  Crown,
   Handshake,
   MapPin,
   MessageSquare,
@@ -14,7 +17,7 @@ import {
 } from 'lucide-react';
 import { Article, CaseStudy, PlatformUser } from '../types';
 import { formatRub } from '../utils/vesperHelpers';
-import { ACCOUNT_ROLE_LABELS, PROFILE_BADGES } from '../data/offers';
+import { ACCOUNT_ROLE_LABELS } from '../data/offers';
 
 interface UserProfileModalProps {
   user: PlatformUser | null;
@@ -55,9 +58,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [user, onClose]);
 
-  const activeBadges = user
-    ? PROFILE_BADGES.filter((b) => (user.badges ?? ['early_access']).includes(b.id))
-    : [];
+  const isSlims = user?.username.toLowerCase() === 'slims';
+  const isVerified = Boolean(user?.badges?.includes('verified'));
 
   return (
     <AnimatePresence>
@@ -139,9 +141,32 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
               </div>
 
               <div className="mt-3">
-                <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white">
-                  {user.name}
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white">
+                    {user.name}
+                  </h2>
+                  {isVerified && (
+                    <span
+                      title="Верифицирован"
+                      aria-label="Верифицирован"
+                      className="inline-flex items-center text-sky-400"
+                    >
+                      <BadgeCheck className="h-5 w-5" />
+                    </span>
+                  )}
+                  {isSlims && (
+                    <>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white">
+                        <Crown className="h-3 w-3" />
+                        Основатель
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-neutral-200">
+                        <Code2 className="h-3 w-3" />
+                        Разработчик
+                      </span>
+                    </>
+                  )}
+                </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-neutral-400">
                   <span className="font-mono text-neutral-300">@{user.username}</span>
                   <span aria-hidden="true" className="text-neutral-600">·</span>
@@ -152,19 +177,6 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   <span aria-hidden="true" className="text-neutral-600">·</span>
                   <span>{user.role}</span>
                 </div>
-
-                {activeBadges.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {activeBadges.map((b) => (
-                      <span
-                        key={b.id}
-                        className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium ${b.accent}`}
-                      >
-                        {b.label}
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
             </div>
 
