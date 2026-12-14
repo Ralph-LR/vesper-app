@@ -28,6 +28,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
 });
 
 export const GENERAL_ROOM_ID = 'general';
+export const ADMIN_EMAIL = 'rsekretev@gmail.com';
 
 export function buildDmRoomId(userIdA: string, userIdB: string): string {
   const [first, second] = [userIdA, userIdB].sort();
@@ -560,13 +561,14 @@ export function mapProfileRow(
     typeof row.custom_badge === 'string' && row.custom_badge.trim()
       ? row.custom_badge.trim()
       : undefined;
+  const isAdminFlag = Boolean(row.is_admin === true);
   const rawAccountRole = String(row.account_role ?? 'member');
   const accountRole: PlatformUser['accountRole'] =
     rawAccountRole === 'admin' ||
     rawAccountRole === 'moderator' ||
     rawAccountRole === 'curator'
       ? rawAccountRole
-      : username.toLowerCase() === 'ralphnco'
+      : isAdminFlag
         ? 'admin'
         : 'member';
 
@@ -587,6 +589,7 @@ export function mapProfileRow(
     isVerified,
     customBadge: rawCustomBadge,
     accountRole,
+    isAdmin: isAdminFlag,
     isPro: Boolean(row.is_pro ?? false),
     portfolioUrl: safeHref(row.portfolio_url ? String(row.portfolio_url) : undefined),
     telegramUrl: normalizeTelegramUrl(row.telegram_url ?? row.telegram),
@@ -638,6 +641,7 @@ export function mapCaseRow(
     completedAt: row.created_at ? String(row.created_at) : undefined,
     authorUsername,
     authorName,
+    isHidden: Boolean(row.is_hidden ?? false),
   };
 }
 

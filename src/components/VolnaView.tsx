@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -37,10 +37,13 @@ import {
   TelegramLogo,
   WhatsAppLogo,
 } from './BrandIcons';
+import { CatalogPagination } from './CatalogPagination';
 import {
   formatPhoneDigitsForLink,
   resolveCompanyTelegramTarget,
 } from '../lib/supabase';
+
+const PAGE_SIZE = 20;
 
 interface VolnaViewProps {
   businesses: Business[];
@@ -75,12 +78,14 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
 }) => {
   const [cityQuery, setCityQuery] = useState('');
   const [onlyNoSite, setOnlyNoSite] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<'left' | 'right'>('right');
   const [copiedPhone, setCopiedPhone] = useState(false);
   const [copiedTgPhone, setCopiedTgPhone] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
   const [selectedScriptId, setSelectedScriptId] = useState('outreach-no-site');
+  const volnaTopRef = useRef<HTMLDivElement | null>(null);
 
   const scriptOptions = useMemo(() => {
     const team = LIBRARY_SCRIPTS.filter((s) => s.category === 'outreach').map((s) => ({
@@ -120,7 +125,16 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     });
   }, [businesses, deals, trimmedCity, onlyNoSite]);
 
-  const current = queue[index] ?? null;
+  const totalPages = Math.max(1, Math.ceil(queue.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStart = (safePage - 1) * PAGE_SIZE;
+
+  const pageItems = useMemo(
+    () => queue.slice(pageStart, pageStart + PAGE_SIZE),
+    [queue, pageStart]
+  );
+
+  const current = pageItems[index] ?? null;
 
   useEffect(() => {
     setCopiedPhone(false);
@@ -142,6 +156,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
 
   const handleCityInputChange = (value: string) => {
     setCityQuery(value);
+    setCurrentPage(1);
     setIndex(0);
     setDirection('right');
   };
@@ -149,9 +164,23 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
   const handleResetCity = () => {
     setCityQuery('');
     setOnlyNoSite(false);
+    setCurrentPage(1);
     setIndex(0);
     setDirection('right');
   };
+
+  const handlePageChange = useCallback((nextPage: number) => {
+    setCurrentPage(nextPage);
+    setIndex(0);
+    setDirection('right');
+    if (typeof window !== 'undefined') {
+      if (volnaTopRef.current) {
+        volnaTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  }, []);
 
   const handleFavorite = useCallback(() => {
     if (!current) return;
@@ -334,7 +363,10 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       </div>
 
       {/* Top Bar: Free-Text City Input + «Без сайта» Toggle + Counter */}
-      <div className="relative z-10 flex w-full max-w-[680px] flex-col items-center gap-2.5">
+      <div
+        ref={volnaTopRef}
+        className="relative z-10 flex w-full max-w-[680px] scroll-mt-18 flex-col items-center gap-2.5"
+      >
         <div className="flex w-full flex-col gap-2 sm:flex-row">
           <div className="flex flex-1 items-center gap-2 rounded-2xl border border-white/[0.1] bg-white/[0.035] p-1.5 pl-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-colors focus-within:border-white/[0.24] focus-within:bg-white/[0.05]">
             <MapPin className="h-4 w-4 shrink-0 text-neutral-400" />
@@ -362,6 +394,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
             type="button"
             onClick={() => {
               setOnlyNoSite((v) => !v);
+              setCurrentPage(1);
               setIndex(0);
             }}
             className={`inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-2xl border px-4 text-[12.5px] font-semibold transition-all active:scale-[0.98] whitespace-nowrap ${
@@ -383,13 +416,13 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
               Поток «Волна» · {trimmedCity || 'Вся Россия'}
               {onlyNoSite ? ' · Без сайта' : ''} ·{' '}
               <span className="font-mono tabular-nums text-white">
-                {index + 1} / {queue.length}
+                {pageStart + index + 1} / {queue.length}
               </span>
             </>
           ) : queue.length === 0 ? (
             `По фильтру «${trimmedCity || 'Без сайта'}» компании не найдены`
           ) : (
-            `Поток «${trimmedCity || 'Все города'}» завершён`
+            `Страница ${safePage} из ${totalPages} просмотрена`
           )}
         </p>
       </div>
@@ -797,14 +830,28 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                     {isRefreshing ? 'Обновляем...' : 'Обновить базу'}
                   </button>
                 )}
+                {queue.length > 0 && safePage < totalPages && (
+                  <button
+                    type="button"
+                    onClick={() => handlePageChange(safePage + 1)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[14px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                  >
+                    <span>Следующая страница</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                )}
                 {queue.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setIndex(0)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[14px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px] font-semibold transition-colors active:scale-[0.98] ${
+                      safePage < totalPages
+                        ? 'border border-white/[0.12] bg-white/[0.06] text-white hover:bg-white/[0.12]'
+                        : 'bg-white text-black hover:bg-neutral-200'
+                    }`}
                   >
                     <RotateCcw className="h-4 w-4" />
-                    Начать заново
+                    Повторить страницу
                   </button>
                 )}
                 {(trimmedCity || onlyNoSite) && businesses.length > 0 && (
@@ -855,6 +902,18 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
           </kbd>
         </button>
       </div>
+
+      {/* Volna Catalog Pagination (20 per page) */}
+      {!isLoading && queue.length > 0 && (
+        <div className="relative z-10 w-full max-w-[680px]">
+          <CatalogPagination
+            currentPage={safePage}
+            totalItems={queue.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={handlePageChange}
+          />
+        </div>
+      )}
     </div>
   );
 };

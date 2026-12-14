@@ -1,26 +1,41 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Briefcase,
   Building2,
+  Check,
   Code2,
+  Copy,
   Crown,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FolderCheck,
+  Globe,
   Loader2,
+  MapPin,
+  Pencil,
   Plus,
   Search,
   Send,
   Shield,
+  Star,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
-import { AccountRole, Business, PlatformUser, SiteStatus } from '../types';
+import { AccountRole, Business, CaseStudy, PlatformUser, SiteStatus } from '../types';
 import { STATUS_META } from '../data/businesses';
+import { formatRub } from '../utils/vesperHelpers';
+import { CatalogPagination } from './CatalogPagination';
 import { VesperProBadge } from './VesperProBadge';
 
 interface AdminPanelTabProps {
   platformUsers: PlatformUser[];
   businesses: Business[];
+  cases: CaseStudy[];
   activeDealsCount: number;
+  defaultCity?: string;
   onAdminUpdateUser: (
     targetUserId: string,
     patch: {
@@ -37,9 +52,32 @@ interface AdminPanelTabProps {
     category: string;
     phone: string;
     telegram: string;
+    rating?: number;
+    mapUrl?: string;
     websiteStatus: SiteStatus;
   }) => Promise<{ company?: Business; error?: string }>;
+  onAdminUpdateCompany: (
+    companyId: string,
+    patch: {
+      phone?: string;
+      telegram?: string;
+      rating?: number;
+      websiteStatus?: SiteStatus;
+    }
+  ) => Promise<{ error?: string }>;
   onAdminDeleteCompany: (companyId: string) => Promise<{ error?: string }>;
+  onAdminToggleCaseHidden: (caseId: string, hidden: boolean) => Promise<{ error?: string }>;
+  onPublishCase: (params: {
+    clientName: string;
+    city: string;
+    nicheLabel: string;
+    format: string;
+    duration: string;
+    checkAmount: number;
+    resultMetric: string;
+    liveUrl: string;
+    previewFile?: File | null;
+  }) => Promise<{ error?: string }>;
   onNotify: (message: string) => void;
 }
 
@@ -63,16 +101,32 @@ const WEBSITE_STATUS_OPTIONS: { value: SiteStatus; label: string }[] = [
   { value: 'has_site', label: 'Есть сайт' },
 ];
 
+const PAGE_SIZE = 20;
+
+function normalizeKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '').trim();
+}
+
+function normalizePhoneDigits(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
+}
+
 export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   platformUsers,
   businesses,
+  cases,
   activeDealsCount,
+  defaultCity = 'Москва',
   onAdminUpdateUser,
   onAdminCreateCompany,
+  onAdminUpdateCompany,
   onAdminDeleteCompany,
+  onAdminToggleCaseHidden,
+  onPublishCase,
   onNotify,
 }) => {
-  const [subTab, setSubTab] = useState<'members' | 'companies'>('members');
+  const [subTab, setSubTab] = useState<'companies' | 'cases' | 'members'>('companies');
 
   // Members state
   const [userQuery, setUserQuery] = useState('');
@@ -80,16 +134,75 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
   // Companies state
   const [companyQuery, setCompanyQuery] = useState('');
+  const [onlyDuplicates, setOnlyDuplicates] = useState(false);
+  const [companyPage, setCompanyPage] = useState(1);
+  const companiesListTopRef = useRef<HTMLDivElement | null>(null);
+
+  // Quick-add company form state
   const [newName, setNewName] = useState('');
   const [newCity, setNewCity] = useState('');
   const [newCategory, setNewCategory] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newTelegram, setNewTelegram] = useState('');
+  const [newRating, setNewRating] = useState('4.8');
+  const [newMapUrl, setNewMapUrl] = useState('');
   const [newWebsiteStatus, setNewWebsiteStatus] = useState<SiteStatus>('no_site');
   const [creatingCompany, setCreatingCompany] = useState(false);
   const [companyFormError, setCompanyFormError] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Inline company edit & 1-click delete state
+  const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
+  const [editPhone, setEditPhone] = useState('');
+  const [editTelegram, setEditTelegram] = useState('');
+  const [editRating, setEditRating] = useState('');
+  const [editStatus, setEditStatus] = useState<SiteStatus>('no_site');
+  const [savingCompanyId, setSavingCompanyId] = useState<string | null>(null);
   const [deletingCompanyId, setDeletingCompanyId] = useState<string | null>(null);
+
+  // Cases management state
+  const [caseClient, setCaseClient] = useState('');
+  const [caseCity, setCaseCity] = useState(defaultCity);
+  const [caseNiche, setCaseNiche] = useState('');
+  const [caseFormat, setCaseFormat] = useState('Лендинг под заявки');
+  const [caseDuration, setCaseDuration] = useState('10 дней');
+  const [caseAmount, setCaseAmount] = useState('120000');
+  const [caseResult, setCaseResult] = useState('');
+  const [caseUrl, setCaseUrl] = useState('');
+  const [creatingCase, setCreatingCase] = useState(false);
+  const [caseFormError, setCaseFormError] = useState<string | null>(null);
+  const [togglingCaseId, setTogglingCaseId] = useState<string | null>(null);
+
+  const noSiteCount = useMemo(
+    () => businesses.filter((b) => b.status === 'no_site').length,
+    [businesses]
+  );
+
+  // Detect duplicate company rows by (normalized name + city) or normalized 10-digit phone
+  const duplicateCompanyIds = useMemo(() => {
+    const nameCityCounts = new Map<string, number>();
+    const phoneCounts = new Map<string, number>();
+
+    businesses.forEach((b) => {
+      const ncKey = `${normalizeKey(b.name)}::${normalizeKey(b.city)}`;
+      if (ncKey !== '::') {
+        nameCityCounts.set(ncKey, (nameCityCounts.get(ncKey) ?? 0) + 1);
+      }
+      const pKey = normalizePhoneDigits(b.phone);
+      if (pKey) {
+        phoneCounts.set(pKey, (phoneCounts.get(pKey) ?? 0) + 1);
+      }
+    });
+
+    const dupIds = new Set<string>();
+    businesses.forEach((b) => {
+      const ncKey = `${normalizeKey(b.name)}::${normalizeKey(b.city)}`;
+      const pKey = normalizePhoneDigits(b.phone);
+      if ((nameCityCounts.get(ncKey) ?? 0) > 1 || (pKey && (phoneCounts.get(pKey) ?? 0) > 1)) {
+        dupIds.add(b.id);
+      }
+    });
+    return dupIds;
+  }, [businesses]);
 
   const filteredUsers = useMemo(() => {
     const q = userQuery.trim().toLowerCase().replace(/^@/, '');
@@ -104,16 +217,36 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
   const filteredCompanies = useMemo(() => {
     const q = companyQuery.trim().toLowerCase();
-    const list = !q
-      ? businesses
-      : businesses.filter(
-          (b) =>
-            b.name.toLowerCase().includes(q) ||
-            b.city.toLowerCase().includes(q) ||
-            b.nicheLabel.toLowerCase().includes(q)
-        );
-    return list.slice(0, 40);
-  }, [businesses, companyQuery]);
+    return businesses.filter((b) => {
+      if (onlyDuplicates && !duplicateCompanyIds.has(b.id)) return false;
+      if (!q) return true;
+      return (
+        b.name.toLowerCase().includes(q) ||
+        b.city.toLowerCase().includes(q) ||
+        b.nicheLabel.toLowerCase().includes(q) ||
+        b.phone.toLowerCase().includes(q) ||
+        (b.telegramHandle ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [businesses, companyQuery, onlyDuplicates, duplicateCompanyIds]);
+
+  const totalCompanyPages = Math.max(1, Math.ceil(filteredCompanies.length / PAGE_SIZE));
+  const safeCompanyPage = Math.min(companyPage, totalCompanyPages);
+
+  useEffect(() => {
+    setCompanyPage(1);
+  }, [companyQuery, onlyDuplicates]);
+
+  const paginatedCompanies = useMemo(() => {
+    const start = (safeCompanyPage - 1) * PAGE_SIZE;
+    return filteredCompanies.slice(start, start + PAGE_SIZE);
+  }, [filteredCompanies, safeCompanyPage]);
+
+  const handleCompanyPageChange = (page: number) => {
+    setCompanyPage(page);
+    setEditingCompanyId(null);
+    companiesListTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const handleUpdateUser = async (
     targetUserId: string,
@@ -150,6 +283,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       return;
     }
 
+    const parsedRating = Number(newRating.replace(',', '.'));
     setCreatingCompany(true);
     const res = await onAdminCreateCompany({
       name: newName,
@@ -157,6 +291,8 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       category: newCategory,
       phone: newPhone,
       telegram: newTelegram,
+      rating: Number.isFinite(parsedRating) && parsedRating > 0 ? parsedRating : undefined,
+      mapUrl: newMapUrl.trim() || undefined,
       websiteStatus: newWebsiteStatus,
     });
     setCreatingCompany(false);
@@ -172,47 +308,144 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     setNewCategory('');
     setNewPhone('');
     setNewTelegram('');
+    setNewRating('4.8');
+    setNewMapUrl('');
     setNewWebsiteStatus('no_site');
-    onNotify('Сохранено');
+    onNotify('Компания добавлена в Supabase');
+  };
+
+  const startEditCompany = (company: Business) => {
+    setEditingCompanyId(company.id);
+    setEditPhone(company.phone || '');
+    setEditTelegram(company.telegramHandle ? `@${company.telegramHandle}` : '');
+    setEditRating(String(company.rating || ''));
+    setEditStatus(company.status);
+  };
+
+  const handleSaveCompanyEdit = async (companyId: string) => {
+    const parsedRating = Number(editRating.replace(',', '.'));
+    setSavingCompanyId(companyId);
+    const res = await onAdminUpdateCompany(companyId, {
+      phone: editPhone,
+      telegram: editTelegram,
+      rating: Number.isFinite(parsedRating) && editRating.trim() !== '' ? parsedRating : undefined,
+      websiteStatus: editStatus,
+    });
+    setSavingCompanyId(null);
+
+    if (res.error) {
+      onNotify(res.error);
+      return;
+    }
+
+    setEditingCompanyId(null);
+    onNotify('Изменения сохранены');
   };
 
   const handleDeleteCompany = async (companyId: string) => {
     setDeletingCompanyId(companyId);
     const res = await onAdminDeleteCompany(companyId);
     setDeletingCompanyId(null);
-    setConfirmDeleteId(null);
+    if (editingCompanyId === companyId) setEditingCompanyId(null);
     if (res.error) {
       onNotify(res.error);
       return;
     }
-    onNotify('Сохранено');
+    onNotify('Компания удалена');
   };
+
+  const handleCreateCase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCaseFormError(null);
+    if (caseClient.trim().length < 2) {
+      setCaseFormError('Укажите название клиента или проекта.');
+      return;
+    }
+    if (!caseUrl.trim()) {
+      setCaseFormError('Укажите ссылку на готовый сайт.');
+      return;
+    }
+
+    setCreatingCase(true);
+    const res = await onPublishCase({
+      clientName: caseClient.trim(),
+      city: caseCity.trim() || defaultCity,
+      nicheLabel: caseNiche.trim() || 'Локальный бизнес',
+      format: caseFormat.trim() || 'Разработка сайта',
+      duration: caseDuration.trim() || '14 дней',
+      checkAmount: Math.max(0, Number(caseAmount) || 0),
+      resultMetric: caseResult.trim() || 'Сайт запущен на домене клиента',
+      liveUrl: caseUrl.trim(),
+    });
+    setCreatingCase(false);
+
+    if (res.error) {
+      setCaseFormError(res.error);
+      onNotify(res.error);
+      return;
+    }
+
+    setCaseClient('');
+    setCaseNiche('');
+    setCaseResult('');
+    setCaseUrl('');
+    onNotify('Кейс опубликован');
+  };
+
+  const handleToggleCaseVisibility = async (item: CaseStudy) => {
+    const nextHidden = !item.isHidden;
+    setTogglingCaseId(item.id);
+    const res = await onAdminToggleCaseHidden(item.id, nextHidden);
+    setTogglingCaseId(null);
+    if (res.error) {
+      onNotify(res.error);
+      return;
+    }
+    onNotify(nextHidden ? 'Кейс скрыт из вкладки «Кейсы»' : 'Кейс снова отображается в «Кейсах»');
+  };
+
+  const hiddenCasesCount = useMemo(
+    () => cases.filter((c) => Boolean(c.isHidden)).length,
+    [cases]
+  );
 
   return (
     <div className="space-y-5">
-      {/* Top 3 Compact Real-Data Stats Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {/* Top 4 Summary KPI Cards */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
-            <p className="text-[12px] text-neutral-400">Всего пользователей</p>
-            <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
-              {platformUsers.length}
-            </p>
-          </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] text-neutral-300">
-            <Users className="h-4.5 w-4.5" />
-          </div>
-        </div>
-
-        <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
-          <div>
-            <p className="text-[12px] text-neutral-400">Компаний в базе</p>
+            <p className="text-[12px] text-neutral-400">Компаний в Supabase</p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {businesses.length}
             </p>
           </div>
           <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] text-neutral-300">
             <Building2 className="h-4.5 w-4.5" />
+          </div>
+        </div>
+
+        <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
+          <div>
+            <p className="text-[12px] text-neutral-400">Компаний без сайта</p>
+            <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
+              {noSiteCount}
+            </p>
+          </div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] text-amber-300">
+            <Globe className="h-4.5 w-4.5" />
+          </div>
+        </div>
+
+        <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
+          <div>
+            <p className="text-[12px] text-neutral-400">Пользователей</p>
+            <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
+              {platformUsers.length}
+            </p>
+          </div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] text-neutral-300">
+            <Users className="h-4.5 w-4.5" />
           </div>
         </div>
 
@@ -229,7 +462,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         </div>
       </div>
 
-      {/* Header + Sub-Tab Switcher */}
+      {/* Header + 3 Sub-Tabs Switcher */}
       <div className="vesper-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 sm:p-5">
         <div>
           <div className="inline-flex items-center gap-2">
@@ -239,31 +472,11 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
             </h2>
           </div>
           <p className="mt-0.5 text-[12.5px] text-neutral-400">
-            Прямое управление участниками и базой компаний в Supabase.
+            Управление базой компаний, кейсами и участниками в реальном времени через Supabase.
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 rounded-xl border border-white/[0.1] bg-black/55 p-1">
-          <button
-            type="button"
-            onClick={() => setSubTab('members')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
-              subTab === 'members'
-                ? 'bg-white text-black'
-                : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            Участники
-            <span
-              className={`font-mono text-[11px] tabular-nums ${
-                subTab === 'members' ? 'text-neutral-700' : 'text-neutral-500'
-              }`}
-            >
-              {platformUsers.length}
-            </span>
-          </button>
-
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.1] bg-black/55 p-1">
           <button
             type="button"
             onClick={() => setSubTab('companies')}
@@ -283,10 +496,666 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
               {businesses.length}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('cases')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+              subTab === 'cases'
+                ? 'bg-white text-black'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            <FolderCheck className="h-3.5 w-3.5" />
+            Кейсы
+            <span
+              className={`font-mono text-[11px] tabular-nums ${
+                subTab === 'cases' ? 'text-neutral-700' : 'text-neutral-500'
+              }`}
+            >
+              {cases.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('members')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+              subTab === 'members'
+                ? 'bg-white text-black'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Участники
+            <span
+              className={`font-mono text-[11px] tabular-nums ${
+                subTab === 'members' ? 'text-neutral-700' : 'text-neutral-500'
+              }`}
+            >
+              {platformUsers.length}
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* SUB-TAB 1: УЧАСТНИКИ */}
+      {/* SUB-TAB 1: БАЗА КОМПАНИЙ */}
+      {subTab === 'companies' && (
+        <div className="space-y-5">
+          {/* Quick Manual Add Company Form */}
+          <form
+            onSubmit={handleCreateCompany}
+            className="vesper-glass rounded-2xl p-5 space-y-4"
+          >
+            <div>
+              <h3 className="font-display text-[15.5px] font-semibold text-white">
+                Быстро добавить компанию
+              </h3>
+              <p className="mt-0.5 text-[12.5px] text-neutral-400">
+                Запись сразу попадёт в таблицу <span className="font-mono text-neutral-300">companies</span> в Supabase и появится в поиске и «Волне».
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Название *</label>
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Стоматология ДентаПро"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Ниша *</label>
+                <input
+                  type="text"
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  placeholder="Стоматология, Барбершоп..."
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Город *</label>
+                <input
+                  type="text"
+                  value={newCity}
+                  onChange={(e) => setNewCity(e.target.value)}
+                  placeholder="Москва"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Статус сайта</label>
+                <select
+                  value={newWebsiteStatus}
+                  onChange={(e) => setNewWebsiteStatus(e.target.value as SiteStatus)}
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] px-3 text-[13px] text-white focus:border-white/30 focus:outline-none"
+                >
+                  {WEBSITE_STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-[#0B0B0F]">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Телефон</label>
+                <input
+                  type="text"
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  placeholder="+7 (999) 123-45-67"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Telegram</label>
+                <input
+                  type="text"
+                  value={newTelegram}
+                  onChange={(e) => setNewTelegram(e.target.value)}
+                  placeholder="@company_tg"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Рейтинг (0–5)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={5}
+                  step={0.1}
+                  value={newRating}
+                  onChange={(e) => setNewRating(e.target.value)}
+                  placeholder="4.8"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Ссылка на карты</label>
+                <input
+                  type="text"
+                  value={newMapUrl}
+                  onChange={(e) => setNewMapUrl(e.target.value)}
+                  placeholder="https://yandex.ru/maps/..."
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {companyFormError && (
+              <p className="text-[12.5px] text-rose-400">{companyFormError}</p>
+            )}
+
+            <button
+              type="submit"
+              disabled={creatingCompany}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+            >
+              {creatingCompany ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Добавляем...
+                </>
+              ) : (
+                <>
+                  <Plus className="h-4 w-4" />
+                  Добавить в базу
+                </>
+              )}
+            </button>
+          </form>
+
+          {/* Companies Search, Duplicate Filter, Inline Edit & 1-Click Delete */}
+          <div ref={companiesListTopRef} className="scroll-mt-20 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[13px] font-medium text-neutral-300">
+                  Компании в базе{' '}
+                  <span className="font-mono text-neutral-500">({filteredCompanies.length})</span>
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => setOnlyDuplicates((prev) => !prev)}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-[12px] font-medium transition-colors ${
+                    onlyDuplicates
+                      ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                      : 'border-white/[0.1] bg-white/[0.03] text-neutral-400 hover:border-white/[0.2] hover:text-white'
+                  }`}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Только дубли</span>
+                  <span className="font-mono text-[11px] tabular-nums opacity-80">
+                    {duplicateCompanyIds.size}
+                  </span>
+                </button>
+              </div>
+
+              <div className="relative w-full sm:w-80">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
+                <input
+                  type="text"
+                  value={companyQuery}
+                  onChange={(e) => setCompanyQuery(e.target.value)}
+                  placeholder="Поиск по названию, городу, телефону..."
+                  className="h-9.5 w-full rounded-xl border border-white/[0.1] bg-black/55 pl-8.5 pr-3 text-[12.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {paginatedCompanies.length === 0 ? (
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13px] text-neutral-400">
+                {onlyDuplicates
+                  ? 'Дублей среди компаний не обнаружено.'
+                  : 'Компании по вашему запросу не найдены.'}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {paginatedCompanies.map((company) => {
+                  const statusMeta = STATUS_META[company.status];
+                  const isEditing = editingCompanyId === company.id;
+                  const isSaving = savingCompanyId === company.id;
+                  const isDeleting = deletingCompanyId === company.id;
+                  const isDup = duplicateCompanyIds.has(company.id);
+
+                  return (
+                    <div
+                      key={company.id}
+                      className="vesper-glass rounded-2xl px-4 py-3.5"
+                    >
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-display text-[14.5px] font-semibold text-white">
+                              {company.name}
+                            </p>
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium ${statusMeta.textClass}`}
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: statusMeta.dotColor }}
+                              />
+                              {statusMeta.label}
+                            </span>
+                            {isDup && (
+                              <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-200">
+                                Дубль
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-neutral-400">
+                            <span>{company.city}</span>
+                            <span className="text-neutral-600">·</span>
+                            <span>{company.nicheLabel}</span>
+                            {company.rating > 0 && (
+                              <>
+                                <span className="text-neutral-600">·</span>
+                                <span className="inline-flex items-center gap-1 font-mono text-neutral-200">
+                                  <Star className="h-3 w-3 fill-amber-300 text-amber-300" />
+                                  {company.rating.toFixed(1)}
+                                </span>
+                              </>
+                            )}
+                            {company.phone && (
+                              <>
+                                <span className="text-neutral-600">·</span>
+                                <span className="font-mono text-neutral-300">
+                                  {company.phone}
+                                </span>
+                              </>
+                            )}
+                            {company.telegramHandle && (
+                              <>
+                                <span className="text-neutral-600">·</span>
+                                <span className="inline-flex items-center gap-1 font-mono text-sky-300">
+                                  <Send className="h-3 w-3" />@{company.telegramHandle}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isDeleting || isSaving}
+                            onClick={() =>
+                              isEditing ? setEditingCompanyId(null) : startEditCompany(company)
+                            }
+                            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] transition-colors disabled:opacity-50 ${
+                              isEditing
+                                ? 'border-white/30 bg-white/[0.14] text-white'
+                                : 'border-white/[0.1] bg-white/[0.03] text-neutral-300 hover:border-white/25 hover:text-white'
+                            }`}
+                          >
+                            {isEditing ? (
+                              <>
+                                <X className="h-3.5 w-3.5" />
+                                <span>Закрыть</span>
+                              </>
+                            ) : (
+                              <>
+                                <Pencil className="h-3.5 w-3.5" />
+                                <span>Править</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isDeleting || isSaving}
+                            onClick={() => void handleDeleteCompany(company.id)}
+                            aria-label={`Удалить ${company.name}`}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[12px] text-neutral-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200 disabled:opacity-50"
+                          >
+                            {isDeleting ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-300" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                            <span>Удалить</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Inline Quick Edit Row */}
+                      {isEditing && (
+                        <div className="mt-3.5 grid grid-cols-1 gap-2.5 border-t border-white/[0.07] pt-3.5 sm:grid-cols-2 lg:grid-cols-5">
+                          <div>
+                            <label className="text-[11px] text-neutral-500">Телефон</label>
+                            <input
+                              type="text"
+                              value={editPhone}
+                              onChange={(e) => setEditPhone(e.target.value)}
+                              placeholder="+7 (999) 123-45-67"
+                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] text-neutral-500">Telegram</label>
+                            <input
+                              type="text"
+                              value={editTelegram}
+                              onChange={(e) => setEditTelegram(e.target.value)}
+                              placeholder="@username"
+                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] text-neutral-500">Рейтинг</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={5}
+                              step={0.1}
+                              value={editRating}
+                              onChange={(e) => setEditRating(e.target.value)}
+                              placeholder="4.8"
+                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] text-neutral-500">Статус сайта</label>
+                            <select
+                              value={editStatus}
+                              onChange={(e) => setEditStatus(e.target.value as SiteStatus)}
+                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12.5px] text-white focus:border-white/30 focus:outline-none"
+                            >
+                              {WEBSITE_STATUS_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value} className="bg-[#0B0B0F]">
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="flex items-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => void handleSaveCompanyEdit(company.id)}
+                              className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white px-3 text-[12.5px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
+                            >
+                              {isSaving ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Check className="h-3.5 w-3.5" />
+                              )}
+                              <span>Сохранить</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <CatalogPagination
+              currentPage={safeCompanyPage}
+              totalItems={filteredCompanies.length}
+              pageSize={PAGE_SIZE}
+              onPageChange={handleCompanyPageChange}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 2: КЕЙСЫ */}
+      {subTab === 'cases' && (
+        <div className="space-y-5">
+          {/* Quick-Add Case Form */}
+          <form onSubmit={handleCreateCase} className="vesper-glass rounded-2xl p-5 space-y-4">
+            <div>
+              <h3 className="font-display text-[15.5px] font-semibold text-white">
+                Добавить новый кейс
+              </h3>
+              <p className="mt-0.5 text-[12.5px] text-neutral-400">
+                Кейс сразу появится в разделе «Кейсы» и сохранится в таблице{' '}
+                <span className="font-mono text-neutral-300">cases</span> в Supabase.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Клиент / проект *</label>
+                <input
+                  type="text"
+                  value={caseClient}
+                  onChange={(e) => setCaseClient(e.target.value)}
+                  placeholder="Клиника ДентаЛюкс"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Город</label>
+                <input
+                  type="text"
+                  value={caseCity}
+                  onChange={(e) => setCaseCity(e.target.value)}
+                  placeholder="Москва"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Ниша</label>
+                <input
+                  type="text"
+                  value={caseNiche}
+                  onChange={(e) => setCaseNiche(e.target.value)}
+                  placeholder="Стоматология, Барбершоп..."
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Ссылка на сайт *</label>
+                <input
+                  type="text"
+                  value={caseUrl}
+                  onChange={(e) => setCaseUrl(e.target.value)}
+                  placeholder="https://client-site.ru"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Формат работы</label>
+                <input
+                  type="text"
+                  value={caseFormat}
+                  onChange={(e) => setCaseFormat(e.target.value)}
+                  placeholder="Лендинг под заявки"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Срок</label>
+                <input
+                  type="text"
+                  value={caseDuration}
+                  onChange={(e) => setCaseDuration(e.target.value)}
+                  placeholder="10 дней"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Чек в ₽</label>
+                <input
+                  type="number"
+                  min={0}
+                  step={5000}
+                  value={caseAmount}
+                  onChange={(e) => setCaseAmount(e.target.value)}
+                  placeholder="120000"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11.5px] text-neutral-400">Результат</label>
+                <input
+                  type="text"
+                  value={caseResult}
+                  onChange={(e) => setCaseResult(e.target.value)}
+                  placeholder="+34 заявки за первый месяц"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {caseFormError && (
+              <p className="text-[12.5px] text-rose-400">{caseFormError}</p>
+            )}
+
+            <button
+              type="submit"
+              disabled={creatingCase}
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+            >
+              {creatingCase ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Публикуем...
+                </>
+              ) : (
+                <>
+                  <Plus className="h-4 w-4" />
+                  Опубликовать кейс
+                </>
+              )}
+            </button>
+          </form>
+
+          {/* Existing Cases List with Hide / Restore */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[13px] font-medium text-neutral-300">
+                Проекты в разделе «Кейсы»{' '}
+                <span className="font-mono text-neutral-500">
+                  ({cases.length - hiddenCasesCount} видимых · {hiddenCasesCount} скрыто)
+                </span>
+              </p>
+            </div>
+
+            {cases.length === 0 ? (
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13px] text-neutral-400">
+                Кейсов пока нет.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {cases.map((item) => {
+                  const isBusy = togglingCaseId === item.id;
+                  const hidden = Boolean(item.isHidden);
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`vesper-glass flex flex-col justify-between gap-3 rounded-2xl px-4 py-3.5 sm:flex-row sm:items-center ${
+                        hidden ? 'opacity-65' : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-display text-[14.5px] font-semibold text-white">
+                            {item.clientName}
+                          </p>
+                          <span
+                            className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium ${
+                              hidden
+                                ? 'border-white/[0.1] bg-white/[0.03] text-neutral-400'
+                                : 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300'
+                            }`}
+                          >
+                            {hidden ? 'Скрыт' : 'Виден'}
+                          </span>
+                          <span className="font-mono text-[12px] font-semibold text-white">
+                            {formatRub(item.checkAmount)}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-neutral-400">
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="h-3 w-3 text-neutral-500" />
+                            {item.city}
+                          </span>
+                          <span className="text-neutral-600">·</span>
+                          <span>{item.nicheLabel}</span>
+                          <span className="text-neutral-600">·</span>
+                          <span>{item.format}</span>
+                          {item.authorUsername && (
+                            <>
+                              <span className="text-neutral-600">·</span>
+                              <span className="font-mono text-neutral-300">
+                                @{item.authorUsername}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {item.liveUrl && (
+                          <a
+                            href={item.liveUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 text-[12px] text-neutral-300 transition-colors hover:border-white/25 hover:text-white"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            <span>Сайт</span>
+                          </a>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleToggleCaseVisibility(item)}
+                          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                            hidden
+                              ? 'border-white/25 bg-white text-black hover:bg-neutral-200'
+                              : 'border-white/[0.1] bg-white/[0.03] text-neutral-300 hover:border-rose-500/35 hover:bg-rose-500/10 hover:text-rose-200'
+                          }`}
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : hidden ? (
+                            <Eye className="h-3.5 w-3.5" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          )}
+                          <span>{hidden ? 'Показать' : 'Скрыть'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 3: УЧАСТНИКИ */}
       {subTab === 'members' && (
         <div className="space-y-3.5">
           {/* Search Input */}
@@ -460,235 +1329,6 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
               })}
             </div>
           )}
-        </div>
-      )}
-
-      {/* SUB-TAB 2: БАЗА КОМПАНИЙ */}
-      {subTab === 'companies' && (
-        <div className="space-y-5">
-          {/* Quick-Add Company Form */}
-          <form
-            onSubmit={handleCreateCompany}
-            className="vesper-glass rounded-2xl p-5 space-y-4"
-          >
-            <div>
-              <h3 className="font-display text-[15.5px] font-semibold text-white">
-                Быстро добавить компанию
-              </h3>
-              <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                Запись сразу попадёт в таблицу <span className="font-mono text-neutral-300">companies</span> в Supabase и появится в поиске и «Волне».
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Название *</label>
-                <input
-                  type="text"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Например: Стоматология ДентаПро"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Город *</label>
-                <input
-                  type="text"
-                  value={newCity}
-                  onChange={(e) => setNewCity(e.target.value)}
-                  placeholder="Москва"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Ниша *</label>
-                <input
-                  type="text"
-                  value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value)}
-                  placeholder="Стоматология, Барбершоп..."
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Телефон</label>
-                <input
-                  type="text"
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  placeholder="+7 (999) 123-45-67"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Telegram</label>
-                <input
-                  type="text"
-                  value={newTelegram}
-                  onChange={(e) => setNewTelegram(e.target.value)}
-                  placeholder="@company_tg"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Статус сайта</label>
-                <select
-                  value={newWebsiteStatus}
-                  onChange={(e) => setNewWebsiteStatus(e.target.value as SiteStatus)}
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] px-3 text-[13px] text-white focus:border-white/30 focus:outline-none"
-                >
-                  {WEBSITE_STATUS_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value} className="bg-[#0B0B0F]">
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {companyFormError && (
-              <p className="text-[12.5px] text-rose-400">{companyFormError}</p>
-            )}
-
-            <button
-              type="submit"
-              disabled={creatingCompany}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
-            >
-              {creatingCompany ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Добавляем...
-                </>
-              ) : (
-                <>
-                  <Plus className="h-4 w-4" />
-                  Добавить в базу
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Latest Companies List + Search + Delete */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[13px] font-medium text-neutral-300">
-                Последние компании в базе ({businesses.length})
-              </p>
-              <div className="relative w-full sm:w-72">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
-                <input
-                  type="text"
-                  value={companyQuery}
-                  onChange={(e) => setCompanyQuery(e.target.value)}
-                  placeholder="Фильтр по названию, городу..."
-                  className="h-9 w-full rounded-xl border border-white/[0.1] bg-black/55 pl-8.5 pr-3 text-[12.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {filteredCompanies.length === 0 ? (
-              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13px] text-neutral-400">
-                Компаний в базе пока нет.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {filteredCompanies.map((company) => {
-                  const statusMeta = STATUS_META[company.status];
-                  const isConfirming = confirmDeleteId === company.id;
-                  const isDeleting = deletingCompanyId === company.id;
-
-                  return (
-                    <div
-                      key={company.id}
-                      className="vesper-glass flex flex-col justify-between gap-3 rounded-2xl px-4 py-3.5 sm:flex-row sm:items-center"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="font-display text-[14.5px] font-semibold text-white">
-                            {company.name}
-                          </p>
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium ${statusMeta.textClass}`}
-                          >
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: statusMeta.dotColor }}
-                            />
-                            {statusMeta.label}
-                          </span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-neutral-400">
-                          <span>{company.city}</span>
-                          <span className="text-neutral-600">·</span>
-                          <span>{company.nicheLabel}</span>
-                          {company.phone && (
-                            <>
-                              <span className="text-neutral-600">·</span>
-                              <span className="font-mono text-neutral-300">
-                                {company.phone}
-                              </span>
-                            </>
-                          )}
-                          {company.telegramHandle && (
-                            <>
-                              <span className="text-neutral-600">·</span>
-                              <span className="inline-flex items-center gap-1 font-mono text-sky-300">
-                                <Send className="h-3 w-3" />@{company.telegramHandle}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {isConfirming ? (
-                          <>
-                            <button
-                              type="button"
-                              disabled={isDeleting}
-                              onClick={() => void handleDeleteCompany(company.id)}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-500/90 px-3 text-[12px] font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
-                            >
-                              {isDeleting ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                'Удалить'
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isDeleting}
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="h-8 rounded-lg border border-white/[0.1] px-2.5 text-[12px] text-neutral-400 hover:text-white"
-                            >
-                              Отмена
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(company.id)}
-                            aria-label={`Удалить ${company.name}`}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[12px] text-neutral-400 transition-colors hover:border-rose-500/35 hover:bg-rose-500/10 hover:text-rose-300"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            <span>Удалить</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </div>
       )}
     </div>

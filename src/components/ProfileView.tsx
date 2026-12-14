@@ -36,6 +36,7 @@ import {
 import {
   AccountRole,
   Business,
+  CaseStudy,
   CustomScript,
   DealRecord,
   DealStage,
@@ -65,8 +66,10 @@ import { VesperProBadge } from './VesperProBadge';
 
 interface ProfileViewProps {
   profile: UserProfile;
+  isAdmin: boolean;
   rankInfo: RankProgress;
   businesses: Business[];
+  allCases: CaseStudy[];
   platformUsers: PlatformUser[];
   favorites: string[];
   deals: Record<string, DealRecord>;
@@ -114,9 +117,32 @@ interface ProfileViewProps {
     category: string;
     phone: string;
     telegram: string;
+    rating?: number;
+    mapUrl?: string;
     websiteStatus: SiteStatus;
   }) => Promise<{ company?: Business; error?: string }>;
+  onAdminUpdateCompany: (
+    companyId: string,
+    patch: {
+      phone?: string;
+      telegram?: string;
+      rating?: number;
+      websiteStatus?: SiteStatus;
+    }
+  ) => Promise<{ error?: string }>;
   onAdminDeleteCompany: (companyId: string) => Promise<{ error?: string }>;
+  onAdminToggleCaseHidden: (caseId: string, hidden: boolean) => Promise<{ error?: string }>;
+  onPublishCase: (params: {
+    clientName: string;
+    city: string;
+    nicheLabel: string;
+    format: string;
+    duration: string;
+    checkAmount: number;
+    resultMetric: string;
+    liveUrl: string;
+    previewFile?: File | null;
+  }) => Promise<{ error?: string }>;
   onSignOut: () => void;
   onNotify: (message: string) => void;
 }
@@ -133,8 +159,10 @@ const MAX_MEDIA_BYTES = 4 * 1024 * 1024;
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
+  isAdmin,
   rankInfo,
   businesses,
+  allCases,
   platformUsers,
   favorites,
   deals,
@@ -152,14 +180,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onUpdateProfile,
   onAdminUpdateUser,
   onAdminCreateCompany,
+  onAdminUpdateCompany,
   onAdminDeleteCompany,
+  onAdminToggleCaseHidden,
+  onPublishCase,
   onSignOut,
   onNotify,
 }) => {
-  const isAdmin =
-    profile.accountRole === 'admin' || profile.username.toLowerCase() === 'ralphnco';
-
   const [activeTab, setActiveTab] = useState<ProfileTab>('deals');
+
+  useEffect(() => {
+    if (!isAdmin && activeTab === 'admin') {
+      setActiveTab('deals');
+    }
+  }, [isAdmin, activeTab]);
   const [dealsViewMode, setDealsViewMode] = useState<'list' | 'kanban'>('kanban');
   const [draggingDealId, setDraggingDealId] = useState<string | null>(null);
 
@@ -1814,15 +1848,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         )}
 
-        {/* 9. АДМИН-ПАНЕЛЬ (ДОСТУПНА ТОЛЬКО ДЛЯ role === 'admin' ИЛИ @ralphnco) */}
+        {/* 9. АДМИН-ПАНЕЛЬ (СТРОГО ПО EMAIL rsekretev@gmail.com ИЛИ profiles.is_admin === true) */}
         {activeTab === 'admin' && isAdmin && (
           <AdminPanelTab
             platformUsers={platformUsers}
             businesses={businesses}
+            cases={allCases}
             activeDealsCount={activeDealsCount}
+            defaultCity={profile.city}
             onAdminUpdateUser={onAdminUpdateUser}
             onAdminCreateCompany={onAdminCreateCompany}
+            onAdminUpdateCompany={onAdminUpdateCompany}
             onAdminDeleteCompany={onAdminDeleteCompany}
+            onAdminToggleCaseHidden={onAdminToggleCaseHidden}
+            onPublishCase={onPublishCase}
             onNotify={onNotify}
           />
         )}

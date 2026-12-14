@@ -9,7 +9,8 @@ export type ActiveTab =
   | 'cases'
   | 'articles'
   | 'chats'
-  | 'profile';
+  | 'profile'
+  | 'admin';
 
 export type ProfileTab =
   | 'deals'
@@ -72,6 +73,7 @@ export interface PlatformUser {
   bannerUrl?: string;
   badges?: string[];
   accountRole?: AccountRole;
+  isAdmin?: boolean;
   isPro?: boolean;
   isVerified?: boolean;
   customBadge?: string;
@@ -144,6 +146,7 @@ export interface CaseStudy {
   completedAt?: string;
   authorUsername: string;
   authorName: string;
+  isHidden?: boolean;
 }
 
 export type ArticleTag = 'Продажи' | 'Дизайн' | 'Разработка' | 'Офферы' | 'Кейсы';
@@ -220,6 +223,7 @@ export interface UserProfile {
   bannerUrl?: string;
   badges?: string[];
   accountRole?: AccountRole;
+  isAdmin?: boolean;
   isPro?: boolean;
   isVerified?: boolean;
   customBadge?: string;

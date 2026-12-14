@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, BookOpen, Globe2, X } from 'lucide-react';
+import { Bell, BookOpen, Globe2, Shield, X } from 'lucide-react';
 import { ActiveTab, NewsItem, UserProfile } from '../types';
 import { VesperLogo } from './VesperLogo';
 
@@ -8,6 +8,7 @@ interface TopBarProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   profile: UserProfile;
+  isAdmin: boolean;
   level: number;
   news: NewsItem[];
   unreadNewsCount: number;
@@ -29,6 +30,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeTab,
   onSelectTab,
   profile,
+  isAdmin,
   level,
   news,
   unreadNewsCount,
@@ -148,6 +150,22 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             </button>
 
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onSelectTab('admin')}
+                aria-label="Админ-панель"
+                title="Админ-панель VesperX"
+                className={`flex h-9 w-9 items-center justify-center rounded-full border transition-all md:hidden ${
+                  activeTab === 'admin'
+                    ? 'border-white bg-white text-black'
+                    : 'border-white/[0.14] bg-white/[0.05] text-white hover:bg-white/[0.12]'
+                }`}
+              >
+                <Shield className="h-4 w-4" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onSelectTab('profile')}
@@ -174,6 +192,22 @@ export const TopBar: React.FC<TopBarProps> = ({
               <span className="max-w-[96px] truncate text-[12.5px] font-medium">{firstName}</span>
               <span className="font-mono text-[11px] text-neutral-400">Ур. {level}</span>
             </button>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onSelectTab('admin')}
+                title="Открыть админ-панель (/admin)"
+                className={`hidden md:inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-all duration-150 active:scale-[0.98] ${
+                  activeTab === 'admin'
+                    ? 'border-white bg-white text-black shadow-[0_2px_10px_rgba(255,255,255,0.14)]'
+                    : 'border-white/[0.14] bg-white/[0.05] text-neutral-100 hover:border-white/[0.26] hover:bg-white/[0.11] hover:text-white'
+                }`}
+              >
+                <Shield className="h-3.5 w-3.5" />
+                <span>Админ</span>
+              </button>
+            )}
           </div>
         </div>
       </header>

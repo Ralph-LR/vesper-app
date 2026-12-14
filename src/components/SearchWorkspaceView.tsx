@@ -36,10 +36,13 @@ import {
   WhatsAppLogo,
 } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
+import { CatalogPagination } from './CatalogPagination';
 import {
   formatPhoneDigitsForLink,
   resolveCompanyTelegramTarget,
 } from '../lib/supabase';
+
+const PAGE_SIZE = 20;
 
 interface SearchWorkspaceViewProps {
   businesses: Business[];
@@ -165,6 +168,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [onlyNoSite, setOnlyNoSite] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string>('');
   const [selectedScriptId, setSelectedScriptId] = useState<string>('outreach-no-site');
   const [messageDraft, setMessageDraft] = useState('');
@@ -173,6 +177,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const [copiedTgPhone, setCopiedTgPhone] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const catalogTopRef = useRef<HTMLDivElement | null>(null);
   const detailPanelRef = useRef<HTMLElement | null>(null);
 
   const scriptOptions = useMemo<QuickScriptOption[]>(() => {
@@ -216,10 +221,22 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     [businesses]
   );
 
+  const totalPages = Math.max(1, Math.ceil(results.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [trimmedQuery, onlyNoSite]);
+
+  const paginatedResults = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return results.slice(start, start + PAGE_SIZE);
+  }, [results, safePage]);
+
   const selectedBusiness = useMemo(() => {
-    if (results.length === 0) return null;
-    return results.find((b) => b.id === selectedId) ?? results[0];
-  }, [results, selectedId]);
+    if (paginatedResults.length === 0) return null;
+    return paginatedResults.find((b) => b.id === selectedId) ?? paginatedResults[0];
+  }, [paginatedResults, selectedId]);
 
   useEffect(() => {
     if (selectedBusiness && selectedBusiness.id !== selectedId) {
@@ -363,6 +380,19 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
         detailPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     } else {
+      detailPanelRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    setCurrentPage(nextPage);
+    setSelectedId('');
+    if (typeof window !== 'undefined') {
+      if (catalogTopRef.current) {
+        catalogTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
       detailPanelRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
@@ -549,6 +579,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       )}
 
       {/* Results Meta Line */}
+      <div ref={catalogTopRef} className="scroll-mt-18" />
       {!isLoading && (!isAtMentionQuery || results.length > 0) && businesses.length > 0 && (
         <div className="mt-7 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3 text-[12.5px] text-neutral-400">
           <span>
@@ -669,6 +700,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             onClick={() => {
               setQuery('');
               setOnlyNoSite(false);
+              setCurrentPage(1);
               setSelectedId('');
             }}
             className="mt-5 rounded-xl bg-white px-4 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
@@ -677,10 +709,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
           </button>
         </div>
       ) : results.length > 0 ? (
+        <>
         <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,55%)_minmax(0,45%)] lg:items-start">
           {/* LEFT COLUMN (55%): Priority Business Cards */}
           <div className="space-y-2.5">
-            {results.map((biz) => {
+            {paginatedResults.map((biz) => {
               const isSelected = selectedBusiness?.id === biz.id;
               const isFav = favorites.includes(biz.id);
               const statusInfo = STATUS_META[biz.status];
@@ -1054,6 +1087,14 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             </aside>
           )}
         </div>
+
+        <CatalogPagination
+          currentPage={safePage}
+          totalItems={results.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={handlePageChange}
+        />
+        </>
       ) : null}
     </div>
   );

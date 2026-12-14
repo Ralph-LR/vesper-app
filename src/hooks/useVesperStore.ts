@@ -23,6 +23,7 @@ import {
   XP_PER_VERIFIED_SITE,
 } from '../utils/vesperHelpers';
 import {
+  ADMIN_EMAIL,
   encodeMessagePayload,
   isSchemaColumnError,
   mapArticleRow,
@@ -69,6 +70,7 @@ const DEFAULT_SUPPORT_MESSAGE: SupportMessage = {
 const SHARED_SCRIPTS_KEY = 'vesperx_community_scripts_v1';
 const SHARED_GROUPS_KEY = 'vesperx_groups_v1';
 const SHARED_PROFILE_OVERRIDES_KEY = 'vesperx_profile_overrides_v1';
+const SHARED_HIDDEN_CASES_KEY = 'vesperx_hidden_cases_v1';
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -166,7 +168,9 @@ function buildFallbackProfileFromAuth(user: User, monthlyGoal = 300000): UserPro
     badges: [],
     isVerified: false,
     customBadge: '',
-    accountRole: rawUser.toLowerCase() === 'ralphnco' ? 'admin' : 'member',
+    accountRole:
+      (user.email ?? '').trim().toLowerCase() === ADMIN_EMAIL ? 'admin' : 'member',
+    isAdmin: (user.email ?? '').trim().toLowerCase() === ADMIN_EMAIL,
     isPro: false,
     joinedLabel: formatJoinedLabel(user.created_at),
     senderRole: String(meta.specialization ?? meta.role ?? 'Веб-дизайнер и разработчик'),
@@ -330,6 +334,9 @@ export function useVesperStore() {
   const [profileOverrides, setProfileOverrides] = useState<Record<string, ProfileLocalOverride>>(
     () => readJsonStorage<Record<string, ProfileLocalOverride>>(SHARED_PROFILE_OVERRIDES_KEY, {})
   );
+  const [hiddenCaseIds, setHiddenCaseIds] = useState<string[]>(() =>
+    readJsonStorage<string[]>(SHARED_HIDDEN_CASES_KEY, [])
+  );
 
   const [workspace, setWorkspace] = useState<LocalWorkspaceState>(createDefaultWorkspace);
 
@@ -407,6 +414,10 @@ export function useVesperStore() {
   useEffect(() => {
     writeJsonStorage(SHARED_PROFILE_OVERRIDES_KEY, profileOverrides);
   }, [profileOverrides]);
+
+  useEffect(() => {
+    writeJsonStorage(SHARED_HIDDEN_CASES_KEY, hiddenCaseIds);
+  }, [hiddenCaseIds]);
 
   // 2. Fetch all cloud tables from Supabase when authenticated
   const refreshCloudData = useCallback(async (activeSession: Session | null) => {
@@ -844,6 +855,7 @@ export function useVesperStore() {
         isVerified: false,
         customBadge: '',
         accountRole: 'member',
+        isAdmin: false,
         isPro: false,
         joinedLabel: '',
         senderRole: '',
@@ -855,6 +867,10 @@ export function useVesperStore() {
     const cloud = profileMap.get(session.user.id);
     const fallback = buildFallbackProfileFromAuth(session.user, workspace.monthlyGoal);
     if (!cloud) return fallback;
+    const isAdminFlag = Boolean(
+      cloud.isAdmin === true ||
+        (session.user.email ?? '').trim().toLowerCase() === ADMIN_EMAIL
+    );
     return {
       id: cloud.id,
       email: session.user.email,
@@ -866,8 +882,8 @@ export function useVesperStore() {
       badges: cloud.badges ?? [],
       isVerified: Boolean(cloud.isVerified ?? cloud.badges?.includes('verified')),
       customBadge: cloud.customBadge ?? '',
-      accountRole:
-        cloud.accountRole ?? (cloud.username.toLowerCase() === 'ralphnco' ? 'admin' : 'member'),
+      accountRole: cloud.accountRole ?? (isAdminFlag ? 'admin' : 'member'),
+      isAdmin: isAdminFlag,
       isPro: Boolean(cloud.isPro),
       joinedLabel: fallback.joinedLabel,
       senderRole: cloud.role || fallback.senderRole,
@@ -878,9 +894,21 @@ export function useVesperStore() {
     };
   }, [session, profileMap, workspace.monthlyGoal]);
 
+  const isAdmin = useMemo(() => {
+    const authEmail = (session?.user?.email ?? '').trim().toLowerCase();
+    return authEmail === ADMIN_EMAIL || Boolean(profile.isAdmin);
+  }, [session?.user?.email, profile.isAdmin]);
+
   const allCases = useMemo<CaseStudy[]>(
-    () => rawCases.map((row) => mapCaseRow(row, profileMap, currentUserId)),
-    [rawCases, profileMap, currentUserId]
+    () =>
+      rawCases.map((row) => {
+        const mapped = mapCaseRow(row, profileMap, currentUserId);
+        return {
+          ...mapped,
+          isHidden: Boolean(mapped.isHidden || hiddenCaseIds.includes(mapped.id)),
+        };
+      }),
+    [rawCases, profileMap, currentUserId, hiddenCaseIds]
   );
 
   const allArticles = useMemo<Article[]>(
@@ -1008,7 +1036,8 @@ export function useVesperStore() {
           city: params.city,
           specialization: params.specialization,
           badges: [],
-          accountRole: cleanUsername.toLowerCase() === 'ralphnco' ? 'admin' : 'member',
+          accountRole:
+            params.email.trim().toLowerCase() === ADMIN_EMAIL ? 'admin' : 'member',
           level: 1,
         });
         if (profileRes.error && data.session) {
@@ -1640,7 +1669,7 @@ export function useVesperStore() {
     [currentUserId, profile, rankInfo.level]
   );
 
-  // Admin action gated to accountRole === 'admin' or @ralphnco
+  // Admin actions strictly gated to ADMIN_EMAIL or profiles.is_admin === true
   const adminUpdateUser = useCallback(
     async (
       targetUserId: string,
@@ -1652,8 +1681,6 @@ export function useVesperStore() {
         customBadge?: string;
       }
     ): Promise<{ error?: string }> => {
-      const isAdmin =
-        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'ralphnco';
       if (!isAdmin) {
         return { error: 'Доступ разрешён только администраторам VesperX.' };
       }
@@ -1699,6 +1726,7 @@ export function useVesperStore() {
             ? {
                 ...row,
                 account_role: nextRole,
+                is_admin: nextRole === 'admin',
                 is_verified: nextIsVerified,
                 is_pro: nextIsPro,
                 custom_badge: nextCustomBadge || null,
@@ -1714,6 +1742,14 @@ export function useVesperStore() {
 
       // Persist resiliently to public.profiles (handles optional columns gracefully)
       const payloads: Record<string, unknown>[] = [
+        {
+          account_role: nextRole,
+          is_admin: nextRole === 'admin',
+          is_verified: nextIsVerified,
+          is_pro: nextIsPro,
+          custom_badge: nextCustomBadge || null,
+          badges: nextBadges,
+        },
         {
           account_role: nextRole,
           is_verified: nextIsVerified,
@@ -1756,7 +1792,7 @@ export function useVesperStore() {
 
       return {};
     },
-    [profile.accountRole, profile.username]
+    [isAdmin]
   );
 
   const adminCreateCompany = useCallback(
@@ -1767,9 +1803,9 @@ export function useVesperStore() {
       phone: string;
       telegram: string;
       websiteStatus: SiteStatus;
+      rating?: number;
+      mapUrl?: string;
     }): Promise<{ company?: Business; error?: string }> => {
-      const isAdmin =
-        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'ralphnco';
       if (!isAdmin) {
         return { error: 'Доступ разрешён только администраторам VesperX.' };
       }
@@ -1780,6 +1816,11 @@ export function useVesperStore() {
       const phone = params.phone.trim();
       const telegram = params.telegram.trim().replace(/^@+/, '');
       const status = params.websiteStatus;
+      const ratingNum =
+        typeof params.rating === 'number' && Number.isFinite(params.rating)
+          ? Math.max(0, Math.min(5, Math.round(params.rating * 10) / 10))
+          : 4.8;
+      const mapUrl = safeHref(params.mapUrl ?? '') ?? null;
 
       if (!name) {
         return { error: 'Укажите название компании.' };
@@ -1808,6 +1849,8 @@ export function useVesperStore() {
           category,
           phone: phone || null,
           telegram: telegram || null,
+          rating: ratingNum,
+          map_url: mapUrl,
           website_status: status,
           sources: ['yandex'],
           growth_point: growthPoint,
@@ -1820,6 +1863,7 @@ export function useVesperStore() {
           category,
           phone: phone || null,
           telegram: telegram || null,
+          rating: ratingNum,
           website_status: status,
           sources: ['yandex'],
         },
@@ -1829,6 +1873,7 @@ export function useVesperStore() {
           niche_label: category,
           phone: phone || null,
           telegram_handle: telegram || null,
+          rating: ratingNum,
           status,
         },
         {
@@ -1865,13 +1910,93 @@ export function useVesperStore() {
 
       return { error: lastErr };
     },
-    [profile.accountRole, profile.username]
+    [isAdmin]
+  );
+
+  const adminUpdateCompany = useCallback(
+    async (
+      companyId: string,
+      patch: {
+        phone?: string;
+        telegram?: string;
+        rating?: number;
+        websiteStatus?: SiteStatus;
+      }
+    ): Promise<{ error?: string }> => {
+      if (!isAdmin) {
+        return { error: 'Доступ разрешён только администраторам VesperX.' };
+      }
+
+      const cleanPhone = patch.phone !== undefined ? patch.phone.trim() : undefined;
+      const cleanTelegram =
+        patch.telegram !== undefined
+          ? patch.telegram
+              .trim()
+              .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '')
+              .replace(/^@+/, '')
+              .split(/[/?#]/)[0]
+              .trim()
+          : undefined;
+      const cleanRating =
+        patch.rating !== undefined && Number.isFinite(patch.rating)
+          ? Math.max(0, Math.min(5, Math.round(patch.rating * 10) / 10))
+          : undefined;
+      const nextStatus = patch.websiteStatus;
+
+      const payloads: Record<string, unknown>[] = [
+        {
+          ...(cleanPhone !== undefined ? { phone: cleanPhone || null } : {}),
+          ...(cleanTelegram !== undefined ? { telegram: cleanTelegram || null } : {}),
+          ...(cleanRating !== undefined ? { rating: cleanRating } : {}),
+          ...(nextStatus !== undefined ? { website_status: nextStatus } : {}),
+        },
+        {
+          ...(cleanPhone !== undefined ? { phone: cleanPhone || null } : {}),
+          ...(cleanTelegram !== undefined ? { telegram_handle: cleanTelegram || null } : {}),
+          ...(cleanRating !== undefined ? { rating: cleanRating } : {}),
+          ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+        },
+      ];
+
+      let lastErr = 'Не удалось обновить компанию.';
+      for (const payload of payloads) {
+        const { data, error } = await supabase
+          .from('companies')
+          .update(payload)
+          .eq('id', companyId)
+          .select('*')
+          .maybeSingle();
+
+        if (!error) {
+          setCompanies((prev) =>
+            prev.map((c) => {
+              if (c.id !== companyId) return c;
+              if (data) return mapCompanyRow(data as Record<string, unknown>);
+              return {
+                ...c,
+                ...(cleanPhone !== undefined ? { phone: cleanPhone } : {}),
+                ...(cleanTelegram !== undefined ? { telegramHandle: cleanTelegram } : {}),
+                ...(cleanRating !== undefined ? { rating: cleanRating } : {}),
+                ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+              };
+            })
+          );
+          return {};
+        }
+
+        lastErr = error.message;
+        if (!isSchemaColumnError(error)) {
+          return { error: error.message };
+        }
+      }
+
+      return { error: lastErr };
+    },
+    [isAdmin]
   );
 
   const adminDeleteCompany = useCallback(
     async (companyId: string): Promise<{ error?: string }> => {
-      const isAdmin =
-        profile.accountRole === 'admin' || profile.username.toLowerCase() === 'ralphnco';
       if (!isAdmin) {
         return { error: 'Доступ разрешён только администраторам VesperX.' };
       }
@@ -1888,7 +2013,38 @@ export function useVesperStore() {
       setCompanies((prev) => prev.filter((c) => c.id !== companyId));
       return {};
     },
-    [profile.accountRole, profile.username]
+    [isAdmin]
+  );
+
+  const adminToggleCaseHidden = useCallback(
+    async (caseId: string, hidden: boolean): Promise<{ error?: string }> => {
+      if (!isAdmin) {
+        return { error: 'Доступ разрешён только администраторам VesperX.' };
+      }
+
+      setHiddenCaseIds((prev) =>
+        hidden
+          ? Array.from(new Set([...prev, caseId]))
+          : prev.filter((id) => id !== caseId)
+      );
+
+      setRawCases((prev) =>
+        prev.map((row) =>
+          String(row.id) === caseId ? { ...row, is_hidden: hidden } : row
+        )
+      );
+
+      const { error } = await supabase
+        .from('cases')
+        .update({ is_hidden: hidden })
+        .eq('id', caseId);
+
+      if (error && !isSchemaColumnError(error)) {
+        return { error: error.message };
+      }
+      return {};
+    },
+    [isAdmin]
   );
 
   // 6. Local workspace actions (favorites, CRM deals, custom scripts, AI support, pins)
@@ -2212,6 +2368,7 @@ export function useVesperStore() {
     proCeremonyTargetName,
     dismissProCeremony,
     profile,
+    isAdmin,
     companies,
     companiesError,
     refreshingCompanies,
@@ -2245,7 +2402,9 @@ export function useVesperStore() {
     updateProfile,
     adminUpdateUser,
     adminCreateCompany,
+    adminUpdateCompany,
     adminDeleteCompany,
+    adminToggleCaseHidden,
     toggleFavorite,
     addFavorite,
     upsertDealFromBusiness,

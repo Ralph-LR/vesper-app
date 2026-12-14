@@ -21,6 +21,7 @@ import { VesperXProCeremony, VesperXSplash } from './components/VesperXSplash';
 import { VesperLogo } from './components/VesperLogo';
 import { WelcomeModal } from './components/WelcomeModal';
 import { FounderCardModal } from './components/FounderCardModal';
+import { AdminPanelTab } from './components/AdminPanelTab';
 
 const WELCOME_SEEN_KEY = 'vesperx_welcome_seen';
 
@@ -31,7 +32,12 @@ interface ToastItem {
 
 export default function App() {
   const store = useVesperStore();
-  const [activeTab, setActiveTab] = useState<ActiveTab>('search');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      return 'admin';
+    }
+    return 'search';
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [chatTarget, setChatTarget] = useState<ChatTarget>({ type: 'support' });
   const [chatInitialDraft, setChatInitialDraft] = useState<string>('');
@@ -39,6 +45,43 @@ export default function App() {
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const [founderCardOpen, setFounderCardOpen] = useState(false);
+
+  // Strict /admin route guard: non-admins or unauthenticated visitors are redirected immediately to /
+  useEffect(() => {
+    if (store.authLoading || typeof window === 'undefined') return;
+    if (store.session && store.dataLoading && !store.isAdmin) return;
+    const isAdminPath = window.location.pathname.startsWith('/admin');
+    if (!store.session || !store.isAdmin) {
+      if (isAdminPath) {
+        window.history.replaceState(null, '', '/');
+      }
+      if (activeTab === 'admin') {
+        setActiveTab('search');
+      }
+    } else if (isAdminPath && activeTab !== 'admin') {
+      setActiveTab('admin');
+    }
+  }, [store.authLoading, store.dataLoading, store.session, store.isAdmin, activeTab]);
+
+  // Keep /admin URL synced with browser Back/Forward navigation
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const isAdminPath = window.location.pathname.startsWith('/admin');
+      if (isAdminPath) {
+        if (store.session && store.isAdmin) {
+          setActiveTab('admin');
+        } else {
+          window.history.replaceState(null, '', '/');
+          setActiveTab('search');
+        }
+      } else {
+        setActiveTab((prev) => (prev === 'admin' ? 'search' : prev));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [store.session, store.isAdmin]);
 
   // Show Welcome Modal automatically on first login once splash finishes
   useEffect(() => {
@@ -77,10 +120,29 @@ export default function App() {
     [store.readNewsIds]
   );
 
-  const handleSelectTab = useCallback((tab: ActiveTab) => {
-    setActiveTab(tab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleSelectTab = useCallback(
+    (tab: ActiveTab) => {
+      if (tab === 'admin' && !store.isAdmin) {
+        if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+          window.history.replaceState(null, '', '/');
+        }
+        setActiveTab('search');
+        return;
+      }
+
+      if (typeof window !== 'undefined') {
+        if (tab === 'admin' && !window.location.pathname.startsWith('/admin')) {
+          window.history.pushState(null, '', '/admin');
+        } else if (tab !== 'admin' && window.location.pathname.startsWith('/admin')) {
+          window.history.pushState(null, '', '/');
+        }
+      }
+
+      setActiveTab(tab);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [store.isAdmin]
+  );
 
   const handleAddToDeals = useCallback(
     (business: Business, note?: string) => {
@@ -147,6 +209,9 @@ export default function App() {
 
   const handleSignOut = useCallback(async () => {
     await store.signOut();
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      window.history.replaceState(null, '', '/');
+    }
     setActiveTab('search');
     setProfileModalUsername(null);
   }, [store]);
@@ -171,15 +236,25 @@ export default function App() {
     );
   }, [profileModalUsername, store.platformUsers]);
 
+  const visibleCases = useMemo(
+    () => store.allCases.filter((c) => !c.isHidden),
+    [store.allCases]
+  );
+
+  const activeDealsCount = useMemo(
+    () => Object.values(store.deals).filter((d) => d.stage !== 'completed').length,
+    [store.deals]
+  );
+
   const modalUserCases = useMemo(() => {
     if (!activeModalUser) return [];
     const target = activeModalUser.username.toLowerCase();
-    return store.allCases.filter(
+    return visibleCases.filter(
       (c) =>
         c.authorId === activeModalUser.id ||
         c.authorUsername?.toLowerCase() === target
     );
-  }, [activeModalUser, store.allCases]);
+  }, [activeModalUser, visibleCases]);
 
   const modalUserArticles = useMemo(() => {
     if (!activeModalUser) return [];
@@ -278,6 +353,7 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         profile={store.profile}
+        isAdmin={store.isAdmin}
         level={store.rankInfo.level}
         news={VESPER_NEWS}
         unreadNewsCount={unreadNewsCount}
@@ -348,7 +424,7 @@ export default function App() {
 
             {activeTab === 'cases' && (
               <CasesView
-                cases={store.allCases}
+                cases={visibleCases}
                 defaultCity={store.profile.city}
                 onPublishCase={store.publishCase}
                 onOpenUserProfile={handleOpenUserProfile}
@@ -389,8 +465,10 @@ export default function App() {
             {activeTab === 'profile' && (
               <ProfileView
                 profile={store.profile}
+                isAdmin={store.isAdmin}
                 rankInfo={store.rankInfo}
                 businesses={store.companies}
+                allCases={store.allCases}
                 platformUsers={store.platformUsers}
                 favorites={store.favorites}
                 deals={store.deals}
@@ -408,10 +486,32 @@ export default function App() {
                 onUpdateProfile={store.updateProfile}
                 onAdminUpdateUser={store.adminUpdateUser}
                 onAdminCreateCompany={store.adminCreateCompany}
+                onAdminUpdateCompany={store.adminUpdateCompany}
                 onAdminDeleteCompany={store.adminDeleteCompany}
+                onAdminToggleCaseHidden={store.adminToggleCaseHidden}
+                onPublishCase={store.publishCase}
                 onSignOut={() => void handleSignOut()}
                 onNotify={notify}
               />
+            )}
+
+            {activeTab === 'admin' && store.isAdmin && (
+              <section className="mx-auto max-w-[1200px] px-4 pb-24 pt-6 sm:px-6 md:pb-16 lg:px-8">
+                <AdminPanelTab
+                  platformUsers={store.platformUsers}
+                  businesses={store.companies}
+                  cases={store.allCases}
+                  activeDealsCount={activeDealsCount}
+                  defaultCity={store.profile.city}
+                  onAdminUpdateUser={store.adminUpdateUser}
+                  onAdminCreateCompany={store.adminCreateCompany}
+                  onAdminUpdateCompany={store.adminUpdateCompany}
+                  onAdminDeleteCompany={store.adminDeleteCompany}
+                  onAdminToggleCaseHidden={store.adminToggleCaseHidden}
+                  onPublishCase={store.publishCase}
+                  onNotify={notify}
+                />
+              </section>
             )}
           </motion.div>
         </AnimatePresence>
