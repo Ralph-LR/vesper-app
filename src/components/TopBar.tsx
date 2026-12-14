@@ -72,7 +72,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={onOpenFounderCard}
-              title="Визитка основателя VesperX"
+              title="Визитка Ralph — основателя VesperX"
               className="group flex shrink-0 items-center gap-2.5 focus:outline-none active:scale-[0.98]"
             >
               <VesperLogo

@@ -122,7 +122,7 @@ export const Footer: React.FC<FooterProps> = ({
               onClick={onOpenFounderCard}
               className="text-neutral-400 underline underline-offset-2 transition-colors hover:text-white"
             >
-              Founder
+              Создано Ralph
             </button>
           </div>
 

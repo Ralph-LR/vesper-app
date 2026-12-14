@@ -181,7 +181,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[12.5px] font-medium text-neutral-400 transition-colors hover:text-white"
                 >
-                  <span>Связаться с основателем (@ralphnco)</span>
+                  <span>Создано Ralph · Telegram (@ralphnco)</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
               </div>

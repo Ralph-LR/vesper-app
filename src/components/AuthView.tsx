@@ -662,7 +662,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
       {/* Quiet Legal Footer Strip */}
       <footer className="relative z-10 mx-auto flex w-full max-w-[1320px] flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-4 text-[12px] text-neutral-500 sm:px-8">
-        <span>© 2026 VesperX · Early Access</span>
+        <span>© 2026 VesperX · Early Access · Создано Ralph</span>
         <div className="flex flex-wrap items-center gap-4">
           <button
             type="button"

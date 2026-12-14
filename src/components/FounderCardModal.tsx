@@ -63,7 +63,7 @@ export const FounderCardModal: React.FC<FounderCardModalProps> = ({ open, onClos
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Визитка основателя VesperX"
+          aria-label="Визитка основателя VesperX — Ralph"
           className="fixed inset-0 z-[145] flex items-center justify-center p-4 sm:p-6"
         >
           {/* Deep blurred backdrop */}
@@ -154,7 +154,7 @@ export const FounderCardModal: React.FC<FounderCardModalProps> = ({ open, onClos
                   {/* Center Focal Block */}
                   <div className="my-auto py-2 text-center">
                     <h2 className="font-display text-[21px] font-bold tracking-[0.14em] text-white sm:text-[24px]">
-                      ROMAN SEKRETEV
+                      RALPH
                     </h2>
                     <p className="mt-1.5 font-display text-[13.5px] font-semibold italic tracking-[0.02em] text-neutral-200 sm:text-[14.5px]">
                       I&apos;m CEO, bitch.

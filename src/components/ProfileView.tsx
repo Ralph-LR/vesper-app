@@ -1861,7 +1861,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         )}
 
-        {/* 9. АДМИН-ПАНЕЛЬ (СТРОГО ПО EMAIL rsekretev@gmail.com ИЛИ profiles.is_admin === true) */}
+        {/* 9. АДМИН-ПАНЕЛЬ (СТРОГО ДЛЯ АДМИНИСТРАТОРОВ) */}
         {activeTab === 'admin' && isAdmin && (
           <AdminPanelTab
             platformUsers={platformUsers}
