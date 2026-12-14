@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { ActiveTab, Business, PlatformUser } from './types';
@@ -19,6 +19,10 @@ import { Footer } from './components/Footer';
 import { LegalDocType, LegalModal } from './components/LegalModal';
 import { VesperXProCeremony, VesperXSplash } from './components/VesperXSplash';
 import { VesperLogo } from './components/VesperLogo';
+import { WelcomeModal } from './components/WelcomeModal';
+import { FounderCardModal } from './components/FounderCardModal';
+
+const WELCOME_SEEN_KEY = 'vesperx_welcome_seen';
 
 interface ToastItem {
   id: number;
@@ -33,6 +37,32 @@ export default function App() {
   const [chatInitialDraft, setChatInitialDraft] = useState<string>('');
   const [profileModalUsername, setProfileModalUsername] = useState<string | null>(null);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const [founderCardOpen, setFounderCardOpen] = useState(false);
+
+  // Show Welcome Modal automatically on first login once splash finishes
+  useEffect(() => {
+    if (store.authLoading || !store.session || store.showLoginSplash) return;
+    if (typeof window === 'undefined') return;
+    try {
+      if (window.localStorage.getItem(WELCOME_SEEN_KEY) !== 'true') {
+        setWelcomeOpen(true);
+      }
+    } catch {
+      // ignore storage access errors
+    }
+  }, [store.authLoading, store.session, store.showLoginSplash]);
+
+  const handleCloseWelcome = useCallback(() => {
+    setWelcomeOpen(false);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(WELCOME_SEEN_KEY, 'true');
+      } catch {
+        // ignore storage access errors
+      }
+    }
+  }, []);
 
   const notify = useCallback((message: string) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -252,16 +282,18 @@ export default function App() {
         news={VESPER_NEWS}
         unreadNewsCount={unreadNewsCount}
         onMarkNewsRead={store.markAllNewsRead}
+        onOpenWelcome={() => setWelcomeOpen(true)}
+        onOpenFounderCard={() => setFounderCardOpen(true)}
       />
 
       <main className="relative z-10 flex-1">
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
           >
             {activeTab === 'search' && (
               <SearchWorkspaceView
@@ -389,6 +421,7 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         onOpenLegal={(doc) => setLegalDoc(doc)}
+        onOpenFounderCard={() => setFounderCardOpen(true)}
       />
 
       <MobileTabBar activeTab={activeTab} onSelectTab={handleSelectTab} />
@@ -410,6 +443,18 @@ export default function App() {
       />
 
       <LegalModal docType={legalDoc} onClose={() => setLegalDoc(null)} />
+
+      <WelcomeModal
+        open={welcomeOpen}
+        userName={store.profile.name}
+        companiesCount={store.companies.length}
+        onClose={handleCloseWelcome}
+      />
+
+      <FounderCardModal
+        open={founderCardOpen}
+        onClose={() => setFounderCardOpen(false)}
+      />
 
       {/* Monochrome Apple Dark Glass Toast Stack */}
       <div

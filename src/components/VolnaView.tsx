@@ -37,7 +37,10 @@ import {
   TelegramLogo,
   WhatsAppLogo,
 } from './BrandIcons';
-import { resolveCompanyTelegramTarget } from '../lib/supabase';
+import {
+  formatPhoneDigitsForLink,
+  resolveCompanyTelegramTarget,
+} from '../lib/supabase';
 
 interface VolnaViewProps {
   businesses: Business[];
@@ -292,6 +295,14 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
   const currentTelegramTarget = current
     ? resolveCompanyTelegramTarget(current)
     : { kind: 'none' as const };
+  const currentTelegramCopyPhone = useMemo(() => {
+    if (!current) return '';
+    if (currentTelegramTarget.formattedPhone) return currentTelegramTarget.formattedPhone;
+    const digits =
+      formatPhoneDigitsForLink(current.phone) ||
+      formatPhoneDigitsForLink(current.whatsappPhone);
+    return digits ? `+${digits}` : '';
+  }, [current, currentTelegramTarget.formattedPhone]);
 
   return (
     <div className="relative flex min-h-[calc(100vh-140px)] flex-col items-center justify-between overflow-hidden px-4 pb-24 pt-6 sm:px-6 md:pb-10">
@@ -649,13 +660,16 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                     <WhatsAppLogo className="h-4 w-4 text-[#25D366]" />
                     WhatsApp
                   </button>
-                  {currentTelegramTarget.kind === 'phone' &&
-                  currentTelegramTarget.formattedPhone ? (
+                  {currentTelegramCopyPhone ? (
                     <div className="flex h-10.5 min-w-0 items-stretch overflow-hidden rounded-xl border border-white/[0.1] bg-white/[0.05] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2]">
                       <button
                         type="button"
                         onClick={() => handleQuickSend('telegram')}
-                        title={`Открыть Telegram (${currentTelegramTarget.formattedPhone})`}
+                        title={
+                          currentTelegramTarget.kind === 'username'
+                            ? `Открыть Telegram @${currentTelegramTarget.username}`
+                            : `Открыть Telegram (${currentTelegramCopyPhone})`
+                        }
                         className="inline-flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.1] active:scale-[0.98] whitespace-nowrap"
                       >
                         <TelegramLogo className="h-4 w-4 shrink-0 text-[#29A9EB]" />
@@ -663,10 +677,8 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          handleCopyTelegramPhone(currentTelegramTarget.formattedPhone!)
-                        }
-                        title={`Скопировать ${currentTelegramTarget.formattedPhone} для поиска в Telegram`}
+                        onClick={() => handleCopyTelegramPhone(currentTelegramCopyPhone)}
+                        title={`Скопировать ${currentTelegramCopyPhone} для поиска в Telegram`}
                         aria-label="Скопировать номер телефона для Telegram"
                         className="inline-flex h-full w-8.5 shrink-0 items-center justify-center border-l border-white/[0.1] text-neutral-400 transition-colors hover:bg-white/[0.1] hover:text-white active:scale-[0.96]"
                       >

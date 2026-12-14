@@ -36,7 +36,10 @@ import {
   WhatsAppLogo,
 } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
-import { resolveCompanyTelegramTarget } from '../lib/supabase';
+import {
+  formatPhoneDigitsForLink,
+  resolveCompanyTelegramTarget,
+} from '../lib/supabase';
 
 interface SearchWorkspaceViewProps {
   businesses: Business[];
@@ -170,6 +173,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const [copiedTgPhone, setCopiedTgPhone] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const detailPanelRef = useRef<HTMLElement | null>(null);
 
   const scriptOptions = useMemo<QuickScriptOption[]>(() => {
     const team = LIBRARY_SCRIPTS.filter((s) => s.category === 'outreach').map((s) => ({
@@ -351,10 +355,30 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     onNotify(`«${selectedBusiness.name}» добавлена в сделки`);
   };
 
+  const handleSelectCompany = (bizId: string) => {
+    setSelectedId(bizId);
+    if (typeof window === 'undefined') return;
+    if (window.innerWidth < 1024) {
+      window.requestAnimationFrame(() => {
+        detailPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    } else {
+      detailPanelRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const activeDeal = selectedBusiness ? deals[selectedBusiness.id] : undefined;
   const selectedTelegramTarget = selectedBusiness
     ? resolveCompanyTelegramTarget(selectedBusiness)
     : { kind: 'none' as const };
+  const selectedTelegramCopyPhone = useMemo(() => {
+    if (!selectedBusiness) return '';
+    if (selectedTelegramTarget.formattedPhone) return selectedTelegramTarget.formattedPhone;
+    const digits =
+      formatPhoneDigitsForLink(selectedBusiness.phone) ||
+      formatPhoneDigitsForLink(selectedBusiness.whatsappPhone);
+    return digits ? `+${digits}` : '';
+  }, [selectedBusiness, selectedTelegramTarget.formattedPhone]);
   const totalMatches = results.length + matchedUsers.length;
 
   return (
@@ -665,7 +689,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               return (
                 <article
                   key={biz.id}
-                  onClick={() => setSelectedId(biz.id)}
+                  onClick={() => handleSelectCompany(biz.id)}
                   className={`group vesper-glass vesper-glass-hover cursor-pointer rounded-2xl px-4.5 py-4 active:scale-[0.99] ${
                     isSelected
                       ? '!border-white/[0.22] !bg-white/[0.06] !shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16),0_22px_50px_-24px_rgba(0,0,0,0.92)]'
@@ -756,7 +780,10 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
           {/* RIGHT COLUMN (45%, Sticky): Clean Quick Actions Panel (Zero AI Clutter) */}
           {selectedBusiness && (
-            <aside className="vesper-glass rounded-3xl p-5 sm:p-6 lg:sticky lg:top-20">
+            <aside
+              ref={detailPanelRef}
+              className="vesper-glass scroll-mt-18 rounded-3xl p-5 sm:p-6 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto"
+            >
               {/* Header */}
               <div className="border-b border-white/[0.06] pb-4">
                 <div className="flex min-w-0 items-start gap-3.5">
@@ -937,13 +964,16 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     <span>WhatsApp</span>
                   </button>
 
-                  {selectedTelegramTarget.kind === 'phone' &&
-                  selectedTelegramTarget.formattedPhone ? (
+                  {selectedTelegramCopyPhone ? (
                     <div className="flex h-11 min-w-0 items-stretch overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.04] transition-all hover:border-white/[0.18]">
                       <button
                         type="button"
                         onClick={() => handleOpenMessenger('telegram')}
-                        title={`Открыть Telegram (${selectedTelegramTarget.formattedPhone})`}
+                        title={
+                          selectedTelegramTarget.kind === 'username'
+                            ? `Открыть Telegram @${selectedTelegramTarget.username}`
+                            : `Открыть Telegram (${selectedTelegramCopyPhone})`
+                        }
                         className="inline-flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.09] active:scale-[0.98] whitespace-nowrap"
                       >
                         <TelegramLogo className="h-4 w-4 shrink-0 text-[#29A9EB]" />
@@ -951,10 +981,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          handleCopyTelegramPhone(selectedTelegramTarget.formattedPhone!)
-                        }
-                        title={`Скопировать ${selectedTelegramTarget.formattedPhone} для поиска в Telegram`}
+                        onClick={() => handleCopyTelegramPhone(selectedTelegramCopyPhone)}
+                        title={`Скопировать ${selectedTelegramCopyPhone} для поиска в Telegram`}
                         aria-label="Скопировать номер телефона для Telegram"
                         className="inline-flex h-full w-8.5 shrink-0 items-center justify-center border-l border-white/[0.08] text-neutral-400 transition-colors hover:bg-white/[0.09] hover:text-white active:scale-[0.96]"
                       >

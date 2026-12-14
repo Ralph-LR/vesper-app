@@ -9,6 +9,7 @@ interface FooterProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   onOpenLegal: (doc: LegalDocType) => void;
+  onOpenFounderCard: () => void;
 }
 
 const FOOTER_NAV: { id: ActiveTab; label: string }[] = [
@@ -40,6 +41,7 @@ export const Footer: React.FC<FooterProps> = ({
   activeTab,
   onSelectTab,
   onOpenLegal,
+  onOpenFounderCard,
 }) => {
   return (
     <footer className="relative z-10 mt-10 border-t border-white/[0.06] bg-black/78 pb-20 backdrop-blur-2xl md:pb-0">
@@ -114,6 +116,13 @@ export const Footer: React.FC<FooterProps> = ({
               className="text-neutral-400 underline underline-offset-2 transition-colors hover:text-white"
             >
               Пользовательское соглашение
+            </button>
+            <button
+              type="button"
+              onClick={onOpenFounderCard}
+              className="text-neutral-400 underline underline-offset-2 transition-colors hover:text-white"
+            >
+              Founder
             </button>
           </div>
 

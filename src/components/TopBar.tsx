@@ -12,6 +12,8 @@ interface TopBarProps {
   news: NewsItem[];
   unreadNewsCount: number;
   onMarkNewsRead: (ids: string[]) => void;
+  onOpenWelcome: () => void;
+  onOpenFounderCard: () => void;
 }
 
 const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
@@ -31,6 +33,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   news,
   unreadNewsCount,
   onMarkNewsRead,
+  onOpenWelcome,
+  onOpenFounderCard,
 }) => {
   const [updatesOpen, setUpdatesOpen] = useState(false);
 
@@ -61,23 +65,31 @@ export const TopBar: React.FC<TopBarProps> = ({
     <>
       <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#050507]/85 backdrop-blur-2xl">
         <div className="mx-auto flex h-14 max-w-[1360px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-          {/* Left: VesperX Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => onSelectTab('search')}
-            className="group flex shrink-0 items-center gap-2.5 focus:outline-none active:scale-[0.98]"
-          >
-            <VesperLogo
-              size="sm"
-              className="transition-colors duration-150 group-hover:bg-white/[0.12]"
-            />
-            <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
-              Vesper<span className="text-neutral-300">X</span>
-            </span>
-            <span className="hidden rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-wider text-neutral-400 sm:inline-block">
+          {/* Left: VesperX Brand Wordmark (Founder Card) + Early Access Badge (Welcome Modal) */}
+          <div className="flex shrink-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenFounderCard}
+              title="Визитка основателя VesperX"
+              className="group flex shrink-0 items-center gap-2.5 focus:outline-none active:scale-[0.98]"
+            >
+              <VesperLogo
+                size="sm"
+                className="transition-colors duration-150 group-hover:bg-white/[0.12]"
+              />
+              <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
+                Vesper<span className="text-neutral-300">X</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenWelcome}
+              title="О платформе VesperX • Быстрый старт"
+              className="hidden cursor-pointer rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-wider text-neutral-400 transition-colors hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white active:scale-[0.97] sm:inline-block"
+            >
               Early Access
-            </span>
-          </button>
+            </button>
+          </div>
 
           {/* Center: 6 Clean Desktop Navigation Items */}
           <nav aria-label="Основная навигация" className="hidden items-center gap-1 md:flex">
