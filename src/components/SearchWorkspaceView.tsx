@@ -730,7 +730,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   }`}
                 >
                   <div className="flex items-start gap-3.5">
-                    <CompanyLogo monogram={biz.monogram} name={biz.name} size="sm" />
+                    <CompanyLogo
+                      logoUrl={biz.logoUrl}
+                      websiteUrl={biz.currentUrl}
+                      niche={biz.niche}
+                      nicheLabel={biz.nicheLabel}
+                      monogram={biz.monogram}
+                      name={biz.name}
+                      size="sm"
+                    />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
@@ -821,6 +829,10 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               <div className="border-b border-white/[0.06] pb-4">
                 <div className="flex min-w-0 items-start gap-3.5">
                   <CompanyLogo
+                    logoUrl={selectedBusiness.logoUrl}
+                    websiteUrl={selectedBusiness.currentUrl}
+                    niche={selectedBusiness.niche}
+                    nicheLabel={selectedBusiness.nicheLabel}
                     monogram={selectedBusiness.monogram}
                     name={selectedBusiness.name}
                     size="md"

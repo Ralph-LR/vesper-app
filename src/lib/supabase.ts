@@ -84,6 +84,21 @@ export function safeHref(raw?: string | null): string | undefined {
   }
 }
 
+export function extractCleanDomain(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(normalized);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '').trim();
+    if (!host || !host.includes('.')) return null;
+    return host;
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeTelegramUrl(raw?: unknown): string | undefined {
   if (raw === null || raw === undefined) return undefined;
   const trimmed = String(raw).trim();
@@ -489,11 +504,21 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
 
   const ratingNum = Number(row.rating ?? 0);
   const reviewCountNum = Number(row.reviews_count ?? row.review_count ?? 0);
+  const logoUrl = safeMediaUrl(
+    row.logo_url
+      ? String(row.logo_url)
+      : row.image_url
+        ? String(row.image_url)
+        : row.avatar_url
+          ? String(row.avatar_url)
+          : undefined
+  );
 
   return {
     id,
     name,
     monogram: String(row.monogram ?? deriveMonogram(name)),
+    logoUrl,
     logoGradient: 'from-neutral-800 to-neutral-900',
     niche: String(row.niche ?? nicheLabel.toLowerCase()),
     nicheLabel,

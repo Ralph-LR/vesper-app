@@ -1805,6 +1805,7 @@ export function useVesperStore() {
       websiteStatus: SiteStatus;
       rating?: number;
       mapUrl?: string;
+      logoUrl?: string;
     }): Promise<{ company?: Business; error?: string }> => {
       if (!isAdmin) {
         return { error: 'Доступ разрешён только администраторам VesperX.' };
@@ -1821,6 +1822,7 @@ export function useVesperStore() {
           ? Math.max(0, Math.min(5, Math.round(params.rating * 10) / 10))
           : 4.8;
       const mapUrl = safeHref(params.mapUrl ?? '') ?? null;
+      const logoUrl = safeMediaUrl(params.logoUrl ?? '') ?? null;
 
       if (!name) {
         return { error: 'Укажите название компании.' };
@@ -1851,11 +1853,24 @@ export function useVesperStore() {
           telegram: telegram || null,
           rating: ratingNum,
           map_url: mapUrl,
+          logo_url: logoUrl,
           website_status: status,
           sources: ['yandex'],
           growth_point: growthPoint,
           solution_pitch: solutionPitch,
           estimated_check: '65 000 ₽',
+        },
+        {
+          name,
+          city,
+          category,
+          phone: phone || null,
+          telegram: telegram || null,
+          rating: ratingNum,
+          map_url: mapUrl,
+          image_url: logoUrl,
+          website_status: status,
+          sources: ['yandex'],
         },
         {
           name,
@@ -1894,10 +1909,14 @@ export function useVesperStore() {
 
         if (!error && data) {
           const mapped = mapCompanyRow(data as Record<string, unknown>);
+          const enriched: Business = {
+            ...mapped,
+            logoUrl: mapped.logoUrl ?? logoUrl ?? undefined,
+          };
           setCompanies((prev) =>
-            prev.some((c) => c.id === mapped.id) ? prev : [mapped, ...prev]
+            prev.some((c) => c.id === enriched.id) ? prev : [enriched, ...prev]
           );
-          return { company: mapped };
+          return { company: enriched };
         }
 
         if (error) {
@@ -1921,6 +1940,7 @@ export function useVesperStore() {
         telegram?: string;
         rating?: number;
         websiteStatus?: SiteStatus;
+        logoUrl?: string;
       }
     ): Promise<{ error?: string }> => {
       if (!isAdmin) {
@@ -1942,8 +1962,26 @@ export function useVesperStore() {
           ? Math.max(0, Math.min(5, Math.round(patch.rating * 10) / 10))
           : undefined;
       const nextStatus = patch.websiteStatus;
+      const hasLogoPatch = patch.logoUrl !== undefined;
+      const cleanLogoUrl = hasLogoPatch
+        ? (safeMediaUrl(patch.logoUrl ?? '') ?? null)
+        : undefined;
 
       const payloads: Record<string, unknown>[] = [
+        {
+          ...(cleanPhone !== undefined ? { phone: cleanPhone || null } : {}),
+          ...(cleanTelegram !== undefined ? { telegram: cleanTelegram || null } : {}),
+          ...(cleanRating !== undefined ? { rating: cleanRating } : {}),
+          ...(nextStatus !== undefined ? { website_status: nextStatus } : {}),
+          ...(hasLogoPatch ? { logo_url: cleanLogoUrl } : {}),
+        },
+        {
+          ...(cleanPhone !== undefined ? { phone: cleanPhone || null } : {}),
+          ...(cleanTelegram !== undefined ? { telegram: cleanTelegram || null } : {}),
+          ...(cleanRating !== undefined ? { rating: cleanRating } : {}),
+          ...(nextStatus !== undefined ? { website_status: nextStatus } : {}),
+          ...(hasLogoPatch ? { image_url: cleanLogoUrl } : {}),
+        },
         {
           ...(cleanPhone !== undefined ? { phone: cleanPhone || null } : {}),
           ...(cleanTelegram !== undefined ? { telegram: cleanTelegram || null } : {}),
@@ -1971,13 +2009,20 @@ export function useVesperStore() {
           setCompanies((prev) =>
             prev.map((c) => {
               if (c.id !== companyId) return c;
-              if (data) return mapCompanyRow(data as Record<string, unknown>);
+              if (data) {
+                const mapped = mapCompanyRow(data as Record<string, unknown>);
+                return {
+                  ...mapped,
+                  ...(hasLogoPatch ? { logoUrl: mapped.logoUrl ?? cleanLogoUrl ?? undefined } : {}),
+                };
+              }
               return {
                 ...c,
                 ...(cleanPhone !== undefined ? { phone: cleanPhone } : {}),
                 ...(cleanTelegram !== undefined ? { telegramHandle: cleanTelegram } : {}),
                 ...(cleanRating !== undefined ? { rating: cleanRating } : {}),
                 ...(nextStatus !== undefined ? { status: nextStatus } : {}),
+                ...(hasLogoPatch ? { logoUrl: cleanLogoUrl ?? undefined } : {}),
               };
             })
           );

@@ -22,8 +22,14 @@ import { VesperLogo } from './components/VesperLogo';
 import { WelcomeModal } from './components/WelcomeModal';
 import { FounderCardModal } from './components/FounderCardModal';
 import { AdminPanelTab } from './components/AdminPanelTab';
+import { PublicCardView } from './components/PublicCardView';
 
 const WELCOME_SEEN_KEY = 'vesperx_welcome_seen';
+
+function extractPublicCardUsername(pathname: string): string | null {
+  const match = pathname.match(/^\/@([a-zA-Z0-9_.-]+)\/?$/);
+  return match ? match[1] : null;
+}
 
 interface ToastItem {
   id: number;
@@ -45,6 +51,10 @@ export default function App() {
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const [founderCardOpen, setFounderCardOpen] = useState(false);
+  const [publicCardUsername, setPublicCardUsername] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return extractPublicCardUsername(window.location.pathname);
+  });
 
   // Strict /admin route guard: non-admins or unauthenticated visitors are redirected immediately to /
   useEffect(() => {
@@ -63,10 +73,14 @@ export default function App() {
     }
   }, [store.authLoading, store.dataLoading, store.session, store.isAdmin, activeTab]);
 
-  // Keep /admin URL synced with browser Back/Forward navigation
+  // Keep /admin and /@username URLs synced with browser Back/Forward navigation
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onPopState = () => {
+      const cardUser = extractPublicCardUsername(window.location.pathname);
+      setPublicCardUsername(cardUser);
+      if (cardUser) return;
+
       const isAdminPath = window.location.pathname.startsWith('/admin');
       if (isAdminPath) {
         if (store.session && store.isAdmin) {
@@ -82,6 +96,24 @@ export default function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, [store.session, store.isAdmin]);
+
+  const handleOpenPublicCard = useCallback((username: string) => {
+    const clean = username.trim().replace(/^@+/, '');
+    if (!clean) return;
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', `/@${clean}`);
+    }
+    setPublicCardUsername(clean);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleExitPublicCard = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState(null, '', '/');
+    }
+    setPublicCardUsername(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   // Show Welcome Modal automatically on first login once splash finishes
   useEffect(() => {
@@ -265,6 +297,23 @@ export default function App() {
         a.authorUsername.toLowerCase() === target
     );
   }, [activeModalUser, store.allArticles]);
+
+  // Public VesperX ID Business Card route (/@username) — accessible to everyone
+  if (publicCardUsername) {
+    return (
+      <PublicCardView
+        username={publicCardUsername}
+        isAuthenticated={Boolean(store.session)}
+        currentProfile={store.session ? store.profile : undefined}
+        currentRankInfo={store.session ? store.rankInfo : undefined}
+        currentDeals={store.session ? store.deals : undefined}
+        platformUsers={store.platformUsers}
+        allCases={visibleCases}
+        onBackToApp={handleExitPublicCard}
+        onNotify={notify}
+      />
+    );
+  }
 
   // Initial Supabase session loading state
   if (store.authLoading) {
@@ -490,6 +539,7 @@ export default function App() {
                 onAdminDeleteCompany={store.adminDeleteCompany}
                 onAdminToggleCaseHidden={store.adminToggleCaseHidden}
                 onPublishCase={store.publishCase}
+                onOpenPublicCard={handleOpenPublicCard}
                 onSignOut={() => void handleSignOut()}
                 onNotify={notify}
               />

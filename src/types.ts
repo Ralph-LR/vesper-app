@@ -31,6 +31,7 @@ export interface Business {
   id: string;
   name: string;
   monogram: string;
+  logoUrl?: string;
   logoGradient: string;
   niche: string;
   nicheLabel: string;

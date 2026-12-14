@@ -531,7 +531,15 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
               {/* Company Header */}
               <div className="flex items-start justify-between gap-4">
                 <div className="flex min-w-0 items-start gap-3.5">
-                  <CompanyLogo monogram={current.monogram} name={current.name} size="lg" />
+                  <CompanyLogo
+                    logoUrl={current.logoUrl}
+                    websiteUrl={current.currentUrl}
+                    niche={current.niche}
+                    nicheLabel={current.nicheLabel}
+                    monogram={current.monogram}
+                    name={current.name}
+                    size="lg"
+                  />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-neutral-400">
                       <span>

@@ -1,48 +1,314 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Building2,
+  Camera,
+  Car,
+  Coffee,
+  Compass,
+  Dumbbell,
+  Flower2,
+  GraduationCap,
+  Hammer,
+  HeartPulse,
+  Home,
+  Scale,
+  Scissors,
+  Store,
+  Truck,
+  UtensilsCrossed,
+  Wrench,
+} from 'lucide-react';
+import { extractCleanDomain } from '../lib/supabase';
 
 interface CompanyLogoProps {
+  logoUrl?: string;
+  websiteUrl?: string;
   monogram?: string;
   name?: string;
   niche?: string;
+  nicheLabel?: string;
   gradient?: string;
   size?: 'sm' | 'md' | 'lg';
 }
 
-function buildMonogram(monogram?: string, name?: string): string {
-  if (monogram && monogram.trim()) {
-    return monogram.trim().slice(0, 2).toUpperCase();
+interface NicheIconTheme {
+  Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  containerClass: string;
+  iconClass: string;
+}
+
+function resolveNicheIconTheme(
+  niche?: string,
+  nicheLabel?: string,
+  name?: string
+): NicheIconTheme {
+  const haystack = `${niche ?? ''} ${nicheLabel ?? ''} ${name ?? ''}`.toLowerCase();
+
+  // Auto / Detailing / Repair / Car wash
+  if (
+    /(автосерв|сто\b|шиномонтаж|ремонт авто|авторемонт|кузов|автозапчаст|автоэлектрик)/i.test(
+      haystack
+    )
+  ) {
+    return {
+      Icon: Wrench,
+      containerClass: 'from-sky-500/[0.16] via-[#13151B] to-[#0B0C10]',
+      iconClass: 'text-sky-200/90',
+    };
   }
-  if (!name) return 'VX';
-  const cleaned = name.replace(/[«»"']/g, '').trim();
-  const words = cleaned.split(/\s+/).filter(Boolean);
-  if (words.length >= 2) {
-    return `${words[0][0] ?? ''}${words[1][0] ?? ''}`.toUpperCase();
+  if (/(детейлинг|автомойк|автосалон|авто|такси|мото|car|auto|detailing)/i.test(haystack)) {
+    return {
+      Icon: Car,
+      containerClass: 'from-sky-400/[0.15] via-[#13151B] to-[#0B0C10]',
+      iconClass: 'text-sky-200/90',
+    };
   }
-  return cleaned.slice(0, 2).toUpperCase() || 'VX';
+
+  // Barbershop / Beauty / Salon / Spa / Cosmetology
+  if (
+    /(барбер|парикмах|салон красот|бьюти|маникюр|ногт|брови|ресниц|косметолог|эпиляц|массаж|спа\b|spa|beauty|barber|hair)/i.test(
+      haystack
+    )
+  ) {
+    return {
+      Icon: Scissors,
+      containerClass: 'from-violet-400/[0.16] via-[#16131C] to-[#0B0B10]',
+      iconClass: 'text-violet-200/90',
+    };
+  }
+
+  // Coffee / Bakery / Pastry
+  if (/(кофейн|кофе|пекарн|кондитер|выпечк|торт|coffee|bakery)/i.test(haystack)) {
+    return {
+      Icon: Coffee,
+      containerClass: 'from-amber-400/[0.16] via-[#181410] to-[#0B0B0E]',
+      iconClass: 'text-amber-200/90',
+    };
+  }
+
+  // Restaurant / Cafe / Food / Sushi / Pizza / Bar
+  if (
+    /(ресторан|кафе|бар\b|пицц|суши|ролл|доставка еды|общепит|бургер|шашлык|столов|кухн|гастро|food|cafe|restaurant)/i.test(
+      haystack
+    )
+  ) {
+    return {
+      Icon: UtensilsCrossed,
+      containerClass: 'from-orange-400/[0.16] via-[#181310] to-[#0B0B0E]',
+      iconClass: 'text-orange-200/90',
+    };
+  }
+
+  // Medicine / Dental / Clinic / Vet / Pharmacy
+  if (
+    /(стоматолог|клиник|медицин|медцентр|врач|здоров|аптек|ветеринар|ветклиник|анализ|лаборатор|психолог|остеопат|косметологическ|dental|clinic|med)/i.test(
+      haystack
+    )
+  ) {
+    return {
+      Icon: HeartPulse,
+      containerClass: 'from-emerald-400/[0.16] via-[#101816] to-[#0A0D0C]',
+      iconClass: 'text-emerald-200/90',
+    };
+  }
+
+  // Construction / Repair / Renovation / Windows / Plumbing / Electric
+  if (
+    /(строител|стройк|ремонт|отделк|кровл|окна|двери|сантехник|электрик|фундамент|фасад|монтаж|бурен|кондиционер|вентиляц|клининг|build|repair)/i.test(
+      haystack
+    )
+  ) {
+    return {
+      Icon: Hammer,
+      containerClass: 'from-amber-300/[0.14] via-[#171512] to-[#0B0B0E]',
+      iconClass: 'text-amber-100/90',
+    };
+  }
+
+  // Real estate / Furniture / Interior design
+  if (/(недвижим|риелтор|риэлтор|мебел|интерьер|дизайн интерь|кухни на заказ|шкаф|дом\b|коттедж|real estate|furniture)/i.test(haystack)) {
+    return {
+      Icon: Home,
+      containerClass: 'from-stone-300/[0.15] via-[#161515] to-[#0B0B0E]',
+      iconClass: 'text-neutral-200',
+    };
+  }
+
+  // Fitness / Sport / Yoga / Pool
+  if (/(фитнес|спорт|тренаж|йога|пилатес|бассейн|единобор|танц|студия растяж|fitness|gym|sport)/i.test(haystack)) {
+    return {
+      Icon: Dumbbell,
+      containerClass: 'from-cyan-400/[0.16] via-[#10161B] to-[#0A0C10]',
+      iconClass: 'text-cyan-200/90',
+    };
+  }
+
+  // Education / Courses / School / Kids
+  if (/(школ|курс|обучен|репетитор|детский сад|язык|учеб|академ|образован|school|academy)/i.test(haystack)) {
+    return {
+      Icon: GraduationCap,
+      containerClass: 'from-indigo-400/[0.16] via-[#13141E] to-[#0A0B10]',
+      iconClass: 'text-indigo-200/90',
+    };
+  }
+
+  // Legal / Finance / Accounting / Consulting
+  if (/(юрист|юридич|адвокат|бухгалтер|финанс|аудит|консалтинг|налог|нотариус|банкрот|legal|law)/i.test(haystack)) {
+    return {
+      Icon: Scale,
+      containerClass: 'from-slate-300/[0.16] via-[#14161B] to-[#0A0B0F]',
+      iconClass: 'text-slate-200',
+    };
+  }
+
+  // Flowers / Gifts
+  if (/(цветы|флорист|букет|подарк|flower)/i.test(haystack)) {
+    return {
+      Icon: Flower2,
+      containerClass: 'from-rose-400/[0.16] via-[#191216] to-[#0B0A0E]',
+      iconClass: 'text-rose-200/90',
+    };
+  }
+
+  // Logistics / Cargo / Moving / Delivery
+  if (/(грузоперевоз|логистик|переезд|доставк|эвакуатор|транспорт|курьер|cargo|delivery)/i.test(haystack)) {
+    return {
+      Icon: Truck,
+      containerClass: 'from-blue-400/[0.16] via-[#11151C] to-[#0A0C10]',
+      iconClass: 'text-blue-200/90',
+    };
+  }
+
+  // Travel / Hotel / Tourism / Glamping
+  if (/(отель|гостиниц|туризм|турфирм|глэмпинг|база отдых|санатор|апартамент|hotel|travel)/i.test(haystack)) {
+    return {
+      Icon: Compass,
+      containerClass: 'from-teal-400/[0.15] via-[#101718] to-[#0A0C0E]',
+      iconClass: 'text-teal-200/90',
+    };
+  }
+
+  // Photo / Video / Studio / Event
+  if (/(фото|видео|студи|ивент|праздник|ведущ|свадеб|event|photo)/i.test(haystack)) {
+    return {
+      Icon: Camera,
+      containerClass: 'from-purple-400/[0.16] via-[#16121C] to-[#0B0A0F]',
+      iconClass: 'text-purple-200/90',
+    };
+  }
+
+  // Shop / Retail / Boutique / Clothing
+  if (/(магазин|бутик|одежд|обув|маркет|торгов|шоурум|товар|shop|store)/i.test(haystack)) {
+    return {
+      Icon: Store,
+      containerClass: 'from-white/[0.13] via-[#15151A] to-[#0B0B0F]',
+      iconClass: 'text-neutral-200',
+    };
+  }
+
+  // Default: sleek architectural building icon
+  return {
+    Icon: Building2,
+    containerClass: 'from-white/[0.12] via-[#141419] to-[#0A0A0E]',
+    iconClass: 'text-neutral-200',
+  };
 }
 
 export { VesperLogo, VesperLogoGlyph as VesperXLogo } from './VesperLogo';
 
 export const CompanyLogo: React.FC<CompanyLogoProps> = ({
-  monogram,
+  logoUrl,
+  websiteUrl,
   name,
+  niche,
+  nicheLabel,
   size = 'md',
 }) => {
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [faviconFailed, setFaviconFailed] = useState(false);
+
+  const cleanLogoUrl = logoUrl?.trim() || '';
+  const cleanDomain = useMemo(() => extractCleanDomain(websiteUrl), [websiteUrl]);
+  const faviconUrl = cleanDomain
+    ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDomain)}&sz=128`
+    : '';
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [cleanLogoUrl]);
+
+  useEffect(() => {
+    setFaviconFailed(false);
+  }, [faviconUrl]);
+
   const dim =
     size === 'sm'
-      ? 'h-10 w-10 rounded-xl text-[13px]'
+      ? 'h-10 w-10 rounded-xl'
       : size === 'lg'
-        ? 'h-13 w-13 rounded-2xl text-[16px]'
-        : 'h-11 w-11 rounded-xl text-[14px]';
+        ? 'h-12 w-12 rounded-xl'
+        : 'h-11 w-11 rounded-xl';
 
-  const letters = buildMonogram(monogram, name);
+  const iconSizeClass =
+    size === 'sm'
+      ? 'h-[18px] w-[18px]'
+      : size === 'lg'
+        ? 'h-[22px] w-[22px]'
+        : 'h-5 w-5';
+
+  const showCustomLogo = Boolean(cleanLogoUrl) && !logoFailed;
+  const showFavicon = !showCustomLogo && Boolean(faviconUrl) && !faviconFailed;
+
+  const { Icon, containerClass, iconClass } = useMemo(
+    () => resolveNicheIconTheme(niche, nicheLabel, name),
+    [niche, nicheLabel, name]
+  );
+
+  if (showCustomLogo) {
+    return (
+      <div
+        className={`relative flex shrink-0 select-none items-center justify-center overflow-hidden border border-white/10 bg-[#101015] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] ${dim}`}
+      >
+        <img
+          src={cleanLogoUrl}
+          alt={name ? `Логотип ${name}` : 'Логотип компании'}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setLogoFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      </div>
+    );
+  }
+
+  if (showFavicon) {
+    return (
+      <div
+        className={`relative flex shrink-0 select-none items-center justify-center overflow-hidden border border-white/10 bg-gradient-to-br from-white/[0.09] via-[#13131A] to-[#0B0B10] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)] ${dim}`}
+      >
+        <img
+          src={faviconUrl}
+          alt={name ? `Логотип ${name}` : 'Логотип сайта'}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFaviconFailed(true)}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth <= 16 && img.naturalHeight <= 16) {
+              setFaviconFailed(true);
+            }
+          }}
+          className="h-full w-full object-cover p-1.5"
+        />
+      </div>
+    );
+  }
 
   return (
     <div
       aria-hidden="true"
-      className={`relative flex shrink-0 select-none items-center justify-center border border-white/[0.08] bg-white/[0.04] font-display font-medium tracking-[0.02em] text-white/85 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-xl ${dim}`}
+      className={`relative flex shrink-0 select-none items-center justify-center overflow-hidden border border-white/10 bg-gradient-to-br ${containerClass} shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)] backdrop-blur-xl ${dim}`}
     >
-      <span>{letters}</span>
+      <Icon className={`${iconSizeClass} ${iconClass}`} strokeWidth={1.75} />
     </div>
   );
 };

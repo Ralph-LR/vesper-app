@@ -280,25 +280,26 @@ export const AuthView: React.FC<AuthViewProps> = ({
       </div>
 
       {/* Top Minimal Brand Bar */}
-      <header className="relative z-10 mx-auto flex w-full max-w-[1320px] items-center justify-between px-5 pt-6 sm:px-8">
-        <div className="flex items-center gap-2.5">
+      <header className="relative z-10 mx-auto flex w-full max-w-[1320px] items-center justify-between gap-2 px-4 pt-5 sm:px-8 sm:pt-6">
+        <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap">
           <VesperLogo size="sm" />
-          <span className="font-display text-[17px] font-bold tracking-[-0.02em] text-white">
+          <span className="whitespace-nowrap font-display text-[17px] font-bold tracking-[-0.02em] text-white">
             VesperX
           </span>
         </div>
 
-        <div className="flex items-center gap-4 text-[12.5px] text-neutral-400">
-          <span>Early Access</span>
-          <span aria-hidden="true" className="text-neutral-700">
-            ·
+        <div className="flex shrink-0 items-center gap-3">
+          <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium text-neutral-200">
+            Early Access
           </span>
-          <span className="text-neutral-200">100% бесплатно на старте</span>
+          <span className="hidden whitespace-nowrap text-[12.5px] text-neutral-400 md:inline">
+            100% бесплатно на старте
+          </span>
         </div>
       </header>
 
       {/* Main Two-Column Hero + Auth Split */}
-      <main className="relative z-10 mx-auto grid w-full max-w-[1320px] flex-1 grid-cols-1 items-center gap-10 px-5 py-10 sm:px-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,460px)] lg:gap-14 lg:py-12">
+      <main className="relative z-10 mx-auto grid w-full max-w-[1320px] flex-1 grid-cols-1 items-center gap-7 px-4 py-6 sm:px-8 sm:py-9 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,460px)] lg:gap-14 lg:py-12">
         {/* LEFT COLUMN: Bold SpaceX / Linear Hero */}
         <motion.section
           initial={{ opacity: 0, y: 16 }}
@@ -306,8 +307,8 @@ export const AuthView: React.FC<AuthViewProps> = ({
           transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
           className="flex flex-col items-start"
         >
-          {/* Large Metallic Gleam Wordmark */}
-          <div className="flex items-center gap-3.5">
+          {/* Large Metallic Gleam Wordmark (hidden on mobile to avoid duplicating Header) */}
+          <div className="hidden items-center gap-3.5 md:flex">
             <VesperLogo size="lg" variant="hero" />
             <span className="vesperx-metallic-text font-display text-[36px] font-extrabold tracking-[0.14em] sm:text-[48px]">
               VESPERX
@@ -315,17 +316,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
           </div>
 
           {/* Primary Bold Headline */}
-          <h1 className="mt-6 max-w-[680px] font-display text-[32px] font-bold leading-[1.12] tracking-[-0.03em] text-white sm:text-[44px] lg:text-[48px]">
+          <h1 className="max-w-[680px] font-display text-2xl font-bold leading-tight tracking-[-0.025em] text-white sm:text-3xl md:mt-6 lg:text-[46px] lg:leading-[1.12] lg:tracking-[-0.03em]">
             Пока другие продают парсеры по лицензии — VesperX открыт бесплатно
           </h1>
 
           {/* Subtitle */}
-          <p className="mt-5 max-w-[600px] text-[15.5px] leading-[1.68] text-neutral-300 sm:text-[17px]">
+          <p className="mt-3 max-w-[600px] text-[14.5px] leading-[1.6] text-neutral-300 sm:mt-4 sm:text-[16px] lg:mt-5 lg:text-[17px] lg:leading-[1.68]">
             База локального бизнеса РФ (Яндекс Карты и 2ГИС), фильтр «Без сайта», быстрый переход в Telegram / WhatsApp / MAX, CRM-канбан и комьюнити разработчиков
           </p>
 
           {/* Quiet Unboxed Feature Strip */}
-          <div className="mt-8 grid w-full max-w-[620px] grid-cols-1 gap-4 border-t border-white/[0.08] pt-6 sm:grid-cols-3">
+          <div className="mt-5 grid w-full max-w-[620px] grid-cols-1 gap-3.5 border-t border-white/[0.08] pt-4 sm:mt-7 sm:grid-cols-3 sm:gap-4 sm:pt-6">
             <div>
               <p className="font-display text-[14.5px] font-semibold text-white">
                 0 ₽ Early Access

@@ -27,6 +27,7 @@ import {
 import { AccountRole, Business, CaseStudy, PlatformUser, SiteStatus } from '../types';
 import { STATUS_META } from '../data/businesses';
 import { formatRub } from '../utils/vesperHelpers';
+import { CompanyLogo } from './BrandIcons';
 import { CatalogPagination } from './CatalogPagination';
 import { VesperProBadge } from './VesperProBadge';
 
@@ -54,6 +55,7 @@ interface AdminPanelTabProps {
     telegram: string;
     rating?: number;
     mapUrl?: string;
+    logoUrl?: string;
     websiteStatus: SiteStatus;
   }) => Promise<{ company?: Business; error?: string }>;
   onAdminUpdateCompany: (
@@ -63,6 +65,7 @@ interface AdminPanelTabProps {
       telegram?: string;
       rating?: number;
       websiteStatus?: SiteStatus;
+      logoUrl?: string;
     }
   ) => Promise<{ error?: string }>;
   onAdminDeleteCompany: (companyId: string) => Promise<{ error?: string }>;
@@ -146,6 +149,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   const [newTelegram, setNewTelegram] = useState('');
   const [newRating, setNewRating] = useState('4.8');
   const [newMapUrl, setNewMapUrl] = useState('');
+  const [newLogoUrl, setNewLogoUrl] = useState('');
   const [newWebsiteStatus, setNewWebsiteStatus] = useState<SiteStatus>('no_site');
   const [creatingCompany, setCreatingCompany] = useState(false);
   const [companyFormError, setCompanyFormError] = useState<string | null>(null);
@@ -155,6 +159,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   const [editPhone, setEditPhone] = useState('');
   const [editTelegram, setEditTelegram] = useState('');
   const [editRating, setEditRating] = useState('');
+  const [editLogoUrl, setEditLogoUrl] = useState('');
   const [editStatus, setEditStatus] = useState<SiteStatus>('no_site');
   const [savingCompanyId, setSavingCompanyId] = useState<string | null>(null);
   const [deletingCompanyId, setDeletingCompanyId] = useState<string | null>(null);
@@ -293,6 +298,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       telegram: newTelegram,
       rating: Number.isFinite(parsedRating) && parsedRating > 0 ? parsedRating : undefined,
       mapUrl: newMapUrl.trim() || undefined,
+      logoUrl: newLogoUrl.trim() || undefined,
       websiteStatus: newWebsiteStatus,
     });
     setCreatingCompany(false);
@@ -310,6 +316,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     setNewTelegram('');
     setNewRating('4.8');
     setNewMapUrl('');
+    setNewLogoUrl('');
     setNewWebsiteStatus('no_site');
     onNotify('Компания добавлена в Supabase');
   };
@@ -319,6 +326,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     setEditPhone(company.phone || '');
     setEditTelegram(company.telegramHandle ? `@${company.telegramHandle}` : '');
     setEditRating(String(company.rating || ''));
+    setEditLogoUrl(company.logoUrl || '');
     setEditStatus(company.status);
   };
 
@@ -329,6 +337,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       phone: editPhone,
       telegram: editTelegram,
       rating: Number.isFinite(parsedRating) && editRating.trim() !== '' ? parsedRating : undefined,
+      logoUrl: editLogoUrl,
       websiteStatus: editStatus,
     });
     setSavingCompanyId(null);
@@ -651,6 +660,19 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                   className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                 />
               </div>
+
+              <div className="sm:col-span-2 lg:col-span-4">
+                <label className="text-[11.5px] text-neutral-400">
+                  Ссылка на логотип (logo_url)
+                </label>
+                <input
+                  type="text"
+                  value={newLogoUrl}
+                  onChange={(e) => setNewLogoUrl(e.target.value)}
+                  placeholder="https://example.com/logo.png (необязательно — иначе подтянется фавикон или иконка ниши)"
+                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                />
+              </div>
             </div>
 
             {companyFormError && (
@@ -735,11 +757,21 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                       className="vesper-glass rounded-2xl px-4 py-3.5"
                     >
                       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-display text-[14.5px] font-semibold text-white">
-                              {company.name}
-                            </p>
+                        <div className="flex min-w-0 items-start gap-3">
+                          <CompanyLogo
+                            logoUrl={company.logoUrl}
+                            websiteUrl={company.currentUrl}
+                            niche={company.niche}
+                            nicheLabel={company.nicheLabel}
+                            monogram={company.monogram}
+                            name={company.name}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-display text-[14.5px] font-semibold text-white">
+                                {company.name}
+                              </p>
                             <span
                               className={`inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium ${statusMeta.textClass}`}
                             >
@@ -785,6 +817,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                               </>
                             )}
                           </div>
+                        </div>
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
@@ -882,6 +915,19 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                                 </option>
                               ))}
                             </select>
+                          </div>
+
+                          <div className="sm:col-span-2 lg:col-span-4">
+                            <label className="text-[11px] text-neutral-500">
+                              Ссылка на логотип (logo_url)
+                            </label>
+                            <input
+                              type="text"
+                              value={editLogoUrl}
+                              onChange={(e) => setEditLogoUrl(e.target.value)}
+                              placeholder="https://example.com/logo.png"
+                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                            />
                           </div>
 
                           <div className="flex items-end gap-1.5">

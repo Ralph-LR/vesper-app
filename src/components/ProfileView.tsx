@@ -119,6 +119,7 @@ interface ProfileViewProps {
     telegram: string;
     rating?: number;
     mapUrl?: string;
+    logoUrl?: string;
     websiteStatus: SiteStatus;
   }) => Promise<{ company?: Business; error?: string }>;
   onAdminUpdateCompany: (
@@ -128,6 +129,7 @@ interface ProfileViewProps {
       telegram?: string;
       rating?: number;
       websiteStatus?: SiteStatus;
+      logoUrl?: string;
     }
   ) => Promise<{ error?: string }>;
   onAdminDeleteCompany: (companyId: string) => Promise<{ error?: string }>;
@@ -143,6 +145,7 @@ interface ProfileViewProps {
     liveUrl: string;
     previewFile?: File | null;
   }) => Promise<{ error?: string }>;
+  onOpenPublicCard?: (username: string) => void;
   onSignOut: () => void;
   onNotify: (message: string) => void;
 }
@@ -184,6 +187,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onAdminDeleteCompany,
   onAdminToggleCaseHidden,
   onPublishCase,
+  onOpenPublicCard,
   onSignOut,
   onNotify,
 }) => {
@@ -1178,7 +1182,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     className="flex flex-col justify-between gap-3 px-5 py-4 sm:flex-row sm:items-center"
                   >
                     <div className="flex min-w-0 items-center gap-3.5">
-                      <CompanyLogo monogram={biz.monogram} name={biz.name} size="sm" />
+                      <CompanyLogo
+                        logoUrl={biz.logoUrl}
+                        websiteUrl={biz.currentUrl}
+                        niche={biz.niche}
+                        nicheLabel={biz.nicheLabel}
+                        monogram={biz.monogram}
+                        name={biz.name}
+                        size="sm"
+                      />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-display text-[15px] font-semibold text-white">
@@ -1526,6 +1538,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             profile={profile}
             rankInfo={rankInfo}
             completedPortfolio={completedPortfolio}
+            onOpenPublicCard={onOpenPublicCard}
             onNotify={onNotify}
           />
         )}

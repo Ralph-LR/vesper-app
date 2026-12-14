@@ -1,17 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ArrowUpRight,
   Check,
   Copy,
+  ExternalLink,
   Globe,
   Link2,
-  MapPin,
-  ShieldCheck,
   Target,
 } from 'lucide-react';
 import { DealRecord, DealStage, UserProfile } from '../types';
 import { formatRub, RankProgress } from '../utils/vesperHelpers';
-import { MaxLogo, TelegramLogo, WhatsAppLogo } from './BrandIcons';
+import { VesperIdCard, VesperIdProject } from './VesperIdCard';
 
 /* -------------------------------------------------------------------------- */
 /* 1. АНАЛИТИКА                                                               */
@@ -591,6 +589,7 @@ interface ProfileBusinessCardTabProps {
   profile: UserProfile;
   rankInfo: RankProgress;
   completedPortfolio: DealRecord[];
+  onOpenPublicCard?: (username: string) => void;
   onNotify: (message: string) => void;
 }
 
@@ -598,20 +597,35 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
   profile,
   rankInfo,
   completedPortfolio,
+  onOpenPublicCard,
   onNotify,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
 
-  const cardUrl = `https://vesperx.ru/@${profile.username || 'developer'}`;
-  const initials = profile.name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase() ?? '')
-    .join('');
+  const cleanUsername = profile.username.trim().replace(/^@+/, '') || 'developer';
+  const cardUrl = `https://vesperx.ru/@${cleanUsername}`;
+  const shareUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/@${cleanUsername}`
+      : cardUrl;
+
+  const projects = useMemo<VesperIdProject[]>(
+    () =>
+      completedPortfolio.map((proj) => ({
+        id: proj.businessId,
+        clientName: proj.clientName,
+        city: proj.city,
+        nicheLabel: proj.nicheLabel,
+        liveUrl: proj.liveUrl,
+        note: proj.note,
+        durationLabel: `${proj.durationDays ?? 14} дн.`,
+      })),
+    [completedPortfolio]
+  );
 
   const handleCopyCardLink = async () => {
     try {
-      await navigator.clipboard.writeText(cardUrl);
+      await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
       onNotify('Ссылка на визитку скопирована');
       window.setTimeout(() => setCopiedLink(false), 1800);
@@ -629,23 +643,36 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleCopyCardLink}
-          className="inline-flex h-9.5 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-        >
-          {copiedLink ? (
-            <>
-              <Check className="h-4 w-4 text-emerald-600" />
-              Ссылка скопирована
-            </>
-          ) : (
-            <>
-              <Link2 className="h-4 w-4" />
-              Скопировать ссылку на визитку
-            </>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenPublicCard && (
+            <button
+              type="button"
+              onClick={() => onOpenPublicCard(cleanUsername)}
+              className="inline-flex h-9.5 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.24] hover:bg-white/[0.1] active:scale-[0.98]"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Открыть визитку
+            </button>
           )}
-        </button>
+
+          <button
+            type="button"
+            onClick={handleCopyCardLink}
+            className="inline-flex h-9.5 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+          >
+            {copiedLink ? (
+              <>
+                <Check className="h-4 w-4 text-emerald-600" />
+                Ссылка скопирована
+              </>
+            ) : (
+              <>
+                <Link2 className="h-4 w-4" />
+                Скопировать ссылку на визитку
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Public Card Preview Frame */}
@@ -664,139 +691,26 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
           <span className="text-[11px] text-neutral-500">VesperX ID</span>
         </div>
 
-        <div className="p-6 sm:p-8">
-          {/* Developer Identity */}
-          <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-4">
-              <div className="relative h-18 w-18 shrink-0 overflow-hidden rounded-full border border-white/[0.18] bg-neutral-900">
-                <div className="absolute inset-0 flex items-center justify-center font-display text-[20px] font-bold text-white">
-                  {initials || 'V'}
-                </div>
-                <img
-                  src={profile.avatarUrl}
-                  alt={profile.name}
-                  referrerPolicy="no-referrer"
-                  className="relative z-10 h-full w-full object-cover"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).style.display = 'none';
-                  }}
-                />
-              </div>
-
-              <div>
-                <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white">
-                  {profile.name}
-                </h2>
-                <p className="mt-0.5 text-[14px] text-neutral-300 capitalize">
-                  {profile.senderRole}
-                </p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-neutral-400">
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="h-3.5 w-3.5 text-neutral-500" />
-                    {profile.city}
-                  </span>
-                  <span aria-hidden="true" className="text-neutral-600">
-                    ·
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-mono text-white">
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Ур. {rankInfo.level} · {rankInfo.rankTitle}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={profile.telegramUrl || `https://t.me/${profile.username}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.1]"
-              >
-                <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
-                Telegram
-              </a>
-              <button
-                type="button"
-                onClick={handleCopyCardLink}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.1]"
-              >
-                <WhatsAppLogo className="h-4 w-4 text-[#25D366]" />
-                WhatsApp
-              </button>
-              <a
-                href="https://web.max.ru"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.18] hover:bg-white/[0.09]"
-              >
-                <MaxLogo className="h-4 w-4" />
-                MAX
-              </a>
-            </div>
-          </div>
-
-          {/* Verified Cases inside Business Card */}
-          <div className="mt-8 border-t border-white/[0.08] pt-6">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-[15px] font-semibold text-white">
-                Подтверждённые запуски ({completedPortfolio.length})
-              </h3>
-              {profile.portfolioUrl && (
-                <a
-                  href={profile.portfolioUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-mono text-[12px] text-neutral-400 hover:text-white"
-                >
-                  {profile.portfolioUrl.replace(/^https?:\/\//, '')}
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </a>
-              )}
-            </div>
-
-            {completedPortfolio.length === 0 ? (
-              <p className="mt-4 text-[13px] text-neutral-500">
-                Добавьте первый сданный сайт во вкладке «Портфолио», чтобы он отобразился в вашей визитке.
-              </p>
-            ) : (
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {completedPortfolio.map((proj) => (
-                  <a
-                    key={proj.businessId}
-                    href={proj.liveUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="group flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-black/45 p-4 transition-colors hover:border-white/[0.2]"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 text-[11.5px] text-neutral-500">
-                        <span>
-                          {proj.nicheLabel} · {proj.city}
-                        </span>
-                        <ArrowUpRight className="h-3.5 w-3.5 text-neutral-500 transition-colors group-hover:text-white" />
-                      </div>
-                      <p className="mt-1.5 font-display text-[15px] font-semibold text-white">
-                        {proj.clientName}
-                      </p>
-                      {proj.note && (
-                        <p className="mt-1 line-clamp-2 text-[12.5px] text-neutral-400">
-                          {proj.note}
-                        </p>
-                      )}
-                    </div>
-                    <div className="mt-3 flex items-center justify-between border-t border-white/[0.07] pt-2.5 font-mono text-[11.5px] text-neutral-400">
-                      <span className="truncate">{proj.liveUrl?.replace(/^https?:\/\//, '')}</span>
-                      <span className="shrink-0 text-neutral-300">
-                        {proj.durationDays ?? 14} дн.
-                      </span>
-                    </div>
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
+        <VesperIdCard
+          data={{
+            name: profile.name,
+            username: cleanUsername,
+            role: profile.senderRole,
+            city: profile.city,
+            level: rankInfo.level,
+            rankTitle: rankInfo.rankTitle,
+            avatarUrl: profile.avatarUrl,
+            bannerUrl: profile.bannerUrl,
+            bio: profile.bio,
+            telegramUrl: profile.telegramUrl,
+            portfolioUrl: profile.portfolioUrl,
+            isVerified: Boolean(profile.isVerified ?? profile.badges?.includes('verified')),
+            isPro: Boolean(profile.isPro),
+            customBadge: profile.customBadge,
+          }}
+          projects={projects}
+          cardUrl={shareUrl}
+        />
       </article>
     </div>
   );
