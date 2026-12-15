@@ -32,6 +32,7 @@ import {
 import { fillScriptTemplate, LIBRARY_SCRIPTS } from '../data/offers';
 import {
   CompanyLogo,
+  CompanyPhotoCover,
   MaxLogo,
   SourceBadges,
   TelegramLogo,
@@ -527,6 +528,18 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                   </span>
                 </div>
               </div>
+
+              {/* Company Photo Cover (Yandex Maps / 2GIS or stylish VesperX fallback) */}
+              <CompanyPhotoCover
+                photoUrl={current.photoUrl}
+                photos={current.photos}
+                name={current.name}
+                niche={current.niche}
+                nicheLabel={current.nicheLabel}
+                sources={current.sources}
+                variant="banner"
+                className="mb-4 h-[168px] w-full"
+              />
 
               {/* Company Header */}
               <div className="flex items-start justify-between gap-4">

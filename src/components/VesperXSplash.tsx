@@ -9,41 +9,62 @@ interface VesperXSplashProps {
 }
 
 /**
- * 1.5-second 60 FPS cinematic welcome splash on pure black with glossy metallic emblem.
- * Pure CSS + SVG (compositor-only transform & opacity).
+ * Minimalist dark welcome splash (#0a0a0a) with VesperX emblem, welcome greeting,
+ * and a thin progress bar filling from 0% to 100% over 1.2s followed by smooth fade-out.
  */
 export const VesperXSplash: React.FC<VesperXSplashProps> = ({ onComplete }) => {
   useEffect(() => {
-    const timer = window.setTimeout(onComplete, 1500);
+    const timer = window.setTimeout(onComplete, 1280);
     return () => window.clearTimeout(timer);
   }, [onComplete]);
 
   return (
-    <div
+    <motion.div
       aria-hidden="true"
-      className="vesperx-splash-overlay fixed inset-0 z-[200] flex items-center justify-center overflow-hidden bg-black"
+      initial={{ opacity: 1 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
+      className="fixed inset-0 z-[200] flex flex-col items-center justify-center overflow-hidden bg-[#0a0a0a] px-6"
     >
-      {/* Subtle radial silver halo */}
+      {/* Subtle monochrome top ambient glow */}
       <div
-        className="pointer-events-none absolute h-[420px] w-[420px] rounded-full blur-[90px]"
+        className="pointer-events-none absolute h-[380px] w-[380px] rounded-full blur-[110px]"
         style={{
           background:
-            'radial-gradient(circle, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.04) 45%, transparent 72%)',
+            'radial-gradient(circle, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.02) 48%, transparent 74%)',
         }}
       />
 
-      {/* Expanding light impulse ring */}
-      <div className="vesperx-splash-pulse pointer-events-none absolute h-44 w-44 rounded-full border border-white/25" />
+      {/* Centered VesperX Brand + Greeting */}
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-10 flex flex-col items-center text-center"
+      >
+        <div className="flex items-center gap-3.5">
+          <VesperLogo size="lg" variant="hero" />
+          <span className="font-display text-[28px] font-bold tracking-[-0.02em] text-white sm:text-[32px]">
+            VesperX
+          </span>
+        </div>
 
-      {/* Unified architectural emblem */}
-      <div className="vesperx-splash-emblem relative flex flex-col items-center">
-        <VesperLogo size="xl" variant="ceremony" sheen />
-
-        <p className="mt-5 font-display text-[15px] font-bold tracking-[0.34em] text-white/90">
-          VESPERX
+        <p className="mt-4 text-[14.5px] font-medium tracking-[-0.01em] text-neutral-400 sm:text-[15px]">
+          Добро пожаловать, рады вас приветствовать
         </p>
-      </div>
-    </div>
+
+        {/* Thin 1.2s Progress Bar */}
+        <div className="mt-7 h-[2px] w-[220px] overflow-hidden rounded-full bg-[#262626] sm:w-[260px]">
+          <motion.div
+            initial={{ width: '0%' }}
+            animate={{ width: '100%' }}
+            transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
+            className="h-full rounded-full bg-white"
+          />
+        </div>
+      </motion.div>
+    </motion.div>
   );
 };
 

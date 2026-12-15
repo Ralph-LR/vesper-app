@@ -442,6 +442,70 @@ function parseEstimatedCheck(
   };
 }
 
+function extractCompanyPhotos(row: Record<string, unknown>): string[] {
+  const candidates: string[] = [];
+
+  const pushRaw = (val: unknown) => {
+    if (!val) return;
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === 'string') {
+          candidates.push(item);
+        } else if (item && typeof item === 'object') {
+          const obj = item as Record<string, unknown>;
+          const nested = obj.url ?? obj.src ?? obj.photo_url ?? obj.image_url;
+          if (typeof nested === 'string') candidates.push(nested);
+        }
+      }
+      return;
+    }
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (!trimmed) return;
+      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            pushRaw(parsed);
+            return;
+          }
+        } catch {
+          // Fall through to plain string parsing
+        }
+      }
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        const inner = trimmed.slice(1, -1);
+        inner.split(',').forEach((part) => {
+          const unquoted = part.trim().replace(/^"(.*)"$/, '$1');
+          if (unquoted) candidates.push(unquoted);
+        });
+        return;
+      }
+      if (trimmed.includes('\n')) {
+        trimmed.split('\n').forEach((line) => {
+          if (line.trim()) candidates.push(line.trim());
+        });
+        return;
+      }
+      candidates.push(trimmed);
+    }
+  };
+
+  pushRaw(row.photo_url);
+  pushRaw(row.photos);
+  pushRaw(row.image_url);
+  pushRaw(row.cover_url);
+
+  const unique: string[] = [];
+  for (const rawUrl of candidates) {
+    const safe = safeMediaUrl(rawUrl);
+    if (safe && !unique.includes(safe)) {
+      unique.push(safe);
+    }
+  }
+  return unique;
+}
+
 export function mapCompanyRow(row: Record<string, unknown>): Business {
   const id = String(row.id ?? `cmp-${Math.random().toString(36).slice(2)}`);
   const name = String(row.name ?? row.title ?? 'Компания без названия').trim();
@@ -504,14 +568,14 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
 
   const ratingNum = Number(row.rating ?? 0);
   const reviewCountNum = Number(row.reviews_count ?? row.review_count ?? 0);
+  const photos = extractCompanyPhotos(row);
+  const photoUrl = photos[0];
   const logoUrl = safeMediaUrl(
     row.logo_url
       ? String(row.logo_url)
-      : row.image_url
-        ? String(row.image_url)
-        : row.avatar_url
-          ? String(row.avatar_url)
-          : undefined
+      : row.avatar_url
+        ? String(row.avatar_url)
+        : undefined
   );
 
   return {
@@ -519,6 +583,8 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     name,
     monogram: String(row.monogram ?? deriveMonogram(name)),
     logoUrl,
+    photoUrl,
+    photos,
     logoGradient: 'from-neutral-800 to-neutral-900',
     niche: String(row.niche ?? nicheLabel.toLowerCase()),
     nicheLabel,

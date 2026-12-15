@@ -30,6 +30,7 @@ import { searchPlatformUsers } from '../data/community';
 import { fillScriptTemplate, LIBRARY_SCRIPTS } from '../data/offers';
 import {
   CompanyLogo,
+  CompanyPhotoCover,
   MaxLogo,
   SourceBadges,
   TelegramLogo,
@@ -730,14 +731,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   }`}
                 >
                   <div className="flex items-start gap-3.5">
-                    <CompanyLogo
-                      logoUrl={biz.logoUrl}
-                      websiteUrl={biz.currentUrl}
+                    <CompanyPhotoCover
+                      photoUrl={biz.photoUrl}
+                      photos={biz.photos}
+                      name={biz.name}
                       niche={biz.niche}
                       nicheLabel={biz.nicheLabel}
-                      monogram={biz.monogram}
-                      name={biz.name}
-                      size="sm"
+                      sources={biz.sources}
+                      variant="thumbnail"
+                      className="h-[74px] w-[88px] sm:h-[82px] sm:w-[112px]"
                     />
 
                     <div className="min-w-0 flex-1">
@@ -825,6 +827,18 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               ref={detailPanelRef}
               className="vesper-glass scroll-mt-18 rounded-3xl p-5 sm:p-6 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto"
             >
+              {/* Company Photo Cover (Yandex Maps / 2GIS or stylish VesperX fallback) */}
+              <CompanyPhotoCover
+                photoUrl={selectedBusiness.photoUrl}
+                photos={selectedBusiness.photos}
+                name={selectedBusiness.name}
+                niche={selectedBusiness.niche}
+                nicheLabel={selectedBusiness.nicheLabel}
+                sources={selectedBusiness.sources}
+                variant="banner"
+                className="mb-4 h-[156px] w-full"
+              />
+
               {/* Header */}
               <div className="border-b border-white/[0.06] pb-4">
                 <div className="flex min-w-0 items-start gap-3.5">

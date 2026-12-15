@@ -313,6 +313,194 @@ export const CompanyLogo: React.FC<CompanyLogoProps> = ({
   );
 };
 
+interface CompanyPhotoCoverProps {
+  photoUrl?: string;
+  photos?: string[];
+  name: string;
+  niche?: string;
+  nicheLabel?: string;
+  sources: ('yandex' | '2gis')[];
+  variant?: 'thumbnail' | 'banner';
+  className?: string;
+}
+
+export const CompanyPhotoCover: React.FC<CompanyPhotoCoverProps> = ({
+  photoUrl,
+  photos,
+  name,
+  niche,
+  nicheLabel,
+  sources,
+  variant = 'banner',
+  className = '',
+}) => {
+  const candidates = useMemo(() => {
+    const out: string[] = [];
+    if (photoUrl?.trim()) out.push(photoUrl.trim());
+    if (Array.isArray(photos)) {
+      for (const p of photos) {
+        const clean = p?.trim();
+        if (clean && !out.includes(clean)) out.push(clean);
+      }
+    }
+    return out;
+  }, [photoUrl, photos]);
+
+  const candidatesKey = candidates.join('|');
+  const [photoIndex, setPhotoIndex] = useState(0);
+  const [imgLoaded, setImgLoaded] = useState(false);
+
+  useEffect(() => {
+    setPhotoIndex(0);
+    setImgLoaded(false);
+  }, [candidatesKey]);
+
+  const activePhotoUrl = candidates[photoIndex] ?? '';
+  const hasWorkingPhoto = Boolean(activePhotoUrl);
+
+  const { Icon, containerClass, iconClass } = useMemo(
+    () => resolveNicheIconTheme(niche, nicheLabel, name),
+    [niche, nicheLabel, name]
+  );
+
+  const handleImageError = () => {
+    setImgLoaded(false);
+    setPhotoIndex((prev) => prev + 1);
+  };
+
+  if (variant === 'thumbnail') {
+    return (
+      <div
+        className={`relative shrink-0 overflow-hidden rounded-xl border border-[#262626] bg-[#141414] ${className}`}
+      >
+        {hasWorkingPhoto ? (
+          <>
+            {!imgLoaded && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 animate-pulse bg-[#1a1a1d]"
+              />
+            )}
+            <img
+              src={activePhotoUrl}
+              alt={name}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onLoad={() => setImgLoaded(true)}
+              onError={handleImageError}
+              className={`h-full w-full object-cover transition-opacity duration-300 ${
+                imgLoaded ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent"
+            />
+          </>
+        ) : (
+          <div
+            className={`relative flex h-full w-full flex-col items-center justify-center bg-gradient-to-br ${containerClass} p-2`}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 opacity-35"
+              style={{
+                backgroundImage:
+                  'radial-gradient(circle at 50% 0%, rgba(255,255,255,0.08), transparent 65%)',
+              }}
+            />
+            <div className="relative z-10 flex h-8 w-8 items-center justify-center rounded-lg border border-[#262626] bg-[#141414]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+              <Icon className={`h-4 w-4 ${iconClass}`} strokeWidth={1.75} />
+            </div>
+            <span className="relative z-10 mt-1.5 inline-flex items-center gap-1 rounded border border-[#262626] bg-[#0a0a0a]/85 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-neutral-300">
+              {sources.includes('yandex') ? (
+                <>
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#FC3F1D]" />
+                  <span>Я.Карты</span>
+                </>
+              ) : (
+                <>
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#1FA84F]" />
+                  <span>2ГИС</span>
+                </>
+              )}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`relative overflow-hidden rounded-2xl border border-[#262626] bg-[#141414] ${className}`}
+    >
+      {hasWorkingPhoto ? (
+        <>
+          {!imgLoaded && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 animate-pulse bg-[#1a1a1d]"
+            />
+          )}
+          <img
+            src={activePhotoUrl}
+            alt={name}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onLoad={() => setImgLoaded(true)}
+            onError={handleImageError}
+            className={`h-full w-full object-cover transition-opacity duration-300 ${
+              imgLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0a0a0a]/80 via-black/15 to-transparent"
+          />
+          <div className="absolute bottom-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2">
+            <SourceBadges sources={sources} />
+            {nicheLabel && (
+              <span className="max-w-[180px] truncate rounded-md border border-white/[0.12] bg-[#0a0a0a]/75 px-2 py-0.5 text-[11px] font-medium text-neutral-200 backdrop-blur-md">
+                {nicheLabel}
+              </span>
+            )}
+          </div>
+        </>
+      ) : (
+        <div
+          className={`relative flex h-full w-full flex-col items-center justify-center bg-gradient-to-br ${containerClass} px-4 py-5`}
+        >
+          {/* Subtle architectural dot/grid shimmer */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-45"
+            style={{
+              backgroundImage:
+                'radial-gradient(ellipse 75% 65% at 50% 0%, rgba(255,255,255,0.09) 0%, transparent 72%)',
+            }}
+          />
+
+          <div className="relative z-10 flex flex-col items-center text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#262626] bg-[#141414]/92 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_12px_30px_rgba(0,0,0,0.5)]">
+              <Icon className={`h-5 w-5 ${iconClass}`} strokeWidth={1.75} />
+            </div>
+            {nicheLabel && (
+              <p className="mt-2.5 max-w-[260px] truncate text-[12px] font-medium text-neutral-300">
+                {nicheLabel}
+              </p>
+            )}
+          </div>
+
+          <div className="absolute bottom-2.5 left-3 z-10">
+            <SourceBadges sources={sources} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 interface SourceBadgesProps {
   sources: ('yandex' | '2gis')[];
   compact?: boolean;

@@ -23,6 +23,7 @@ import { WelcomeModal } from './components/WelcomeModal';
 import { FounderCardModal } from './components/FounderCardModal';
 import { AdminPanelTab } from './components/AdminPanelTab';
 import { PublicCardView } from './components/PublicCardView';
+import { PasswordRecoveryModal } from './components/PasswordRecoveryModal';
 
 const WELCOME_SEEN_KEY = 'vesperx_welcome_seen';
 
@@ -298,54 +299,83 @@ export default function App() {
     );
   }, [activeModalUser, store.allArticles]);
 
+  const handlePasswordRecoverySuccess = useCallback(() => {
+    store.completePasswordRecovery();
+    setActiveTab('search');
+    notify('Пароль успешно обновлён');
+  }, [store, notify]);
+
+  const globalOverlays = (
+    <>
+      <AnimatePresence>
+        {store.showLoginSplash && (
+          <VesperXSplash key="vesperx-splash" onComplete={store.dismissLoginSplash} />
+        )}
+      </AnimatePresence>
+
+      <PasswordRecoveryModal
+        open={store.passwordRecoveryOpen}
+        onSuccess={handlePasswordRecoverySuccess}
+      />
+    </>
+  );
+
   // Public VesperX ID Business Card route (/@username) — accessible to everyone
   if (publicCardUsername) {
     return (
-      <PublicCardView
-        username={publicCardUsername}
-        isAuthenticated={Boolean(store.session)}
-        currentProfile={store.session ? store.profile : undefined}
-        currentRankInfo={store.session ? store.rankInfo : undefined}
-        currentDeals={store.session ? store.deals : undefined}
-        platformUsers={store.platformUsers}
-        allCases={visibleCases}
-        onBackToApp={handleExitPublicCard}
-        onNotify={notify}
-      />
+      <>
+        {globalOverlays}
+        <PublicCardView
+          username={publicCardUsername}
+          isAuthenticated={Boolean(store.session)}
+          currentProfile={store.session ? store.profile : undefined}
+          currentRankInfo={store.session ? store.rankInfo : undefined}
+          currentDeals={store.session ? store.deals : undefined}
+          platformUsers={store.platformUsers}
+          allCases={visibleCases}
+          onBackToApp={handleExitPublicCard}
+          onNotify={notify}
+        />
+      </>
     );
   }
 
   // Initial Supabase session loading state
   if (store.authLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#000000] text-[#F5F5F7]">
-        <div className="flex flex-col items-center gap-3.5">
-          <VesperLogo size="lg" variant="hero" />
-          <div className="flex items-center gap-2 text-[13px] text-neutral-400">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
-            <span>Подключаем VesperX...</span>
+      <>
+        {globalOverlays}
+        <div className="flex min-h-screen items-center justify-center bg-[#0a0a0a] text-[#F5F5F7]">
+          <div className="flex flex-col items-center gap-3.5">
+            <VesperLogo size="lg" variant="hero" />
+            <div className="flex items-center gap-2 text-[13px] text-neutral-400">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+              <span>Подключаем VesperX...</span>
+            </div>
           </div>
         </div>
-      </div>
+      </>
     );
   }
 
   // Unauthenticated SpaceX / Linear Hero-Banner + Auth Screen
   if (!store.session) {
     return (
-      <AuthView
-        onSignInEmail={store.signInWithEmail}
-        onSignUpEmail={store.signUpWithEmail}
-        onSignInTelegram={store.signInWithTelegram}
-        onSignInOAuth={store.signInWithOAuth}
-      />
+      <>
+        {globalOverlays}
+        <AuthView
+          onSignInEmail={store.signInWithEmail}
+          onSignUpEmail={store.signUpWithEmail}
+          onSignInTelegram={store.signInWithTelegram}
+          onSignInOAuth={store.signInWithOAuth}
+        />
+      </>
     );
   }
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#050507] text-[#F5F5F7]">
-      {/* 1.5s Glossy Metallic X Splash right after Sign-in / Sign-up */}
-      {store.showLoginSplash && <VesperXSplash onComplete={store.dismissLoginSplash} />}
+      {globalOverlays}
 
       {/* Luxury Fullscreen VesperX PRO Activation Ceremony */}
       <AnimatePresence>

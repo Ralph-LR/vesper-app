@@ -318,13 +318,71 @@ async function upsertProfileResilient(params: {
   return { error: lastMessage };
 }
 
+const WELCOMED_SESSION_KEY = 'vesperx_welcomed';
+
+function isPageReloadNavigation(): boolean {
+  if (typeof window === 'undefined' || typeof performance === 'undefined') return false;
+  try {
+    const entries = performance.getEntriesByType?.('navigation') as
+      | PerformanceNavigationTiming[]
+      | undefined;
+    if (entries && entries.length > 0 && entries[0]?.type) {
+      return entries[0].type === 'reload';
+    }
+    const legacyNav = (performance as unknown as { navigation?: { type?: number } }).navigation;
+    return legacyNav?.type === 1;
+  } catch {
+    return false;
+  }
+}
+
+function hasRecoveryHashInUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location.hash.toLowerCase();
+  const search = window.location.search.toLowerCase();
+  return hash.includes('type=recovery') || search.includes('type=recovery');
+}
+
 export function useVesperStore() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [dataLoading, setDataLoading] = useState(true);
 
-  const [showLoginSplash, setShowLoginSplash] = useState(false);
+  const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState<boolean>(() =>
+    hasRecoveryHashInUrl()
+  );
+
+  const [showLoginSplash, setShowLoginSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (hasRecoveryHashInUrl()) return false;
+    if (isPageReloadNavigation()) return false;
+    try {
+      const alreadyWelcomed = window.sessionStorage.getItem(WELCOMED_SESSION_KEY) === 'true';
+      if (!alreadyWelcomed) {
+        window.sessionStorage.setItem(WELCOMED_SESSION_KEY, 'true');
+        return true;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return false;
+  });
+
   const [proCeremonyTargetName, setProCeremonyTargetName] = useState<string | null>(null);
+
+  const hadInitialSessionRef = useRef<boolean | null>(null);
+
+  const triggerAuthSplash = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      if (hasRecoveryHashInUrl()) return;
+      try {
+        window.sessionStorage.setItem(WELCOMED_SESSION_KEY, 'true');
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setShowLoginSplash(true);
+  }, []);
 
   const [companies, setCompanies] = useState<Business[]>([]);
   const [companiesError, setCompaniesError] = useState<string | null>(null);
@@ -352,7 +410,7 @@ export function useVesperStore() {
 
   const currentUserId = session?.user?.id ?? '';
 
-  // 1. Bootstrap & listen to Supabase Auth session
+  // 1. Bootstrap & listen to Supabase Auth session + PASSWORD_RECOVERY
   useEffect(() => {
     let active = true;
 
@@ -360,13 +418,22 @@ export function useVesperStore() {
       .getSession()
       .then(({ data }) => {
         if (!active) return;
-        setSession(data.session ?? null);
+        const activeSession = data.session ?? null;
+        hadInitialSessionRef.current = Boolean(activeSession);
+        setSession(activeSession);
         setAuthLoading(false);
-        if (data.session && typeof window !== 'undefined') {
+
+        if (hasRecoveryHashInUrl()) {
+          setShowLoginSplash(false);
+          setPasswordRecoveryOpen(true);
+          return;
+        }
+
+        if (activeSession && typeof window !== 'undefined') {
           const pendingOAuth = window.sessionStorage.getItem('vesperx_oauth_pending');
           if (pendingOAuth) {
             window.sessionStorage.removeItem('vesperx_oauth_pending');
-            setShowLoginSplash(true);
+            triggerAuthSplash();
           }
         }
       })
@@ -378,12 +445,29 @@ export function useVesperStore() {
       if (!active) return;
       setSession(nextSession ?? null);
       setAuthLoading(false);
-      if (event === 'SIGNED_IN' && nextSession && typeof window !== 'undefined') {
-        const pendingOAuth = window.sessionStorage.getItem('vesperx_oauth_pending');
-        if (pendingOAuth) {
-          window.sessionStorage.removeItem('vesperx_oauth_pending');
-          setShowLoginSplash(true);
+
+      if (event === 'PASSWORD_RECOVERY' || (nextSession && hasRecoveryHashInUrl())) {
+        setShowLoginSplash(false);
+        setPasswordRecoveryOpen(true);
+        hadInitialSessionRef.current = Boolean(nextSession);
+        return;
+      }
+
+      if (event === 'SIGNED_IN' && nextSession) {
+        if (typeof window !== 'undefined') {
+          const pendingOAuth = window.sessionStorage.getItem('vesperx_oauth_pending');
+          if (pendingOAuth) {
+            window.sessionStorage.removeItem('vesperx_oauth_pending');
+            triggerAuthSplash();
+          } else if (hadInitialSessionRef.current === false) {
+            // Genuine transition from logged-out to logged-in (Email / Google / Telegram)
+            triggerAuthSplash();
+          }
         }
+        hadInitialSessionRef.current = true;
+      } else if (event === 'SIGNED_OUT') {
+        hadInitialSessionRef.current = false;
+        setPasswordRecoveryOpen(false);
       }
     });
 
@@ -391,7 +475,7 @@ export function useVesperStore() {
       active = false;
       authSub.subscription.unsubscribe();
     };
-  }, []);
+  }, [triggerAuthSplash]);
 
   // Load user-scoped local workspace whenever authenticated user changes
   useEffect(() => {
@@ -989,10 +1073,10 @@ export function useVesperStore() {
       return { error: error.message };
     }
     if (data.session) {
-      setShowLoginSplash(true);
+      triggerAuthSplash();
     }
     return {};
-  }, []);
+  }, [triggerAuthSplash]);
 
   const signUpWithEmail = useCallback(
     async (params: {
@@ -1098,10 +1182,10 @@ export function useVesperStore() {
       if (!data.session) {
         return { needsEmailConfirmation: true };
       }
-      setShowLoginSplash(true);
+      triggerAuthSplash();
       return {};
     },
-    []
+    [triggerAuthSplash]
   );
 
   const signInWithTelegram = useCallback(
@@ -1137,7 +1221,7 @@ export function useVesperStore() {
               error: 'Не удалось сохранить сессию входа. Попробуйте ещё раз.',
             };
           }
-          setShowLoginSplash(true);
+          triggerAuthSplash();
           return {};
         }
 
@@ -1151,7 +1235,7 @@ export function useVesperStore() {
               error: 'Не удалось подтвердить сессию Telegram. Попробуйте ещё раз.',
             };
           }
-          setShowLoginSplash(true);
+          triggerAuthSplash();
           return {};
         }
 
@@ -1164,7 +1248,7 @@ export function useVesperStore() {
         };
       }
     },
-    []
+    [triggerAuthSplash]
   );
 
   const signInWithOAuth = useCallback(
@@ -1214,6 +1298,7 @@ export function useVesperStore() {
   }, []);
 
   const dismissLoginSplash = useCallback(() => setShowLoginSplash(false), []);
+  const completePasswordRecovery = useCallback(() => setPasswordRecoveryOpen(false), []);
   const dismissProCeremony = useCallback(() => setProCeremonyTargetName(null), []);
 
   // 5. Cloud & Community mutations
@@ -2523,6 +2608,8 @@ export function useVesperStore() {
     dataLoading,
     showLoginSplash,
     dismissLoginSplash,
+    passwordRecoveryOpen,
+    completePasswordRecovery,
     proCeremonyTargetName,
     dismissProCeremony,
     profile,
