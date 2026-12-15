@@ -392,6 +392,44 @@
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
+/* Atmospheric Orbital VESPERX Big Logo Watermark (pulse + 7.5s diagonal shimmer) */
+@keyframes vesperx-watermark-breathe {
+  0%, 100% {
+    opacity: 0.036;
+  }
+  50% {
+    opacity: 0.052;
+  }
+}
+
+@keyframes vesperx-watermark-shimmer {
+  0% {
+    transform: translate3d(-120%, -18%, 0) rotate(-18deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.95;
+  }
+  42% {
+    transform: translate3d(135%, 18%, 0) rotate(-18deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(135%, 18%, 0) rotate(-18deg);
+    opacity: 0;
+  }
+}
+
+.vesperx-watermark-breathe {
+  animation: vesperx-watermark-breathe 7.5s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.vesperx-watermark-shimmer {
+  animation: vesperx-watermark-shimmer 7.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-vesper-orb,
   .animate-vesper-radar,
@@ -406,7 +444,9 @@
   .vesperx-ceremony-card-shell,
   .vesperx-ceremony-wave-1,
   .vesperx-ceremony-wave-2,
-  .vesperx-ceremony-wave-3 {
+  .vesperx-ceremony-wave-3,
+  .vesperx-watermark-breathe,
+  .vesperx-watermark-shimmer {
     animation: none !important;
   }
 }

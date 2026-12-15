@@ -58,6 +58,7 @@ import {
   WhatsAppLogo,
 } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
+import { VesperOrbitalWatermark } from './VesperOrbitalWatermark';
 import {
   formatPhoneDigitsForLink,
   isDirectTelegramUsername,
@@ -129,8 +130,11 @@ function getDirectPhoneDigits(business: Business): string {
   return formatPhoneDigitsForLink(business.phone);
 }
 
-function hasDirectMessengerInDb(business: Business): boolean {
-  return Boolean(getDirectTelegramUrl(business) || getDirectWhatsappUrl(business));
+function hasDirectMobilePhone(business: Business): boolean {
+  const digits =
+    formatPhoneDigitsForLink(business.phone) ||
+    formatPhoneDigitsForLink(business.whatsappPhone);
+  return /^79\d{9}$/.test(digits);
 }
 
 const NICHE_ICONS: Record<
@@ -238,8 +242,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const [selectedCity, setSelectedCity] = useState<string>('Все города');
   const [selectedNiche, setSelectedNiche] = useState<NicheFilterId>('all');
   const [onlyNoSite, setOnlyNoSite] = useState<boolean>(true);
-  const [onlyWithMessengers, setOnlyWithMessengers] = useState<boolean>(false);
-  const [minRating45, setMinRating45] = useState<boolean>(false);
+  const [onlyBrokenSite, setOnlyBrokenSite] = useState<boolean>(false);
+  const [onlyWithTelegram, setOnlyWithTelegram] = useState<boolean>(false);
+  const [onlyWithWhatsapp, setOnlyWithWhatsapp] = useState<boolean>(false);
+  const [onlyWithMobilePhone, setOnlyWithMobilePhone] = useState<boolean>(false);
+  const [minRating, setMinRating] = useState<0 | 4.2 | 4.5>(0);
+  const [minReviews50, setMinReviews50] = useState<boolean>(false);
   const [openMenu, setOpenMenu] = useState<OpenFilterMenu>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [selectedId, setSelectedId] = useState<string>('');
@@ -250,8 +258,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     if (match) {
       setSelectedCity('Все города');
       setSelectedNiche('all');
-      setOnlyWithMessengers(false);
-      setMinRating45(false);
+      setOnlyBrokenSite(false);
+      setOnlyWithTelegram(false);
+      setOnlyWithWhatsapp(false);
+      setOnlyWithMobilePhone(false);
+      setMinRating(0);
+      setMinReviews50(false);
       if (match.status !== 'no_site') {
         setOnlyNoSite(false);
       }
@@ -261,9 +273,13 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     } else if (initialFocusCompany.name) {
       setSelectedCity('Все города');
       setSelectedNiche('all');
-      setOnlyWithMessengers(false);
-      setMinRating45(false);
       setOnlyNoSite(false);
+      setOnlyBrokenSite(false);
+      setOnlyWithTelegram(false);
+      setOnlyWithWhatsapp(false);
+      setOnlyWithMobilePhone(false);
+      setMinRating(0);
+      setMinReviews50(false);
       setQuery(initialFocusCompany.name);
       setCurrentPage(1);
     }
@@ -311,14 +327,29 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     [platformUsers, trimmedQuery]
   );
 
-  // Ranked list filtered by popover toggles (used for accurate city & niche counters)
+  // Ranked list filtered by popover rules (used for accurate live niche counters)
   const baseResultsWithToggles = useMemo(() => {
     if (isAtMentionQuery) return [];
     const ranked = searchAndRankBusinesses(businesses, trimmedQuery);
     return ranked.filter((biz) => {
-      if (onlyNoSite && biz.status !== 'no_site') return false;
-      if (onlyWithMessengers && !hasDirectMessengerInDb(biz)) return false;
-      if (minRating45 && biz.rating < 4.5) return false;
+      // Site status group: if both checked, match either no_site OR broken_site
+      if (onlyNoSite && onlyBrokenSite) {
+        if (biz.status !== 'no_site' && biz.status !== 'broken_site') return false;
+      } else if (onlyNoSite) {
+        if (biz.status !== 'no_site') return false;
+      } else if (onlyBrokenSite) {
+        if (biz.status !== 'broken_site') return false;
+      }
+
+      // Channels group
+      if (onlyWithTelegram && !getDirectTelegramUrl(biz)) return false;
+      if (onlyWithWhatsapp && !getDirectWhatsappUrl(biz)) return false;
+      if (onlyWithMobilePhone && !hasDirectMobilePhone(biz)) return false;
+
+      // Rating & reviews group
+      if (minRating > 0 && biz.rating < minRating) return false;
+      if (minReviews50 && biz.reviewCount < 50) return false;
+
       return true;
     });
   }, [
@@ -326,8 +357,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     trimmedQuery,
     isAtMentionQuery,
     onlyNoSite,
-    onlyWithMessengers,
-    minRating45,
+    onlyBrokenSite,
+    onlyWithTelegram,
+    onlyWithWhatsapp,
+    onlyWithMobilePhone,
+    minRating,
+    minReviews50,
   ]);
 
   const baseResultsWithoutNiche = useMemo(
@@ -365,8 +400,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     selectedCity,
     selectedNiche,
     onlyNoSite,
-    onlyWithMessengers,
-    minRating45,
+    onlyBrokenSite,
+    onlyWithTelegram,
+    onlyWithWhatsapp,
+    onlyWithMobilePhone,
+    minRating,
+    minReviews50,
   ]);
 
   const paginatedResults = useMemo(() => {
@@ -424,23 +463,47 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   }, []);
 
   const activePopoverFiltersCount =
-    (onlyNoSite ? 1 : 0) + (onlyWithMessengers ? 1 : 0) + (minRating45 ? 1 : 0);
+    (onlyNoSite ? 1 : 0) +
+    (onlyBrokenSite ? 1 : 0) +
+    (onlyWithTelegram ? 1 : 0) +
+    (onlyWithWhatsapp ? 1 : 0) +
+    (onlyWithMobilePhone ? 1 : 0) +
+    (minRating > 0 ? 1 : 0) +
+    (minReviews50 ? 1 : 0);
 
   const hasActiveFilters =
     Boolean(trimmedQuery) ||
     selectedCity !== 'Все города' ||
     selectedNiche !== 'all' ||
     !onlyNoSite ||
-    onlyWithMessengers ||
-    minRating45;
+    onlyBrokenSite ||
+    onlyWithTelegram ||
+    onlyWithWhatsapp ||
+    onlyWithMobilePhone ||
+    minRating > 0 ||
+    minReviews50;
+
+  const handleResetPopoverFilters = () => {
+    setOnlyNoSite(false);
+    setOnlyBrokenSite(false);
+    setOnlyWithTelegram(false);
+    setOnlyWithWhatsapp(false);
+    setOnlyWithMobilePhone(false);
+    setMinRating(0);
+    setMinReviews50(false);
+  };
 
   const handleResetFilters = () => {
     setQuery('');
     setSelectedCity('Все города');
     setSelectedNiche('all');
     setOnlyNoSite(true);
-    setOnlyWithMessengers(false);
-    setMinRating45(false);
+    setOnlyBrokenSite(false);
+    setOnlyWithTelegram(false);
+    setOnlyWithWhatsapp(false);
+    setOnlyWithMobilePhone(false);
+    setMinRating(0);
+    setMinReviews50(false);
     setOpenMenu(null);
     setCurrentPage(1);
     setSelectedId('');
@@ -450,9 +513,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     setQuery('');
     setSelectedCity('Все города');
     setSelectedNiche('all');
-    setOnlyNoSite(false);
-    setOnlyWithMessengers(false);
-    setMinRating45(false);
+    handleResetPopoverFilters();
     setOpenMenu(null);
     setCurrentPage(1);
     setSelectedId('');
@@ -543,19 +604,23 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     : '';
   const selectedMapUrl = selectedBusiness?.yandexMapsUrl?.trim() || null;
 
-  const listAnimationKey = `${selectedCity}-${selectedNiche}-${onlyNoSite ? 'ns' : 'all'}-${onlyWithMessengers ? 'm' : 'a'}-${minRating45 ? '45' : '0'}-${safePage}`;
+  const listAnimationKey = `${selectedCity}-${selectedNiche}-${onlyNoSite ? 'ns' : 'a'}-${onlyBrokenSite ? 'br' : 'a'}-${onlyWithTelegram ? 'tg' : 'a'}-${onlyWithWhatsapp ? 'wa' : 'a'}-${onlyWithMobilePhone ? 'mob' : 'a'}-${minRating}-${minReviews50 ? '50' : '0'}-${safePage}`;
   const selectedNicheOption =
     CATALOG_NICHES.find((n) => n.id === selectedNiche) ?? CATALOG_NICHES[0];
   const ActiveNicheIcon = NICHE_ICONS[selectedNicheOption.id];
 
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col px-3 pb-20 pt-3 sm:px-5 md:pb-4 lg:px-6">
-      {/* 1. MONOLITHIC SINGLE-ROW GLASS CAPSULE FILTER BAR (Raycast / Linear) */}
-      <section aria-label="Фильтры каталога" className="relative z-30 pb-3.5">
-        <div
-          ref={filterBarRef}
-          className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[#111113]/90 p-1.5 backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07),0_16px_42px_rgba(0,0,0,0.48)] lg:flex-nowrap"
-        >
+    <div className="relative">
+      {/* Atmospheric SpaceX-inspired VESPERX Big Logo Watermark behind translucent cards */}
+      <VesperOrbitalWatermark />
+
+      <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-col px-3 pb-20 pt-3 sm:px-5 md:pb-4 lg:px-6">
+        {/* 1. MONOLITHIC SINGLE-ROW GLASS CAPSULE FILTER BAR (Raycast / Linear) */}
+        <section aria-label="Фильтры каталога" className="relative z-30 pb-3.5">
+          <div
+            ref={filterBarRef}
+            className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[#111113]/85 p-1.5 backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07),0_16px_42px_rgba(0,0,0,0.48)] lg:flex-nowrap"
+          >
           {/* 1) Search input (transparent background, flex-1, ⌘K hint) */}
           <div className="relative min-w-[200px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
@@ -762,86 +827,209 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 <motion.div
                   {...DROPDOWN_MOTION}
                   role="dialog"
-                  aria-label="Дополнительные фильтры"
-                  className="absolute right-0 top-[calc(100%+8px)] z-50 w-72 overflow-hidden rounded-xl border border-white/10 bg-[#161618] p-2 shadow-2xl shadow-black/80"
+                  aria-label="Расширенные фильтры"
+                  className="absolute right-0 top-[calc(100%+8px)] z-50 w-72 space-y-4 overflow-hidden rounded-2xl border border-white/10 bg-[#161618]/95 p-4 shadow-2xl shadow-black/85 backdrop-blur-xl"
                 >
-                  <div className="space-y-1">
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={onlyNoSite}
-                      onClick={() => setOnlyNoSite((v) => !v)}
-                      className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.05] hover:text-white"
-                    >
-                      <span>Только без сайта</span>
-                      <span
-                        className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                          onlyNoSite
-                            ? 'border-white bg-white text-black'
-                            : 'border-white/20 bg-transparent text-transparent'
-                        }`}
+                  {/* Group 1: Статус сайта */}
+                  <div>
+                    <p className="mb-2 text-[11.5px] font-semibold tracking-[0.02em] text-neutral-400">
+                      Статус сайта
+                    </p>
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={onlyNoSite}
+                        onClick={() => setOnlyNoSite((v) => !v)}
+                        className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.06] hover:text-white"
                       >
-                        <Check className="h-3 w-3" strokeWidth={2.5} />
-                      </span>
-                    </button>
+                        <span>Только без сайта</span>
+                        <span
+                          className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                            onlyNoSite
+                              ? 'border-white bg-white text-black'
+                              : 'border-white/20 bg-transparent text-transparent'
+                          }`}
+                        >
+                          <Check className="h-3 w-3" strokeWidth={2.5} />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={onlyBrokenSite}
+                        onClick={() => setOnlyBrokenSite((v) => !v)}
+                        className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.06] hover:text-white"
+                      >
+                        <span>Сломан сайт / ошибка SSL</span>
+                        <span
+                          className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                            onlyBrokenSite
+                              ? 'border-white bg-white text-black'
+                              : 'border-white/20 bg-transparent text-transparent'
+                          }`}
+                        >
+                          <Check className="h-3 w-3" strokeWidth={2.5} />
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Group 2: Каналы связи */}
+                  <div className="border-t border-white/[0.07] pt-3.5">
+                    <p className="mb-2 text-[11.5px] font-semibold tracking-[0.02em] text-neutral-400">
+                      Каналы связи
+                    </p>
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={onlyWithTelegram}
+                        onClick={() => setOnlyWithTelegram((v) => !v)}
+                        className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.06] hover:text-white"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <TelegramLogo className="h-3.5 w-3.5 text-[#38bdf8]" />
+                          <span>Есть Telegram</span>
+                        </span>
+                        <span
+                          className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                            onlyWithTelegram
+                              ? 'border-white bg-white text-black'
+                              : 'border-white/20 bg-transparent text-transparent'
+                          }`}
+                        >
+                          <Check className="h-3 w-3" strokeWidth={2.5} />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={onlyWithWhatsapp}
+                        onClick={() => setOnlyWithWhatsapp((v) => !v)}
+                        className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.06] hover:text-white"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <WhatsAppLogo className="h-3.5 w-3.5 text-[#4ade80]" />
+                          <span>Есть WhatsApp</span>
+                        </span>
+                        <span
+                          className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                            onlyWithWhatsapp
+                              ? 'border-white bg-white text-black'
+                              : 'border-white/20 bg-transparent text-transparent'
+                          }`}
+                        >
+                          <Check className="h-3 w-3" strokeWidth={2.5} />
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={onlyWithMobilePhone}
+                        onClick={() => setOnlyWithMobilePhone((v) => !v)}
+                        className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.06] hover:text-white"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Phone className="h-3.5 w-3.5 text-zinc-300" />
+                          <span>Есть прямой мобильный</span>
+                        </span>
+                        <span
+                          className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                            onlyWithMobilePhone
+                              ? 'border-white bg-white text-black'
+                              : 'border-white/20 bg-transparent text-transparent'
+                          }`}
+                        >
+                          <Check className="h-3 w-3" strokeWidth={2.5} />
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Group 3: Рейтинг и отзывы */}
+                  <div className="border-t border-white/[0.07] pt-3.5">
+                    <p className="mb-2 text-[11.5px] font-semibold tracking-[0.02em] text-neutral-400">
+                      Рейтинг и отзывы
+                    </p>
+
+                    <div
+                      role="radiogroup"
+                      aria-label="Минимальный рейтинг"
+                      className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#0e0e11] p-1"
+                    >
+                      {(
+                        [
+                          { value: 0, label: 'Любой' },
+                          { value: 4.2, label: 'От 4.2 ★' },
+                          { value: 4.5, label: 'От 4.5 ★' },
+                        ] as const
+                      ).map((opt) => {
+                        const isActive = minRating === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={isActive}
+                            onClick={() => setMinRating(opt.value)}
+                            className={`rounded-lg px-2 py-1.5 text-[11.5px] font-medium whitespace-nowrap transition-all duration-150 ${
+                              isActive
+                                ? 'bg-white text-black shadow-sm'
+                                : 'text-neutral-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
 
                     <button
                       type="button"
-                      role="checkbox"
-                      aria-checked={onlyWithMessengers}
-                      onClick={() => setOnlyWithMessengers((v) => !v)}
-                      className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.05] hover:text-white"
+                      role="switch"
+                      aria-checked={minReviews50}
+                      onClick={() => setMinReviews50((v) => !v)}
+                      className="mt-2.5 flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.06] hover:text-white"
                     >
-                      <span>Есть Telegram или WhatsApp</span>
+                      <span>От 50+ отзывов</span>
                       <span
-                        className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                          onlyWithMessengers
-                            ? 'border-white bg-white text-black'
-                            : 'border-white/20 bg-transparent text-transparent'
+                        aria-hidden="true"
+                        className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                          minReviews50 ? 'bg-white' : 'bg-white/15'
                         }`}
                       >
-                        <Check className="h-3 w-3" strokeWidth={2.5} />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={minRating45}
-                      onClick={() => setMinRating45((v) => !v)}
-                      className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.05] hover:text-white"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <span>Рейтинг от 4.5</span>
-                        <Star className="h-3 w-3 fill-amber-400/90 text-amber-400/90" />
-                      </span>
-                      <span
-                        className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                          minRating45
-                            ? 'border-white bg-white text-black'
-                            : 'border-white/20 bg-transparent text-transparent'
-                        }`}
-                      >
-                        <Check className="h-3 w-3" strokeWidth={2.5} />
+                        <span
+                          className={`inline-block h-3.5 w-3.5 rounded-full transition-transform duration-200 ${
+                            minReviews50
+                              ? 'translate-x-4 bg-black'
+                              : 'translate-x-0.5 bg-neutral-400'
+                          }`}
+                        />
                       </span>
                     </button>
                   </div>
 
-                  {activePopoverFiltersCount > 0 && (
-                    <div className="mt-1.5 border-t border-white/[0.08] pt-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOnlyNoSite(false);
-                          setOnlyWithMessengers(false);
-                          setMinRating45(false);
-                        }}
-                        className="w-full rounded-lg px-2.5 py-1.5 text-left text-[12px] font-medium text-neutral-400 transition-colors hover:bg-white/[0.05] hover:text-white"
-                      >
-                        Снять все ограничения
-                      </button>
-                    </div>
-                  )}
+                  {/* Popover Footer: Сбросить все + Применить */}
+                  <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3">
+                    <button
+                      type="button"
+                      onClick={handleResetPopoverFilters}
+                      className="text-[12.5px] font-medium text-neutral-400 transition-colors hover:text-white"
+                    >
+                      Сбросить все
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenu(null)}
+                      className="inline-flex h-8 items-center justify-center rounded-lg bg-white px-3.5 text-[12.5px] font-semibold text-black transition-all duration-150 hover:bg-neutral-200 active:scale-[0.97]"
+                    >
+                      Применить
+                    </button>
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -889,7 +1077,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       {matchedUsers.length > 0 && (
         <section
           aria-label="Участники VesperX"
-          className="mb-3.5 rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
+          className="mb-3.5 rounded-2xl border border-white/[0.08] bg-[#111113]/85 p-3.5 backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
         >
           <div className="mb-2.5 flex items-center justify-between text-[12px] text-neutral-400">
             <span>Участники VesperX · {matchedUsers.length}</span>
@@ -1013,7 +1201,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
           </div>
         </div>
       ) : !isAtMentionQuery && businesses.length === 0 ? (
-        <div className="flex min-h-[380px] flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#111113] px-6 py-14 text-center shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
+        <div className="flex min-h-[380px] flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#111113]/85 px-6 py-14 text-center backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/10 bg-[#0b0b0d] text-neutral-300">
             <Briefcase className="h-5 w-5" />
           </div>
@@ -1040,7 +1228,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
           )}
         </div>
       ) : results.length === 0 && !isAtMentionQuery ? (
-        <div className="flex min-h-[380px] flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#111113] px-6 py-14 text-center shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
+        <div className="flex min-h-[380px] flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#111113]/85 px-6 py-14 text-center backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
           <p className="font-display text-[17px] font-semibold text-white">
             По заданным фильтрам компании не найдены
           </p>
@@ -1088,10 +1276,10 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       ease: [0.16, 1, 0.3, 1],
                     }}
                     onClick={() => handleSelectCompany(biz.id)}
-                    className={`group flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition-all duration-200 ${
+                    className={`group flex w-full items-center gap-3 rounded-2xl border p-3 text-left backdrop-blur-md transition-all duration-200 ${
                       isSelected
-                        ? 'border-white/30 bg-[#17171c] shadow-[0_0_0_1px_rgba(255,255,255,0.12),0_12px_30px_rgba(0,0,0,0.52),0_0_24px_rgba(255,255,255,0.04)]'
-                        : 'border-white/[0.07] bg-[#111113] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] hover:-translate-y-[1px] hover:border-white/[0.16] hover:bg-[#151519] hover:shadow-[0_10px_28px_rgba(0,0,0,0.45)]'
+                        ? 'border-white/30 bg-[#17171c]/90 shadow-[0_0_0_1px_rgba(255,255,255,0.12),0_12px_30px_rgba(0,0,0,0.52),0_0_24px_rgba(255,255,255,0.05)]'
+                        : 'border-white/[0.08] bg-[#111113]/85 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] hover:translate-x-[2px] hover:border-white/[0.18] hover:bg-[#16161b]/90 hover:shadow-[0_0_22px_rgba(255,255,255,0.055),0_10px_28px_rgba(0,0,0,0.45)]'
                     }`}
                   >
                     {/* Left: 44x44 square niche icon or mini photo */}
@@ -1128,7 +1316,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Right: ★ Rating on top, calm «Нет сайта» + Messenger icons below */}
+                    {/* Right: ★ Rating on top, calm «Нет сайта» + Vivid colored channel icons below */}
                     <div className="flex shrink-0 flex-col items-end justify-between gap-1.5">
                       <span className="inline-flex items-center gap-1 font-mono text-[12px] tabular-nums text-neutral-200">
                         <Star className="h-3 w-3 fill-amber-400/90 text-amber-400/90" />
@@ -1158,19 +1346,27 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         >
                           <span
                             title={hasTg ? 'Есть Telegram' : 'Telegram не указан'}
-                            className={hasTg ? 'text-neutral-200' : 'text-neutral-700/45'}
+                            className={
+                              hasTg
+                                ? 'text-[#38bdf8] drop-shadow-[0_0_6px_rgba(56,189,248,0.35)]'
+                                : 'text-neutral-700/35'
+                            }
                           >
                             <TelegramLogo className="h-3.5 w-3.5" />
                           </span>
                           <span
                             title={hasWa ? 'Есть WhatsApp' : 'WhatsApp не указан'}
-                            className={hasWa ? 'text-neutral-200' : 'text-neutral-700/45'}
+                            className={
+                              hasWa
+                                ? 'text-[#4ade80] drop-shadow-[0_0_6px_rgba(74,222,128,0.32)]'
+                                : 'text-neutral-700/35'
+                            }
                           >
                             <WhatsAppLogo className="h-3.5 w-3.5" />
                           </span>
                           <span
                             title={hasPhone ? 'Есть телефон' : 'Телефон не указан'}
-                            className={hasPhone ? 'text-neutral-200' : 'text-neutral-700/45'}
+                            className={hasPhone ? 'text-zinc-300' : 'text-neutral-700/35'}
                           >
                             <Phone className="h-3 w-3" />
                           </span>
@@ -1184,7 +1380,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
             {/* Compact pagination bar */}
             {totalPages > 1 && (
-              <div className="mt-2.5 flex shrink-0 items-center justify-between rounded-xl border border-white/[0.08] bg-[#111113] px-3 py-2 text-[12px] text-neutral-400">
+              <div className="mt-2.5 flex shrink-0 items-center justify-between rounded-xl border border-white/[0.08] bg-[#111113]/85 px-3 py-2 text-[12px] text-neutral-400 backdrop-blur-md">
                 <span className="font-mono tabular-nums">
                   {(safePage - 1) * PAGE_SIZE + 1}–
                   {Math.min(safePage * PAGE_SIZE, results.length)} из {results.length}
@@ -1233,7 +1429,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   className="flex min-h-full flex-col gap-3"
                 >
                   {/* TOP CARD: Company Header + Why They Need a Site + Direct Contacts */}
-                  <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_18px_40px_rgba(0,0,0,0.42)] sm:p-5">
+                  <div className="rounded-2xl border border-white/[0.08] bg-[#111113]/85 p-4 backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_18px_40px_rgba(0,0,0,0.42)] sm:p-5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-3.5">
                         <CompanyCompactAvatar
@@ -1361,11 +1557,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={handleSilentCopyOffer}
-                            className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#18181d] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/25 hover:bg-[#1f1f26]"
+                            className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#4da8ff] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#0088cc]/25 hover:border-[#0088cc]/50"
                           >
-                            <TelegramLogo className="h-4 w-4 shrink-0 text-neutral-200" />
+                            <TelegramLogo className="h-4 w-4 shrink-0 text-[#4da8ff]" />
                             <span>Telegram</span>
-                            <ExternalLink className="h-3 w-3 text-neutral-500" />
+                            <ExternalLink className="h-3 w-3 opacity-75" />
                           </a>
                         )}
 
@@ -1375,28 +1571,28 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={handleSilentCopyOffer}
-                            className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#18181d] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/25 hover:bg-[#1f1f26]"
+                            className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#25d366]/30 bg-[#25d366]/12 px-3.5 text-[13px] font-medium text-[#4ade80] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#25d366]/20 hover:border-[#25d366]/50"
                           >
-                            <WhatsAppLogo className="h-4 w-4 shrink-0 text-neutral-200" />
+                            <WhatsAppLogo className="h-4 w-4 shrink-0 text-[#4ade80]" />
                             <span>WhatsApp</span>
-                            <ExternalLink className="h-3 w-3 text-neutral-500" />
+                            <ExternalLink className="h-3 w-3 opacity-75" />
                           </a>
                         )}
 
                         {selectedPhoneDigits && (
-                          <div className="inline-flex h-9.5 items-stretch overflow-hidden rounded-xl border border-white/[0.1] bg-[#18181d] transition-colors hover:border-white/25">
+                          <div className="inline-flex h-9.5 items-stretch overflow-hidden rounded-xl border border-zinc-700 bg-zinc-800/60 transition-colors hover:border-zinc-500">
                             <a
                               href={`tel:+${selectedPhoneDigits}`}
-                              className="inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#222229]"
+                              className="inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-zinc-100 whitespace-nowrap transition-colors hover:bg-zinc-700"
                               title={`Позвонить ${selectedBusiness.phone}`}
                             >
-                              <Phone className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
+                              <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-200" />
                               <span>Позвонить</span>
                             </a>
                             <button
                               type="button"
                               onClick={handleCopyPhone}
-                              className="inline-flex items-center gap-1.5 border-l border-white/[0.09] px-3 text-[12.5px] font-medium text-neutral-300 whitespace-nowrap transition-colors hover:bg-[#222229] hover:text-white"
+                              className="inline-flex items-center gap-1.5 border-l border-zinc-700 px-3 text-[12.5px] font-medium text-zinc-200 whitespace-nowrap transition-colors hover:bg-zinc-700 hover:text-white"
                               title={`Скопировать ${selectedBusiness.phone}`}
                             >
                               {copiedPhone ? (
@@ -1406,7 +1602,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                                 </>
                               ) : (
                                 <>
-                                  <Copy className="h-3.5 w-3.5 text-neutral-400" />
+                                  <Copy className="h-3.5 w-3.5 text-zinc-300" />
                                   <span>Скопировать номер</span>
                                 </>
                               )}
@@ -1419,11 +1615,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             href={selectedMapUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0c0c0f] px-3.5 text-[13px] font-medium text-neutral-300 whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/20 hover:text-white"
+                            className="inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3.5 text-[13px] font-medium text-neutral-100 whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/25 hover:bg-white/[0.11] hover:text-white"
                           >
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
                             <span>Открыть на карте</span>
-                            <ArrowUpRight className="h-3.5 w-3.5 text-neutral-500" />
+                            <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
                           </a>
                         )}
                       </div>
@@ -1431,7 +1627,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   </div>
 
                   {/* BOTTOM CARD: Offer Agent fills remaining panel height cleanly (no black void) */}
-                  <div className="flex flex-1 flex-col rounded-2xl border border-white/[0.08] bg-[#111113] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_18px_40px_rgba(0,0,0,0.42)] sm:p-5">
+                  <div className="flex flex-1 flex-col rounded-2xl border border-white/[0.08] bg-[#111113]/85 p-4 backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_18px_40px_rgba(0,0,0,0.42)] sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[13.5px] font-semibold text-white">
                         Оффер-агент · Первое сообщение
@@ -1439,7 +1635,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       <button
                         type="button"
                         onClick={handleRegenerateOffer}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b0b0d] px-2.5 text-[12px] font-medium text-neutral-300 whitespace-nowrap transition-all duration-200 hover:border-white/20 hover:text-white active:scale-[0.97]"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b0b0d]/90 px-2.5 text-[12px] font-medium text-neutral-300 whitespace-nowrap transition-all duration-200 hover:border-white/20 hover:text-white active:scale-[0.97]"
                       >
                         <RefreshCw
                           className={`h-3.5 w-3.5 transition-transform duration-300 ${
@@ -1450,11 +1646,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       </button>
                     </div>
 
-                    {/* 3 Style Tabs */}
+                    {/* 3 Style Tabs — crisp high-contrast white active tab */}
                     <div
                       role="tablist"
                       aria-label="Стиль сообщения"
-                      className="mt-3 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.07] bg-[#0b0b0d] p-1"
+                      className="mt-3 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#0b0b0d]/90 p-1"
                     >
                       {OFFER_AGENT_STYLES.map((styleOpt) => {
                         const isActive =
@@ -1470,10 +1666,10 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               setOfferStyle(styleOpt.id);
                               setOfferVariant(0);
                             }}
-                            className={`rounded-lg px-2 py-1.5 text-[12px] font-medium whitespace-nowrap transition-all duration-200 ${
+                            className={`rounded-lg px-2 py-1.5 text-[12px] whitespace-nowrap transition-all duration-200 ${
                               isActive
-                                ? 'bg-[#1f1f24] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
-                                : 'text-neutral-400 hover:text-neutral-200'
+                                ? 'bg-white font-semibold text-black shadow-sm'
+                                : 'font-medium text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-100'
                             }`}
                           >
                             {styleOpt.label}
@@ -1497,8 +1693,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               onClick={() => setSelectedCustomScriptId(script.id)}
                               className={`max-w-[200px] shrink-0 truncate rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
                                 isActive
-                                  ? 'border-white/30 bg-[#1f1f24] text-white'
-                                  : 'border-white/[0.08] bg-[#0b0b0d] text-neutral-400 hover:border-white/20 hover:text-neutral-200'
+                                  ? 'border-white bg-white text-black'
+                                  : 'border-white/[0.08] bg-[#0b0b0d]/90 text-neutral-400 hover:border-white/20 hover:text-neutral-200'
                               }`}
                             >
                               {script.title}
@@ -1513,15 +1709,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       value={messageDraft}
                       onChange={(e) => setMessageDraft(e.target.value)}
                       aria-label="Текст первого сообщения"
-                      className="mt-3 min-h-[145px] w-full flex-1 resize-none rounded-xl border border-white/[0.07] bg-[#0b0b0d] p-3.5 text-[13.5px] leading-[1.6] text-neutral-100 transition-colors focus:border-white/25 focus:outline-none"
+                      className="mt-3 min-h-[145px] w-full flex-1 resize-none rounded-xl border border-white/[0.07] bg-[#0b0b0d]/85 p-3.5 text-[13.5px] leading-[1.6] text-neutral-100 transition-colors focus:border-white/25 focus:outline-none"
                     />
 
-                    {/* Action buttons footer */}
-                    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                    {/* Action buttons footer pinned cleanly to bottom */}
+                    <div className="mt-auto flex flex-wrap items-center justify-between gap-2.5 pt-3.5">
                       <button
                         type="button"
                         onClick={handleCopyOffer}
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#18181d] px-4 text-[13px] font-medium text-neutral-100 whitespace-nowrap transition-all duration-200 hover:border-white/25 hover:bg-[#202028] active:scale-[0.98]"
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-zinc-800/60 px-4 text-[13px] font-medium text-neutral-100 whitespace-nowrap transition-all duration-200 hover:border-white/25 hover:bg-zinc-700/80 active:scale-[0.98]"
                       >
                         {copiedOffer ? (
                           <>
@@ -1530,7 +1726,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           </>
                         ) : (
                           <>
-                            <Copy className="h-4 w-4 text-neutral-400" />
+                            <Copy className="h-4 w-4 text-neutral-300" />
                             <span>Скопировать текст</span>
                           </>
                         )}
@@ -1539,7 +1735,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       <button
                         type="button"
                         onClick={handleAddToDealsClick}
-                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-white px-5 text-[13px] font-semibold text-black whitespace-nowrap shadow-[0_6px_20px_rgba(255,255,255,0.12)] transition-all duration-200 hover:-translate-y-[1px] hover:bg-neutral-200 active:scale-[0.98]"
+                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-white px-5 text-[13px] font-semibold text-black whitespace-nowrap shadow-[0_8px_28px_rgba(255,255,255,0.2)] transition-all duration-200 hover:-translate-y-[1px] hover:bg-neutral-100 hover:shadow-[0_10px_32px_rgba(255,255,255,0.28)] active:scale-[0.98]"
                       >
                         {activeDeal ? (
                           <>
@@ -1561,6 +1757,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
           )}
         </div>
       ) : null}
+      </div>
     </div>
   );
 };
