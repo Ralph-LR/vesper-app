@@ -279,7 +279,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
   };
 
   return (
-    <div className="min-h-[calc(100vh-106px)] bg-[#09090b] pb-20 md:pb-12">
+    <div className="min-h-[calc(100vh-106px)] pb-20 md:pb-12">
       <div className="mx-auto max-w-[1220px] px-4 pt-6 sm:px-6 lg:px-8">
         {/* Header + Niche Filter Chips + Add CTA */}
         <header className="border-b border-[#27272a] pb-4">

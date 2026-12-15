@@ -36,11 +36,9 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
     firstName && firstName.toLowerCase() !== 'member' ? `, ${firstName}` : '';
 
   const baseCountLabel =
-    companiesCount >= 10
-      ? `${companiesCount.toLocaleString('ru-RU')}+ компаний`
-      : companiesCount > 0
-        ? `${companiesCount} компаний`
-        : 'Живая база Supabase';
+    companiesCount > 0
+      ? `${companiesCount.toLocaleString('ru-RU')}+ компаний в базе`
+      : '1 000+ компаний в базе';
 
   return (
     <AnimatePresence>

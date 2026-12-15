@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import {
   AccountRole,
+  AutoFlowLeadInput,
   Business,
   CaseStudy,
   CustomScript,
@@ -133,6 +134,9 @@ interface ProfileViewProps {
     }
   ) => Promise<{ error?: string }>;
   onAdminDeleteCompany: (companyId: string) => Promise<{ error?: string }>;
+  onBulkInsertCompanies: (
+    items: AutoFlowLeadInput[]
+  ) => Promise<{ insertedCount: number; duplicateCount: number; error?: string }>;
   onAdminToggleCaseHidden: (caseId: string, hidden: boolean) => Promise<{ error?: string }>;
   onPublishCase: (params: {
     clientName: string;
@@ -185,6 +189,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onAdminCreateCompany,
   onAdminUpdateCompany,
   onAdminDeleteCompany,
+  onBulkInsertCompanies,
   onAdminToggleCaseHidden,
   onPublishCase,
   onOpenPublicCard,
@@ -1873,6 +1878,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onAdminCreateCompany={onAdminCreateCompany}
             onAdminUpdateCompany={onAdminUpdateCompany}
             onAdminDeleteCompany={onAdminDeleteCompany}
+            onBulkInsertCompanies={onBulkInsertCompanies}
             onAdminToggleCaseHidden={onAdminToggleCaseHidden}
             onPublishCase={onPublishCase}
             onNotify={onNotify}

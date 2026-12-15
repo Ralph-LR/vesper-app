@@ -17,17 +17,31 @@ export const VesperOrbitalWatermark: React.FC = () => {
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-0 flex select-none items-center justify-center overflow-hidden"
     >
-      {/* Subtle monochrome depth vignette behind the emblem */}
+      {/* Drifting Ambient Mesh Glow: deep dark-graphite + subtle silver-blue light orbs */}
       <div
-        className="absolute h-[54vh] w-[76vw] max-w-[1160px] rounded-full blur-[120px]"
+        className="vesperx-mesh-orb-a absolute -left-[12%] -top-[18%] h-[68vh] w-[58vw] max-w-[920px] rounded-full blur-[130px]"
         style={{
           background:
-            'radial-gradient(ellipse at center, rgba(255,255,255,0.032) 0%, rgba(255,255,255,0.01) 48%, transparent 74%)',
+            'radial-gradient(ellipse at center, rgba(130,168,224,0.085) 0%, rgba(72,88,118,0.05) 42%, transparent 74%)',
+        }}
+      />
+      <div
+        className="vesperx-mesh-orb-b absolute -bottom-[22%] -right-[10%] h-[72vh] w-[62vw] max-w-[980px] rounded-full blur-[140px]"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, rgba(168,192,230,0.075) 0%, rgba(56,64,82,0.055) 45%, transparent 74%)',
+        }}
+      />
+      <div
+        className="vesperx-mesh-orb-c absolute left-1/2 top-1/2 h-[56vh] w-[72vw] max-w-[1100px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-[135px]"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, rgba(212,224,242,0.048) 0%, rgba(120,132,158,0.022) 48%, transparent 74%)',
         }}
       />
 
-      {/* Base breathing orbital vector wordmark (~75% viewport width) */}
-      <div className="relative flex w-[88vw] max-w-[1220px] items-center justify-center md:w-[75vw]">
+      {/* Base breathing orbital vector wordmark (70vw desktop) */}
+      <div className="relative flex w-[88vw] max-w-[1180px] items-center justify-center md:w-[70vw]">
         <svg
           viewBox="0 0 1200 280"
           fill="none"

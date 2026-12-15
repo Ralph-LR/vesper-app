@@ -1,6 +1,8 @@
 import React from 'react';
 import { ActiveTab } from '../types';
 import { LegalDocType } from './LegalModal';
+import { VesperLogo } from './VesperLogo';
+import { TelegramLogo, WhatsAppLogo } from './BrandIcons';
 
 interface FooterProps {
   activeTab: ActiveTab;
@@ -9,46 +11,167 @@ interface FooterProps {
   onOpenFounderCard: () => void;
 }
 
+const PLATFORM_LINKS: { id: ActiveTab; label: string }[] = [
+  { id: 'search', label: 'Поиск' },
+  { id: 'volna', label: 'Волна' },
+  { id: 'scripts', label: 'Скрипты' },
+  { id: 'articles', label: 'Документы' },
+  { id: 'chats', label: 'Чаты' },
+  { id: 'profile', label: 'Мои сделки' },
+];
+
+const RF_CITIES = [
+  'Москва',
+  'Санкт-Петербург',
+  'Екатеринбург',
+  'Казань',
+  'Новосибирск',
+  'Краснодар',
+  'Нижний Новгород',
+  'Самара',
+];
+
 export const Footer: React.FC<FooterProps> = ({
+  activeTab,
+  onSelectTab,
   onOpenLegal,
   onOpenFounderCard,
 }) => {
   return (
-    <footer className="relative z-10 border-t border-[#222222] bg-[#0a0a0a] pb-20 md:pb-0">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 text-[12px] text-neutral-500 sm:px-6">
-        <div className="flex items-center gap-1.5">
-          <span>© 2026 VesperX ·</span>
-          <button
-            type="button"
-            onClick={onOpenFounderCard}
-            className="text-neutral-400 transition-colors hover:text-white"
-          >
-            Ralph
-          </button>
+    <footer className="relative z-10 border-t border-white/[0.08] bg-[#0a0a0d]/85 pb-20 backdrop-blur-xl md:pb-0">
+      <div className="mx-auto max-w-[1440px] px-4 py-10 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-[1.55fr_0.85fr_1.15fr_1fr]">
+          {/* Brand Column */}
+          <div>
+            <button
+              type="button"
+              onClick={() => onSelectTab('search')}
+              className="group inline-flex items-center gap-2.5 text-left"
+            >
+              <VesperLogo size="md" />
+              <span className="font-display text-[20px] font-bold tracking-[0.06em] text-white transition-opacity group-hover:opacity-90">
+                VESPERX
+              </span>
+            </button>
+            <p className="mt-3 max-w-[360px] text-[13px] leading-relaxed text-neutral-400">
+              Открытая платформа поиска локального бизнеса РФ — Яндекс Карты и 2ГИС, CRM-канбан и
+              комьюнити разработчиков и дизайнеров.
+            </p>
+          </div>
+
+          {/* Navigation Column */}
+          <div>
+            <p className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-neutral-500">
+              Разделы
+            </p>
+            <ul className="mt-3 space-y-2">
+              {PLATFORM_LINKS.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectTab(item.id);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className={`text-[13px] transition-colors ${
+                        isActive
+                          ? 'font-medium text-white'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* RF Cities Column */}
+          <div>
+            <p className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-neutral-500">
+              Города в базе
+            </p>
+            <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-[13px] text-neutral-400">
+              {RF_CITIES.map((city) => (
+                <li key={city} className="truncate">
+                  {city}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Contact & Community Messengers Column */}
+          <div>
+            <p className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-neutral-500">
+              Связь и комьюнити
+            </p>
+            <p className="mt-3 text-[12.5px] leading-relaxed text-neutral-400">
+              Вопросы по платформе, добавлению городов или партнёрству — пишите напрямую.
+            </p>
+            <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              <a
+                href="https://t.me/ralphnco"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9.5 items-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#38bdf8] transition-colors hover:bg-[#0088cc]/25"
+              >
+                <TelegramLogo className="h-4 w-4 shrink-0 text-[#38bdf8]" />
+                <span>Telegram</span>
+              </a>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  'Здравствуйте! Вопрос по платформе VesperX'
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9.5 items-center gap-2 rounded-xl border border-[#25d366]/30 bg-[#25d366]/15 px-3.5 text-[13px] font-medium text-[#4ade80] transition-colors hover:bg-[#25d366]/25"
+              >
+                <WhatsAppLogo className="h-4 w-4 shrink-0 text-[#4ade80]" />
+                <span>WhatsApp</span>
+              </a>
+            </div>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <button
-            type="button"
-            onClick={() => onOpenLegal('privacy')}
-            className="text-neutral-400 transition-colors hover:text-white"
-          >
-            Политика конфиденциальности (152-ФЗ)
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenLegal('pdn')}
-            className="text-neutral-400 transition-colors hover:text-white"
-          >
-            Обработка ПДн (152-ФЗ)
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenLegal('terms')}
-            className="text-neutral-400 transition-colors hover:text-white"
-          >
-            Пользовательское соглашение
-          </button>
+        {/* Bottom Copyright & Legal Bar */}
+        <div className="mt-9 flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-t border-white/[0.07] pt-5 text-[12px] text-neutral-500">
+          <div className="flex items-center gap-1.5">
+            <span>© 2026 VesperX · Создано</span>
+            <button
+              type="button"
+              onClick={onOpenFounderCard}
+              className="font-medium text-neutral-300 underline decoration-white/20 underline-offset-4 transition-colors hover:text-white hover:decoration-white/60"
+            >
+              Ralph
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+            <button
+              type="button"
+              onClick={() => onOpenLegal('privacy')}
+              className="text-neutral-400 transition-colors hover:text-white"
+            >
+              Политика конфиденциальности (152-ФЗ)
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('pdn')}
+              className="text-neutral-400 transition-colors hover:text-white"
+            >
+              Обработка ПДн (152-ФЗ)
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal('terms')}
+              className="text-neutral-400 transition-colors hover:text-white"
+            >
+              Пользовательское соглашение
+            </button>
+          </div>
         </div>
       </div>
     </footer>

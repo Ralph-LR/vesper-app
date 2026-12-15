@@ -186,11 +186,11 @@ export const FounderCardModal: React.FC<FounderCardModalProps> = ({ open, onClos
                 href="https://t.me/ralphnco"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex h-10.5 items-center justify-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.06] px-5 text-[13.5px] font-semibold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)] backdrop-blur-xl transition-all hover:border-white/[0.24] hover:bg-white/[0.12] active:scale-[0.98]"
+                className="inline-flex h-10.5 items-center justify-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-5 text-[13.5px] font-semibold text-[#38bdf8] backdrop-blur-xl transition-all hover:bg-[#0088cc]/25 active:scale-[0.98]"
               >
-                <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
+                <TelegramLogo className="h-4 w-4 text-[#38bdf8]" />
                 <span>Написать в Telegram</span>
-                <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
+                <ArrowUpRight className="h-3.5 w-3.5 text-[#38bdf8]/80" />
               </a>
               <p className="text-[11.5px] text-neutral-500">
                 Нажмите Esc или вне карточки, чтобы закрыть

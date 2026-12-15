@@ -22,6 +22,7 @@ import {
 } from '../types';
 import {
   compareBusinessesByDefaultPriority,
+  isCompanyWithoutWebsite,
   searchAndRankBusinesses,
   STATUS_META,
 } from '../data/businesses';
@@ -229,15 +230,10 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     const byCity = !trimmedCity
       ? businesses
       : searchAndRankBusinesses(businesses, trimmedCity);
-    const filtered = onlyNoSite ? byCity.filter((b) => b.status === 'no_site') : byCity;
+    const filtered = onlyNoSite ? byCity.filter(isCompanyWithoutWebsite) : byCity;
 
-    return [...filtered].sort((a, b) => {
-      const aFresh = !deals[a.id] && a.outreachCount === 0 ? 1 : 0;
-      const bFresh = !deals[b.id] && b.outreachCount === 0 ? 1 : 0;
-      if (bFresh !== aFresh) return bFresh - aFresh;
-      return compareBusinessesByDefaultPriority(a, b);
-    });
-  }, [businesses, deals, trimmedCity, onlyNoSite]);
+    return [...filtered].sort(compareBusinessesByDefaultPriority);
+  }, [businesses, trimmedCity, onlyNoSite]);
 
   const current = queue[index] ?? null;
   const nextCard1 = queue[index + 1] ?? null;
@@ -375,7 +371,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     <div className="flex min-h-[calc(100vh-106px)] flex-col items-center justify-center overflow-x-clip px-3 py-3 sm:px-5">
       <div className="flex w-full max-w-2xl flex-col gap-3.5">
         {/* Sleek Translucent Filter Bar matching «Поиск» */}
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-zinc-900/70 p-2 backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_14px_36px_rgba(0,0,0,0.4)]">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/[0.08] bg-[#111113]/85 p-2 backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_14px_36px_rgba(0,0,0,0.4)]">
           <div className="relative min-w-[200px] flex-1">
             <MapPin className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
             <input
@@ -448,7 +444,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
           {current && nextCard2 && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-7 top-0 z-0 translate-y-6 scale-[0.92] rounded-2xl border border-white/[0.05] bg-[#0e0e11] opacity-40 shadow-[0_18px_40px_rgba(0,0,0,0.5)] transition-all duration-300"
+              className="pointer-events-none absolute inset-x-0 bottom-7 top-0 z-0 translate-y-6 scale-[0.92] rounded-2xl border border-white/[0.06] bg-[#111113]/60 backdrop-blur-md opacity-45 shadow-[0_18px_40px_rgba(0,0,0,0.5)] transition-all duration-300"
             />
           )}
 
@@ -456,7 +452,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
           {current && nextCard1 && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-7 top-0 z-10 flex translate-y-3 scale-[0.96] flex-col justify-end rounded-2xl border border-white/[0.08] bg-[#121216] px-5 pb-2 opacity-70 shadow-[0_20px_50px_rgba(0,0,0,0.55)] transition-all duration-300"
+              className="pointer-events-none absolute inset-x-0 bottom-7 top-0 z-10 flex translate-y-3 scale-[0.96] flex-col justify-end rounded-2xl border border-white/[0.08] bg-[#111113]/75 px-5 pb-2 backdrop-blur-lg opacity-75 shadow-[0_20px_50px_rgba(0,0,0,0.55)] transition-all duration-300"
             >
               <div className="flex items-center justify-between gap-3 text-[11px] text-neutral-500">
                 <span className="truncate">
@@ -513,12 +509,11 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                 initial="enter"
                 animate="center"
                 exit="exit"
-                className={`relative z-20 w-full overflow-hidden rounded-2xl border bg-[#111113] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_26px_64px_rgba(0,0,0,0.68)] transition-colors ${
-                  dealFlashId === current.id
-                    ? 'border-white/55 ring-1 ring-white/40'
-                    : 'border-white/[0.1]'
+                className={`vesperx-volna-border-glow relative z-20 w-full rounded-[17px] p-[1px] shadow-[0_26px_64px_rgba(0,0,0,0.68)] transition-all ${
+                  dealFlashId === current.id ? 'ring-1 ring-white/50' : ''
                 }`}
               >
+                <div className="overflow-hidden rounded-2xl bg-[#111113]/85 backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
                 {/* CARD HEADER */}
                 <div className="border-b border-white/[0.07] px-5 py-4">
                   <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
@@ -694,7 +689,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                   />
                 </div>
 
-                {/* CONTACTS BAR (Only active real contacts — no empty stubs, no MAX) */}
+                {/* CONTACTS BAR (Only active real contacts — branded soft Telegram & WhatsApp, no MAX) */}
                 {(telegramUrl || whatsappUrl || hasPhone) && (
                   <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] px-5 py-3">
                     {telegramUrl && (
@@ -703,9 +698,9 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={handleSilentCopyOffer}
-                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.1] bg-[#18181d] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/25 hover:bg-[#202027]"
+                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#38bdf8] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#0088cc]/25"
                       >
-                        <TelegramLogo className="h-4 w-4 shrink-0 text-neutral-200" />
+                        <TelegramLogo className="h-4 w-4 shrink-0 text-[#38bdf8]" />
                         <span>Telegram</span>
                       </a>
                     )}
@@ -716,9 +711,9 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={handleSilentCopyOffer}
-                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.1] bg-[#18181d] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/25 hover:bg-[#202027]"
+                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-[#25d366]/30 bg-[#25d366]/15 px-3.5 text-[13px] font-medium text-[#4ade80] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#25d366]/25"
                       >
-                        <WhatsAppLogo className="h-4 w-4 shrink-0 text-neutral-200" />
+                        <WhatsAppLogo className="h-4 w-4 shrink-0 text-[#4ade80]" />
                         <span>WhatsApp</span>
                       </a>
                     )}
@@ -728,14 +723,14 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                         type="button"
                         onClick={handleCopyPhone}
                         title="Скопировать номер телефона"
-                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#0b0b0d] px-3.5 font-mono text-[12.5px] tabular-nums text-neutral-200 whitespace-nowrap transition-all duration-200 hover:border-white/20 hover:text-white active:scale-[0.98]"
+                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-300/25 bg-gradient-to-b from-zinc-200/[0.14] to-zinc-400/[0.06] px-3.5 font-mono text-[12.5px] tabular-nums text-zinc-100 whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-200 hover:-translate-y-[1px] hover:border-zinc-200/40 hover:from-zinc-200/[0.2] hover:to-zinc-400/[0.1] hover:text-white active:scale-[0.98]"
                       >
-                        <Phone className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                        <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-200" />
                         <span>{current.phone}</span>
                         {copiedPhone ? (
                           <Check className="h-3.5 w-3.5 text-emerald-400" />
                         ) : (
-                          <Copy className="h-3.5 w-3.5 text-neutral-500" />
+                          <Copy className="h-3.5 w-3.5 text-zinc-300" />
                         )}
                       </button>
                     )}
@@ -743,7 +738,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                 )}
 
                 {/* BOTTOM FLOW ACTION BUTTONS: ← Пропустить | + В сделки */}
-                <div className="flex items-center justify-between gap-3 bg-[#0d0d10] px-5 py-3.5">
+                <div className="flex items-center justify-between gap-3 bg-[#0d0d10]/85 px-5 py-3.5">
                   <button
                     type="button"
                     onClick={handleSkip}
@@ -764,6 +759,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                     <span>{activeDeal ? 'Обновить в сделках' : 'В сделки'}</span>
                   </button>
                 </div>
+                </div>
               </motion.article>
             ) : (
               <motion.div
@@ -771,7 +767,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.2 }}
-                className="relative z-20 w-full rounded-2xl border border-white/[0.08] bg-[#111113] px-6 py-12 text-center shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.5)]"
+                className="relative z-20 w-full rounded-2xl border border-white/[0.08] bg-[#111113]/85 px-6 py-12 text-center backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.5)]"
               >
                 <h2 className="font-display text-[18px] font-bold text-white">
                   {businesses.length === 0

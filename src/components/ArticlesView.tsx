@@ -338,6 +338,147 @@ function renderTemplateIcon(icon: DealTemplate['icon']) {
   }
 }
 
+const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon'] }> = ({ icon }) => {
+  if (icon === 'contract') {
+    return (
+      <div
+        aria-hidden="true"
+        className="relative mb-4 h-[116px] overflow-hidden rounded-xl border border-white/[0.07] bg-gradient-to-br from-[#0b0b0e] via-[#101014] to-[#0a0a0d] p-3.5"
+      >
+        <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-white/45" />
+            <span className="font-mono text-[10px] tracking-[0.12em] text-neutral-300">
+              ДОГОВОР ПОДРЯДА · РФ
+            </span>
+          </div>
+          <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9.5px] text-neutral-400">
+            50% / 50%
+          </span>
+        </div>
+        <div className="mt-2.5 grid grid-cols-[1.35fr_0.65fr] gap-2.5">
+          <div className="space-y-1.5">
+            <div className="h-1.5 w-4/5 rounded-full bg-white/20" />
+            <div className="h-1.5 w-full rounded-full bg-white/[0.08]" />
+            <div className="h-1.5 w-5/6 rounded-full bg-white/[0.08]" />
+            <div className="h-1.5 w-2/3 rounded-full bg-white/[0.06]" />
+          </div>
+          <div className="flex flex-col justify-between rounded-lg border border-white/[0.07] bg-white/[0.025] p-2">
+            <span className="font-mono text-[9px] text-neutral-400">АКТ · ПРАВА</span>
+            <div className="mt-2 flex items-center justify-between">
+              <div className="h-1 w-9 rounded-full bg-white/25" />
+              <div className="h-3.5 w-3.5 rounded-full border border-emerald-400/40 bg-emerald-400/15" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (icon === 'brief') {
+    return (
+      <div
+        aria-hidden="true"
+        className="relative mb-4 h-[116px] overflow-hidden rounded-xl border border-white/[0.07] bg-gradient-to-br from-[#0b0b0e] via-[#101014] to-[#0a0a0d] p-3.5"
+      >
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2 self-start rounded-lg rounded-bl-sm border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5">
+            <span className="font-mono text-[9.5px] text-sky-300">01</span>
+            <span className="text-[10.5px] text-neutral-300">
+              Главные услуги и средний чек?
+            </span>
+          </div>
+          <div className="flex items-center gap-2 self-end rounded-lg rounded-br-sm border border-[#0088cc]/30 bg-[#0088cc]/15 px-2.5 py-1.5">
+            <span className="text-[10.5px] text-sky-200">
+              Детейлинг, полировка · чек 35 тыс. ₽
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center gap-1">
+              {[5, 10, 7, 13, 8, 12, 6, 9, 5].map((h, i) => (
+                <span
+                  key={i}
+                  style={{ height: `${h}px` }}
+                  className="w-[2.5px] rounded-full bg-white/30"
+                />
+              ))}
+              <span className="ml-1.5 font-mono text-[9.5px] text-neutral-500">
+                10 вопросов · 5 мин
+              </span>
+            </div>
+            <span className="font-mono text-[9.5px] text-neutral-400">TG / WA</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (icon === 'proposal') {
+    return (
+      <div
+        aria-hidden="true"
+        className="relative mb-4 h-[116px] overflow-hidden rounded-xl border border-white/[0.07] bg-gradient-to-br from-[#0b0b0e] via-[#101014] to-[#0a0a0d] p-3"
+      >
+        <div className="mb-2 flex items-center justify-between">
+          <span className="font-mono text-[9.5px] tracking-[0.1em] text-neutral-400">
+            КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ · 3 ТАРИФА
+          </span>
+          <span className="h-1.5 w-10 rounded-full bg-white/20" />
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-lg border border-white/[0.07] bg-white/[0.025] p-2">
+            <p className="text-[9.5px] font-medium text-neutral-400">Старт</p>
+            <div className="mt-1.5 h-1.5 w-3/4 rounded-full bg-white/20" />
+            <div className="mt-1.5 h-1 w-full rounded-full bg-white/[0.08]" />
+            <div className="mt-1 h-1 w-4/5 rounded-full bg-white/[0.08]" />
+          </div>
+          <div className="rounded-lg border border-white/25 bg-white/[0.08] p-2 shadow-[0_0_20px_rgba(255,255,255,0.06)]">
+            <div className="flex items-center justify-between">
+              <p className="text-[9.5px] font-semibold text-white">Бизнес</p>
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            </div>
+            <div className="mt-1.5 h-1.5 w-4/5 rounded-full bg-white/45" />
+            <div className="mt-1.5 h-1 w-full rounded-full bg-white/20" />
+            <div className="mt-1 h-1 w-5/6 rounded-full bg-white/20" />
+          </div>
+          <div className="rounded-lg border border-white/[0.07] bg-white/[0.025] p-2">
+            <p className="text-[9.5px] font-medium text-neutral-400">Под ключ</p>
+            <div className="mt-1.5 h-1.5 w-3/4 rounded-full bg-white/20" />
+            <div className="mt-1.5 h-1 w-full rounded-full bg-white/[0.08]" />
+            <div className="mt-1 h-1 w-4/5 rounded-full bg-white/[0.08]" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      className="relative mb-4 h-[116px] overflow-hidden rounded-xl border border-white/[0.07] bg-gradient-to-br from-[#0b0b0e] via-[#101014] to-[#0a0a0d] p-3.5"
+    >
+      <div className="mb-2 flex items-center justify-between">
+        <span className="font-mono text-[9.5px] tracking-[0.1em] text-neutral-400">
+          ПРОВЕРКА ПЕРЕД РЕЛИЗОМ
+        </span>
+        <span className="font-mono text-[9.5px] text-emerald-400">12 / 12 OK</span>
+      </div>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+        {['SSL и редирект', 'Формы в TG', 'Политика 152-ФЗ', 'SEO и OG-теги', 'Яндекс.Метрика', 'Адаптив 360px'].map(
+          (item) => (
+            <div key={item} className="flex items-center gap-1.5">
+              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-emerald-400/35 bg-emerald-400/15">
+                <Check className="h-2.5 w-2.5 text-emerald-400" strokeWidth={2.5} />
+              </span>
+              <span className="truncate text-[10.5px] text-neutral-300">{item}</span>
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
   const [selectedCategory, setSelectedCategory] = useState<FilterCategory>('Все');
   const [activeDoc, setActiveDoc] = useState<DealTemplate | null>(null);
@@ -391,10 +532,10 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
   };
 
   return (
-    <div className="min-h-[calc(100vh-56px)] bg-[#09090b] pb-24 text-neutral-100 md:pb-12">
+    <div className="min-h-[calc(100vh-56px)] pb-24 text-neutral-100 md:pb-12">
       <div className="mx-auto max-w-[1200px] px-4 pt-7 sm:px-6 lg:px-8">
         {/* Page Header */}
-        <header className="border-b border-[#27272a] pb-6">
+        <header className="border-b border-white/[0.08] pb-6">
           <h1 className="font-display text-[24px] font-semibold tracking-[-0.025em] text-white sm:text-[28px]">
             Документы и шаблоны для сделок
           </h1>
@@ -421,7 +562,7 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
                   className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
                     isActive
                       ? 'border-white bg-white text-black'
-                      : 'border-[#27272a] bg-[#121212] text-neutral-400 hover:border-neutral-600 hover:text-white'
+                      : 'border-white/[0.08] bg-[#111113]/85 text-neutral-400 backdrop-blur-xl hover:border-white/20 hover:text-white'
                   }`}
                 >
                   <span>{category}</span>
@@ -446,12 +587,15 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
               <article
                 key={tpl.id}
                 onClick={() => setActiveDoc(tpl)}
-                className="group flex cursor-pointer flex-col justify-between rounded-xl border border-[#27272a] bg-[#121212] p-5 transition-colors hover:border-neutral-600"
+                className="group flex cursor-pointer flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111113]/85 p-5 backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05),0_18px_46px_rgba(0,0,0,0.42)] transition-all duration-200 hover:-translate-y-[1px] hover:border-white/[0.16] hover:bg-[#141418]/90"
               >
                 <div>
+                  {/* Stylized Graphic Document Mini-Preview */}
+                  <DocumentMiniPreview icon={tpl.icon} />
+
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b]">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#09090b]/85">
                         {renderTemplateIcon(tpl.icon)}
                       </span>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
@@ -464,20 +608,20 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
                     </div>
                   </div>
 
-                  <h2 className="mt-4 font-display text-[17px] font-semibold leading-snug tracking-[-0.015em] text-white group-hover:text-white">
+                  <h2 className="mt-3.5 font-display text-[17px] font-semibold leading-snug tracking-[-0.015em] text-white group-hover:text-white">
                     {tpl.title}
                   </h2>
 
-                  <p className="mt-2 text-[13.5px] leading-relaxed text-neutral-400">
+                  <p className="mt-1.5 text-[13.5px] leading-relaxed text-neutral-400">
                     {tpl.description}
                   </p>
 
                   {/* Highlighted key variables preview */}
-                  <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                  <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
                     {tpl.variables.map((variable) => (
                       <span
                         key={variable}
-                        className="rounded border border-[#27272a] bg-[#09090b] px-2 py-0.5 font-mono text-[11px] text-neutral-400"
+                        className="rounded border border-white/[0.08] bg-[#09090b]/80 px-2 py-0.5 font-mono text-[11px] text-neutral-400"
                       >
                         {variable}
                       </span>
@@ -485,7 +629,7 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
                   </div>
                 </div>
 
-                <div className="mt-5 flex items-center justify-between gap-2 border-t border-[#27272a] pt-4">
+                <div className="mt-5 flex items-center justify-between gap-2 border-t border-white/[0.07] pt-4">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -502,7 +646,7 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
                     <button
                       type="button"
                       onClick={(e) => void handleCopy(tpl, e)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-neutral-600 hover:text-white"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#09090b]/85 px-3 py-2 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-white/20 hover:text-white"
                     >
                       {isCopied ? (
                         <>
@@ -522,7 +666,7 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
                       onClick={(e) => handleDownload(tpl, e)}
                       title="Скачать .txt"
                       aria-label={`Скачать ${tpl.title} в формате .txt`}
-                      className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 transition-colors hover:border-neutral-600 hover:text-white"
+                      className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-white/[0.08] bg-[#09090b]/85 text-neutral-400 transition-colors hover:border-white/20 hover:text-white"
                     >
                       <Download className="h-3.5 w-3.5" />
                     </button>

@@ -16,6 +16,7 @@ import {
   MapPin,
   Pencil,
   Plus,
+  Radio,
   Search,
   Send,
   Shield,
@@ -24,12 +25,20 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { AccountRole, Business, CaseStudy, PlatformUser, SiteStatus } from '../types';
+import {
+  AccountRole,
+  AutoFlowLeadInput,
+  Business,
+  CaseStudy,
+  PlatformUser,
+  SiteStatus,
+} from '../types';
 import { STATUS_META } from '../data/businesses';
 import { formatRub } from '../utils/vesperHelpers';
 import { CompanyLogo } from './BrandIcons';
 import { CatalogPagination } from './CatalogPagination';
 import { VesperProBadge } from './VesperProBadge';
+import { AdminAutoFlowTab } from './AdminAutoFlowTab';
 
 interface AdminPanelTabProps {
   platformUsers: PlatformUser[];
@@ -69,6 +78,9 @@ interface AdminPanelTabProps {
     }
   ) => Promise<{ error?: string }>;
   onAdminDeleteCompany: (companyId: string) => Promise<{ error?: string }>;
+  onBulkInsertCompanies: (
+    items: AutoFlowLeadInput[]
+  ) => Promise<{ insertedCount: number; duplicateCount: number; error?: string }>;
   onAdminToggleCaseHidden: (caseId: string, hidden: boolean) => Promise<{ error?: string }>;
   onPublishCase: (params: {
     clientName: string;
@@ -125,11 +137,12 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   onAdminCreateCompany,
   onAdminUpdateCompany,
   onAdminDeleteCompany,
+  onBulkInsertCompanies,
   onAdminToggleCaseHidden,
   onPublishCase,
   onNotify,
 }) => {
-  const [subTab, setSubTab] = useState<'companies' | 'cases' | 'members'>('companies');
+  const [subTab, setSubTab] = useState<'companies' | 'autoflow' | 'cases' | 'members'>('companies');
 
   // Members state
   const [userQuery, setUserQuery] = useState('');
@@ -508,6 +521,23 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
           <button
             type="button"
+            onClick={() => setSubTab('autoflow')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+              subTab === 'autoflow'
+                ? 'bg-white text-black'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            <Radio
+              className={`h-3.5 w-3.5 ${
+                subTab === 'autoflow' ? 'text-emerald-700' : 'text-emerald-400'
+              }`}
+            />
+            Автопоток 24/7
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSubTab('cases')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
               subTab === 'cases'
@@ -547,6 +577,15 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* SUB-TAB: АВТОПОТОК 24/7 */}
+      {subTab === 'autoflow' && (
+        <AdminAutoFlowTab
+          businesses={businesses}
+          onBulkInsertCompanies={onBulkInsertCompanies}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* SUB-TAB 1: БАЗА КОМПАНИЙ */}
       {subTab === 'companies' && (

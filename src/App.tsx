@@ -24,6 +24,7 @@ import { FounderCardModal } from './components/FounderCardModal';
 import { AdminPanelTab } from './components/AdminPanelTab';
 import { PublicCardView } from './components/PublicCardView';
 import { PasswordRecoveryModal } from './components/PasswordRecoveryModal';
+import { VesperOrbitalWatermark } from './components/VesperOrbitalWatermark';
 
 const WELCOME_SEEN_KEY = 'vesperx_welcome_seen';
 
@@ -415,7 +416,10 @@ export default function App() {
   }
 
   return (
-    <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#0a0a0a] text-[#F5F5F7]">
+    <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#08080a] text-[#F5F5F7]">
+      {/* Global iridescent ambient mesh glow & SpaceX-style VESPERX Big Logo behind all workspace pages */}
+      <VesperOrbitalWatermark />
+
       {globalOverlays}
 
       {/* Luxury Fullscreen VesperX PRO Activation Ceremony */}
@@ -476,6 +480,8 @@ export default function App() {
                 onOpenUserProfile={handleOpenUserProfile}
                 onMessageUser={(username) => handleMessageUser(username)}
                 onAddToDeals={handleAddToDeals}
+                onSubmitCrowdLead={store.submitCrowdLead}
+                onReportCompanyWebsite={store.reportCompanyWebsite}
                 onNotify={notify}
               />
             )}
@@ -547,6 +553,8 @@ export default function App() {
                 onClearSupportMessages={store.clearSupportMessages}
                 onSendRoomMessage={store.sendRoomMessage}
                 onCreateGroupChat={store.createGroupChat}
+                onLeaveGroupChat={store.leaveGroupChat}
+                onDeleteGroupChat={store.deleteGroupChat}
                 onTogglePinRoom={store.togglePinRoom}
                 onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
                 onOpenUserProfile={handleOpenUserProfile}
@@ -581,6 +589,7 @@ export default function App() {
                 onAdminCreateCompany={store.adminCreateCompany}
                 onAdminUpdateCompany={store.adminUpdateCompany}
                 onAdminDeleteCompany={store.adminDeleteCompany}
+                onBulkInsertCompanies={store.bulkInsertCompanies}
                 onAdminToggleCaseHidden={store.adminToggleCaseHidden}
                 onPublishCase={store.publishCase}
                 onOpenPublicCard={handleOpenPublicCard}
@@ -601,6 +610,7 @@ export default function App() {
                   onAdminCreateCompany={store.adminCreateCompany}
                   onAdminUpdateCompany={store.adminUpdateCompany}
                   onAdminDeleteCompany={store.adminDeleteCompany}
+                  onBulkInsertCompanies={store.bulkInsertCompanies}
                   onAdminToggleCaseHidden={store.adminToggleCaseHidden}
                   onPublishCase={store.publishCase}
                   onNotify={notify}

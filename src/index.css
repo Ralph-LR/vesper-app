@@ -392,13 +392,88 @@
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
-/* Atmospheric Orbital VESPERX Big Logo Watermark (pulse + 7.5s diagonal shimmer) */
+/* Global Ambient Iridescent Mesh Glow (compositor-only drift) */
+@keyframes vesperx-mesh-drift-a {
+  0%, 100% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(7%, 6%, 0) scale(1.12);
+    opacity: 0.92;
+  }
+}
+
+@keyframes vesperx-mesh-drift-b {
+  0%, 100% {
+    transform: translate3d(5%, 5%, 0) scale(1.04);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(-8%, -5%, 0) scale(0.96);
+    opacity: 0.88;
+  }
+}
+
+@keyframes vesperx-mesh-drift-c {
+  0%, 100% {
+    transform: translate3d(0%, 4%, 0) scale(0.98);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(4%, -6%, 0) scale(1.08);
+    opacity: 0.82;
+  }
+}
+
+.vesperx-mesh-orb-a {
+  animation: vesperx-mesh-drift-a 24s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.vesperx-mesh-orb-b {
+  animation: vesperx-mesh-drift-b 28s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.vesperx-mesh-orb-c {
+  animation: vesperx-mesh-drift-c 32s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Subtle Animated Iridescent Border Glow for Active Volna Card */
+@keyframes vesperx-volna-glow-sweep {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.vesperx-volna-border-glow {
+  background-image: linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(148, 184, 235, 0.24) 24%,
+    rgba(255, 255, 255, 0.06) 50%,
+    rgba(165, 198, 245, 0.22) 76%,
+    rgba(255, 255, 255, 0.14) 100%
+  );
+  background-size: 260% 260%;
+  animation: vesperx-volna-glow-sweep 9s ease-in-out infinite;
+}
+
+/* Atmospheric Orbital VESPERX Big Logo Watermark (pulse + 7s diagonal shimmer) */
 @keyframes vesperx-watermark-breathe {
   0%, 100% {
     opacity: 0.036;
   }
   50% {
-    opacity: 0.052;
+    opacity: 0.048;
   }
 }
 
@@ -421,12 +496,12 @@
 }
 
 .vesperx-watermark-breathe {
-  animation: vesperx-watermark-breathe 7.5s ease-in-out infinite;
+  animation: vesperx-watermark-breathe 7.2s ease-in-out infinite;
   will-change: opacity;
 }
 
 .vesperx-watermark-shimmer {
-  animation: vesperx-watermark-shimmer 7.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: vesperx-watermark-shimmer 7s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   will-change: transform, opacity;
 }
 
@@ -445,6 +520,10 @@
   .vesperx-ceremony-wave-1,
   .vesperx-ceremony-wave-2,
   .vesperx-ceremony-wave-3,
+  .vesperx-mesh-orb-a,
+  .vesperx-mesh-orb-b,
+  .vesperx-mesh-orb-c,
+  .vesperx-volna-border-glow,
   .vesperx-watermark-breathe,
   .vesperx-watermark-shimmer {
     animation: none !important;

@@ -217,7 +217,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
   };
 
   return (
-    <div className="min-h-[calc(100vh-106px)] bg-[#09090b] pb-20 md:pb-12">
+    <div className="min-h-[calc(100vh-106px)] pb-20 md:pb-12">
       <div className="mx-auto max-w-[1160px] px-4 pt-6 sm:px-6 lg:px-8">
         {/* Header + 4 Tabs + Primary White CTA */}
         <header className="border-b border-[#27272a] pb-4">

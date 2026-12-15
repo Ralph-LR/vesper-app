@@ -4,10 +4,12 @@ import {
   AccountRole,
   Article,
   ArticleTag,
+  AutoFlowLeadInput,
   Business,
   CaseStudy,
   ChatCompanyCard,
   CommunityScript,
+  CrowdLeadInput,
   CustomScript,
   DealRecord,
   DealStage,
@@ -21,8 +23,16 @@ import {
 } from '../types';
 import {
   computeRankAndIncome,
+  normalizeSiteUrl,
+  RANK_LADDER,
+  XP_PER_CROWD_LEAD,
+  XP_PER_SITE_REPORT,
   XP_PER_VERIFIED_SITE,
 } from '../utils/vesperHelpers';
+import {
+  compareBusinessesByDefaultPriority,
+  isCompanyWithoutWebsite,
+} from '../data/businesses';
 import {
   ADMIN_EMAIL,
   encodeMessagePayload,
@@ -58,6 +68,8 @@ interface LocalWorkspaceState {
   supportMessages: SupportMessage[];
   pinnedRoomIds: string[];
   monthlyGoal: number;
+  bonusXp: number;
+  reportedWebsiteIds: string[];
 }
 
 interface ProfileLocalOverride {
@@ -112,6 +124,8 @@ function createDefaultWorkspace(): LocalWorkspaceState {
     supportMessages: [DEFAULT_SUPPORT_MESSAGE],
     pinnedRoomIds: ['support', 'general'],
     monthlyGoal: 300000,
+    bonusXp: 0,
+    reportedWebsiteIds: [],
   };
 }
 
@@ -140,6 +154,13 @@ function loadLocalWorkspace(userId: string): LocalWorkspaceState {
         typeof parsed.monthlyGoal === 'number' && parsed.monthlyGoal >= 50000
           ? parsed.monthlyGoal
           : 300000,
+      bonusXp:
+        typeof parsed.bonusXp === 'number' && Number.isFinite(parsed.bonusXp) && parsed.bonusXp >= 0
+          ? Math.round(parsed.bonusXp)
+          : 0,
+      reportedWebsiteIds: Array.isArray(parsed.reportedWebsiteIds)
+        ? parsed.reportedWebsiteIds.map(String)
+        : [],
     };
   } catch {
     return createDefaultWorkspace();
@@ -600,6 +621,40 @@ export function useVesperStore() {
         }
       }
 
+      const fetchCompaniesQuery = async () => {
+        let res = await supabase
+          .from('companies')
+          .select('*')
+          .eq('has_website', false)
+          .order('rating', { ascending: false, nullsFirst: false })
+          .order('reviews_count', { ascending: false, nullsFirst: false });
+
+        if (res.error && isSchemaColumnError(res.error)) {
+          const retryWithoutReviews = await supabase
+            .from('companies')
+            .select('*')
+            .eq('has_website', false)
+            .order('rating', { ascending: false, nullsFirst: false });
+
+          if (!retryWithoutReviews.error) {
+            res = retryWithoutReviews;
+          } else if (isSchemaColumnError(retryWithoutReviews.error)) {
+            const retryByRating = await supabase
+              .from('companies')
+              .select('*')
+              .order('rating', { ascending: false, nullsFirst: false });
+            res =
+              !retryByRating.error || !isSchemaColumnError(retryByRating.error)
+                ? retryByRating
+                : await supabase.from('companies').select('*');
+          } else {
+            res = retryWithoutReviews;
+          }
+        }
+
+        return res;
+      };
+
       const [
         companiesRes,
         profilesRes,
@@ -611,10 +666,7 @@ export function useVesperStore() {
         groupsRes,
         dealsRes,
       ] = await Promise.all([
-        supabase
-          .from('companies')
-          .select('*')
-          .order('created_at', { ascending: false }),
+        fetchCompaniesQuery(),
         supabase.from('profiles').select('*'),
         supabase
           .from('friendships')
@@ -633,21 +685,12 @@ export function useVesperStore() {
       ]);
 
       if (!companiesRes.error && Array.isArray(companiesRes.data)) {
-        setCompanies(
-          companiesRes.data.map((r) => mapCompanyRow(r as Record<string, unknown>))
-        );
+        const mapped = companiesRes.data
+          .map((r) => mapCompanyRow(r as Record<string, unknown>))
+          .filter(isCompanyWithoutWebsite)
+          .sort(compareBusinessesByDefaultPriority);
+        setCompanies(mapped);
         setCompaniesError(null);
-      } else if (companiesRes.error && isSchemaColumnError(companiesRes.error)) {
-        const retry = await supabase.from('companies').select('*');
-        if (!retry.error && Array.isArray(retry.data)) {
-          setCompanies(
-            retry.data.map((r) => mapCompanyRow(r as Record<string, unknown>))
-          );
-          setCompaniesError(null);
-        } else {
-          setCompanies([]);
-          setCompaniesError(retry.error?.message || 'Ошибка чтения таблицы companies.');
-        }
       } else {
         setCompanies([]);
         setCompaniesError(
@@ -778,10 +821,31 @@ export function useVesperStore() {
       let res = await supabase
         .from('companies')
         .select('*')
-        .order('created_at', { ascending: false });
+        .eq('has_website', false)
+        .order('rating', { ascending: false, nullsFirst: false })
+        .order('reviews_count', { ascending: false, nullsFirst: false });
 
       if (res.error && isSchemaColumnError(res.error)) {
-        res = await supabase.from('companies').select('*');
+        const retryWithoutReviews = await supabase
+          .from('companies')
+          .select('*')
+          .eq('has_website', false)
+          .order('rating', { ascending: false, nullsFirst: false });
+
+        if (!retryWithoutReviews.error) {
+          res = retryWithoutReviews;
+        } else if (isSchemaColumnError(retryWithoutReviews.error)) {
+          const retryByRating = await supabase
+            .from('companies')
+            .select('*')
+            .order('rating', { ascending: false, nullsFirst: false });
+          res =
+            !retryByRating.error || !isSchemaColumnError(retryByRating.error)
+              ? retryByRating
+              : await supabase.from('companies').select('*');
+        } else {
+          res = retryWithoutReviews;
+        }
       }
 
       if (res.error) {
@@ -789,9 +853,10 @@ export function useVesperStore() {
         return { count: 0, error: res.error.message };
       }
 
-      const mapped = (res.data ?? []).map((r) =>
-        mapCompanyRow(r as Record<string, unknown>)
-      );
+      const mapped = (res.data ?? [])
+        .map((r) => mapCompanyRow(r as Record<string, unknown>))
+        .filter(isCompanyWithoutWebsite)
+        .sort(compareBusinessesByDefaultPriority);
       setCompanies(mapped);
       setCompaniesError(null);
       return { count: mapped.length };
@@ -864,8 +929,11 @@ export function useVesperStore() {
           const nextRow = payload.new as Record<string, unknown> | undefined;
           if (!nextRow || !nextRow.id) return;
           const mapped = mapCompanyRow(nextRow);
+          if (!isCompanyWithoutWebsite(mapped)) return;
           setCompanies((prev) =>
-            prev.some((c) => c.id === mapped.id) ? prev : [mapped, ...prev]
+            prev.some((c) => c.id === mapped.id)
+              ? prev
+              : [...prev, mapped].sort(compareBusinessesByDefaultPriority)
           );
         }
       )
@@ -876,9 +944,16 @@ export function useVesperStore() {
           const nextRow = payload.new as Record<string, unknown> | undefined;
           if (!nextRow || !nextRow.id) return;
           const mapped = mapCompanyRow(nextRow);
-          setCompanies((prev) =>
-            prev.map((c) => (c.id === mapped.id ? mapped : c))
-          );
+          setCompanies((prev) => {
+            if (!isCompanyWithoutWebsite(mapped)) {
+              return prev.filter((c) => c.id !== mapped.id);
+            }
+            const exists = prev.some((c) => c.id === mapped.id);
+            const next = exists
+              ? prev.map((c) => (c.id === mapped.id ? mapped : c))
+              : [...prev, mapped];
+            return next.sort(compareBusinessesByDefaultPriority);
+          });
         }
       )
       .on(
@@ -1097,8 +1172,8 @@ export function useVesperStore() {
           };
         }
       });
-    return computeRankAndIncome(mergedDeals);
-  }, [allCases, currentUserId, workspace.deals]);
+    return computeRankAndIncome(mergedDeals, workspace.bonusXp);
+  }, [allCases, currentUserId, workspace.deals, workspace.bonusXp]);
 
   // 4. Auth actions
   const signInWithEmail = useCallback(async (email: string, password: string) => {
@@ -1461,6 +1536,70 @@ export function useVesperStore() {
       return { group: newGroup };
     },
     [currentUserId]
+  );
+
+  const leaveGroupChat = useCallback(
+    async (roomId: string): Promise<{ error?: string }> => {
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+      const target = groups.find((g) => g.roomId === roomId);
+      if (!target) return { error: 'Группа не найдена' };
+
+      const nextMembers = target.memberIds.filter((id) => id !== currentUserId);
+      const shouldRemoveCompletely =
+        nextMembers.length === 0 || target.creatorId === currentUserId;
+
+      setGroups((prev) =>
+        shouldRemoveCompletely
+          ? prev.filter((g) => g.roomId !== roomId)
+          : prev.map((g) =>
+              g.roomId === roomId ? { ...g, memberIds: nextMembers } : g
+            )
+      );
+      setWorkspace((prev) => ({
+        ...prev,
+        pinnedRoomIds: prev.pinnedRoomIds.filter((id) => id !== roomId),
+      }));
+
+      try {
+        if (shouldRemoveCompletely) {
+          await supabase.from('groups').delete().eq('room_id', roomId);
+        } else {
+          await supabase
+            .from('groups')
+            .update({ member_ids: nextMembers })
+            .eq('room_id', roomId);
+        }
+      } catch {
+        // Local removal still succeeds cleanly when cloud table is unavailable
+      }
+      return {};
+    },
+    [currentUserId, groups]
+  );
+
+  const deleteGroupChat = useCallback(
+    async (roomId: string): Promise<{ error?: string }> => {
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+      const target = groups.find((g) => g.roomId === roomId);
+      if (!target) return { error: 'Группа не найдена' };
+      if (target.creatorId && target.creatorId !== currentUserId && !isAdmin) {
+        return { error: 'Удалить группу может только её создатель' };
+      }
+
+      setGroups((prev) => prev.filter((g) => g.roomId !== roomId));
+      setWorkspace((prev) => ({
+        ...prev,
+        pinnedRoomIds: prev.pinnedRoomIds.filter((id) => id !== roomId),
+      }));
+
+      try {
+        await supabase.from('groups').delete().eq('room_id', roomId);
+      } catch {
+        // Local deletion still succeeds cleanly
+      }
+      return {};
+    },
+    [currentUserId, groups, isAdmin]
   );
 
   const publishCommunityScript = useCallback(
@@ -2345,6 +2484,456 @@ export function useVesperStore() {
     [isAdmin]
   );
 
+  // 5b. Crowd-Radar (+50 XP / +10 XP) & AutoFlow 24/7 bulk insert into public.companies
+  const awardBonusXp = useCallback(
+    async (deltaXp: number, markReportedCompanyId?: string) => {
+      if (deltaXp <= 0) return;
+
+      const nextBonusXp = (workspace.bonusXp || 0) + deltaXp;
+      const nextTotalXp = rankInfo.xp + deltaXp;
+      let nextLevel = 1;
+      let nextRankTitle = RANK_LADDER[0].title;
+      for (const r of RANK_LADDER) {
+        if (nextTotalXp >= r.minXp) {
+          nextLevel = r.level;
+          nextRankTitle = r.title;
+        }
+      }
+
+      setWorkspace((prev) => ({
+        ...prev,
+        bonusXp: (prev.bonusXp || 0) + deltaXp,
+        reportedWebsiteIds: markReportedCompanyId
+          ? Array.from(new Set([...(prev.reportedWebsiteIds || []), markReportedCompanyId]))
+          : prev.reportedWebsiteIds || [],
+      }));
+
+      if (!currentUserId) return;
+
+      // Best-effort sync level/xp to Supabase profiles without breaking if xp column doesn't exist
+      const patchAttempts: Record<string, unknown>[] = [
+        { xp: nextTotalXp, level: nextLevel, rank_title: nextRankTitle },
+        { level: nextLevel, rank_title: nextRankTitle },
+        { level: nextLevel },
+      ];
+      for (const patch of patchAttempts) {
+        const { error } = await supabase
+          .from('profiles')
+          .update(patch)
+          .eq('id', currentUserId);
+        if (!error) break;
+        if (!isSchemaColumnError(error)) break;
+      }
+      void nextBonusXp;
+    },
+    [currentUserId, rankInfo.xp, workspace.bonusXp]
+  );
+
+  const submitCrowdLead = useCallback(
+    async (
+      params: CrowdLeadInput
+    ): Promise<{ company?: Business; xpAwarded?: number; error?: string }> => {
+      if (!currentUserId) {
+        return { error: 'Войдите в аккаунт, чтобы добавлять компании и получать XP.' };
+      }
+
+      const name = params.name.trim();
+      const city = params.city.trim() || 'Москва';
+      const niche = params.niche.trim() || 'auto';
+      const sphere = params.sphere.trim() || niche;
+      const phone = (params.phone ?? '').trim();
+      const telegram = (params.telegram ?? '')
+        .trim()
+        .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '')
+        .replace(/^@+/, '')
+        .split(/[/?#]/)[0]
+        .trim();
+      const whatsapp = (params.whatsapp ?? '').trim();
+      const mapUrl = safeHref(params.mapUrl ?? '') ?? null;
+
+      if (name.length < 2) {
+        return { error: 'Укажите название компании (минимум 2 символа).' };
+      }
+
+      // Prevent duplicate leads by normalized (name + city) or 10-digit phone
+      const normNameCity = `${name.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}::${city.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}`;
+      const normPhone = phone.replace(/\D/g, '').slice(-10);
+      const duplicate = companies.find((c) => {
+        const cKey = `${c.name.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}::${c.city.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}`;
+        if (cKey === normNameCity) return true;
+        if (normPhone.length === 10) {
+          const cPhone = c.phone.replace(/\D/g, '').slice(-10);
+          if (cPhone === normPhone) return true;
+        }
+        return false;
+      });
+      if (duplicate) {
+        return {
+          error: `Компания «${duplicate.name}» (${duplicate.city}) уже есть в базе VesperX.`,
+        };
+      }
+
+      const payloads: Record<string, unknown>[] = [
+        {
+          name,
+          city,
+          niche,
+          category: sphere,
+          phone: phone || null,
+          telegram: telegram || null,
+          whatsapp: whatsapp || phone || null,
+          map_url: mapUrl,
+          has_website: false,
+          website_status: 'no_site',
+          sources: ['yandex'],
+          rating: 0,
+          reviews_count: 0,
+          growth_point:
+            'Компания добавлена участником через Крауд-радар VesperX — у бизнеса нет собственного сайта.',
+        },
+        {
+          name,
+          city,
+          category: sphere,
+          phone: phone || null,
+          telegram: telegram || null,
+          whatsapp: whatsapp || phone || null,
+          map_url: mapUrl,
+          has_website: false,
+          website_status: 'no_site',
+          sources: ['yandex'],
+        },
+        {
+          name,
+          city,
+          category: sphere,
+          phone: phone || null,
+          telegram: telegram || null,
+          has_website: false,
+        },
+        {
+          name,
+          city,
+          category: sphere,
+          phone: phone || null,
+          website_status: 'no_site',
+        },
+        {
+          name,
+          city,
+          category: sphere,
+          phone: phone || null,
+        },
+      ];
+
+      let lastErr = 'Не удалось сохранить компанию в Supabase.';
+      for (const payload of payloads) {
+        const { data, error } = await supabase
+          .from('companies')
+          .insert(payload)
+          .select('*')
+          .single();
+
+        if (!error && data) {
+          const mapped = mapCompanyRow(data as Record<string, unknown>);
+          const normalized: Business = {
+            ...mapped,
+            hasWebsite: false,
+            status: 'no_site',
+          };
+          setCompanies((prev) =>
+            prev.some((c) => c.id === normalized.id)
+              ? prev
+              : [...prev, normalized].sort(compareBusinessesByDefaultPriority)
+          );
+          await awardBonusXp(XP_PER_CROWD_LEAD);
+          return { company: normalized, xpAwarded: XP_PER_CROWD_LEAD };
+        }
+
+        if (error) {
+          lastErr = error.message;
+          if (!isSchemaColumnError(error)) {
+            return { error: error.message };
+          }
+        }
+      }
+
+      return { error: lastErr };
+    },
+    [awardBonusXp, companies, currentUserId]
+  );
+
+  const reportCompanyWebsite = useCallback(
+    async (
+      companyId: string,
+      rawWebsiteUrl: string
+    ): Promise<{ xpAwarded?: number; normalizedUrl?: string; error?: string }> => {
+      if (!currentUserId) {
+        return { error: 'Войдите в аккаунт, чтобы отмечать сайты и получать XP.' };
+      }
+
+      const trimmed = rawWebsiteUrl.trim();
+      if (!trimmed) {
+        return { error: 'Укажите ссылку на найденный сайт компании.' };
+      }
+      if (/\s/.test(trimmed)) {
+        return { error: 'Ссылка не должна содержать пробелов.' };
+      }
+
+      let normalizedUrl: string;
+      try {
+        normalizedUrl = normalizeSiteUrl(trimmed);
+        const parsed = new URL(normalizedUrl);
+        const host = parsed.hostname.toLowerCase();
+        const tld = host.split('.').pop() ?? '';
+        if (
+          !host.includes('.') ||
+          host === 'localhost' ||
+          host.endsWith('.local') ||
+          tld.length < 2
+        ) {
+          return { error: 'Укажите реальный адрес сайта, например https://company.ru.' };
+        }
+      } catch {
+        return { error: 'Некорректный формат ссылки на сайт.' };
+      }
+
+      const payloads: Record<string, unknown>[] = [
+        { has_website: true, website_url: normalizedUrl, website_status: 'has_site' },
+        { has_website: true, website: normalizedUrl, website_status: 'has_site' },
+        { has_website: true, website_url: normalizedUrl },
+        { has_website: true },
+        { website_status: 'has_site', website_url: normalizedUrl },
+        { status: 'has_site' },
+      ];
+
+      let updatedInDb = false;
+      let lastErr = 'Не удалось обновить статус сайта в Supabase.';
+
+      for (const payload of payloads) {
+        const { error } = await supabase
+          .from('companies')
+          .update(payload)
+          .eq('id', companyId);
+
+        if (!error) {
+          updatedInDb = true;
+          break;
+        }
+        lastErr = error.message;
+        if (!isSchemaColumnError(error)) {
+          return { error: error.message };
+        }
+      }
+
+      if (!updatedInDb) {
+        return { error: lastErr };
+      }
+
+      // Immediately mark hasWebsite = true in local state so it hides from «Только без сайта»
+      setCompanies((prev) =>
+        prev.map((c) =>
+          c.id === companyId
+            ? { ...c, hasWebsite: true, status: 'has_site', currentUrl: normalizedUrl }
+            : c
+        )
+      );
+
+      const alreadyRewarded = (workspace.reportedWebsiteIds || []).includes(companyId);
+      const xpAwarded = alreadyRewarded ? 0 : XP_PER_SITE_REPORT;
+      if (xpAwarded > 0) {
+        await awardBonusXp(xpAwarded, companyId);
+      }
+
+      return { xpAwarded, normalizedUrl };
+    },
+    [awardBonusXp, currentUserId, workspace.reportedWebsiteIds]
+  );
+
+  const bulkInsertCompanies = useCallback(
+    async (
+      items: AutoFlowLeadInput[]
+    ): Promise<{ insertedCount: number; duplicateCount: number; error?: string }> => {
+      if (!isAdmin) {
+        return {
+          insertedCount: 0,
+          duplicateCount: 0,
+          error: 'Доступ разрешён только администраторам VesperX.',
+        };
+      }
+
+      if (!Array.isArray(items) || items.length === 0) {
+        return { insertedCount: 0, duplicateCount: 0 };
+      }
+
+      // Build existing deduplication index from current Supabase companies
+      const existingNameCity = new Set<string>();
+      const existingPhones = new Set<string>();
+
+      for (const c of companies) {
+        const nc = `${c.name.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}::${c.city.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}`;
+        if (nc !== '::') existingNameCity.add(nc);
+        const ph = c.phone.replace(/\D/g, '').slice(-10);
+        if (ph.length === 10) existingPhones.add(ph);
+      }
+
+      const cleanBatch: AutoFlowLeadInput[] = [];
+      let duplicateCount = 0;
+
+      for (const item of items) {
+        const name = (item.name ?? '').trim();
+        const city = (item.city ?? '').trim() || 'Москва';
+        if (name.length < 2) continue;
+
+        const nc = `${name.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}::${city.toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '')}`;
+        const ph = (item.phone ?? '').replace(/\D/g, '').slice(-10);
+
+        if (existingNameCity.has(nc) || (ph.length === 10 && existingPhones.has(ph))) {
+          duplicateCount += 1;
+          continue;
+        }
+
+        existingNameCity.add(nc);
+        if (ph.length === 10) existingPhones.add(ph);
+        cleanBatch.push({ ...item, name, city });
+      }
+
+      if (cleanBatch.length === 0) {
+        return { insertedCount: 0, duplicateCount };
+      }
+
+      const buildRows = (mode: 'full' | 'standard' | 'minimal') =>
+        cleanBatch.map((item) => {
+          const phone = (item.phone ?? '').trim() || null;
+          const telegram = (item.telegram ?? '')
+            .trim()
+            .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '')
+            .replace(/^@+/, '')
+            .split(/[/?#]/)[0]
+            .trim() || null;
+          const whatsapp = (item.whatsapp ?? '').trim() || phone;
+          const mapUrl = safeHref(item.mapUrl ?? '') ?? null;
+          const rating =
+            typeof item.rating === 'number' && Number.isFinite(item.rating)
+              ? Math.max(0, Math.min(5, Math.round(item.rating * 10) / 10))
+              : 0;
+          const reviewsCount =
+            typeof item.reviewsCount === 'number' && Number.isFinite(item.reviewsCount)
+              ? Math.max(0, Math.round(item.reviewsCount))
+              : 0;
+          const sources = item.source === '2gis' ? ['2gis'] : ['yandex'];
+
+          if (mode === 'full') {
+            return {
+              name: item.name,
+              city: item.city,
+              niche: item.niche || item.category.toLowerCase(),
+              category: item.category || 'Локальный бизнес',
+              phone,
+              telegram,
+              whatsapp,
+              address: item.address?.trim() || item.city,
+              map_url: mapUrl,
+              rating,
+              reviews_count: reviewsCount,
+              has_website: false,
+              website_status: 'no_site',
+              sources,
+            };
+          }
+          if (mode === 'standard') {
+            return {
+              name: item.name,
+              city: item.city,
+              category: item.category || 'Локальный бизнес',
+              phone,
+              telegram,
+              map_url: mapUrl,
+              rating,
+              reviews_count: reviewsCount,
+              has_website: false,
+            };
+          }
+          return {
+            name: item.name,
+            city: item.city,
+            category: item.category || 'Локальный бизнес',
+            phone,
+            has_website: false,
+          };
+        });
+
+      const modes: Array<'full' | 'standard' | 'minimal'> = ['full', 'standard', 'minimal'];
+      let insertedRows: Record<string, unknown>[] = [];
+      let lastErr: string | undefined;
+
+      for (const mode of modes) {
+        const rows = buildRows(mode);
+        let schemaFailed = false;
+        let fatalError: string | undefined;
+        const collected: Record<string, unknown>[] = [];
+
+        // Insert in chunks of 40 so PostgREST stays fast and reliable
+        for (let i = 0; i < rows.length; i += 40) {
+          const chunk = rows.slice(i, i + 40);
+          const { data, error } = await supabase
+            .from('companies')
+            .insert(chunk)
+            .select('*');
+
+          if (error) {
+            if (isSchemaColumnError(error)) {
+              schemaFailed = true;
+              lastErr = error.message;
+              break;
+            }
+            fatalError = error.message;
+            break;
+          }
+
+          if (Array.isArray(data)) {
+            collected.push(...(data as Record<string, unknown>[]));
+          }
+        }
+
+        if (fatalError) {
+          return {
+            insertedCount: collected.length,
+            duplicateCount,
+            error: fatalError,
+          };
+        }
+
+        if (!schemaFailed) {
+          insertedRows = collected;
+          lastErr = undefined;
+          break;
+        }
+      }
+
+      if (insertedRows.length === 0 && lastErr) {
+        return { insertedCount: 0, duplicateCount, error: lastErr };
+      }
+
+      const mappedNew = insertedRows.map((r) => ({
+        ...mapCompanyRow(r),
+        hasWebsite: false,
+        status: 'no_site' as SiteStatus,
+      }));
+
+      if (mappedNew.length > 0) {
+        setCompanies((prev) => {
+          const byId = new Map(prev.map((c) => [c.id, c]));
+          mappedNew.forEach((c) => byId.set(c.id, c));
+          return Array.from(byId.values()).sort(compareBusinessesByDefaultPriority);
+        });
+      }
+
+      return { insertedCount: mappedNew.length, duplicateCount };
+    },
+    [companies, isAdmin]
+  );
+
   // 6. Local workspace actions (favorites, CRM deals, custom scripts, AI support, pins)
   const toggleFavorite = useCallback((businessId: string) => {
     setWorkspace((prev) => {
@@ -2696,6 +3285,8 @@ export function useVesperStore() {
     refreshCompanies,
     toggleFriend,
     createGroupChat,
+    leaveGroupChat,
+    deleteGroupChat,
     publishCommunityScript,
     publishArticle,
     publishCase,
@@ -2706,6 +3297,9 @@ export function useVesperStore() {
     adminUpdateCompany,
     adminDeleteCompany,
     adminToggleCaseHidden,
+    submitCrowdLead,
+    reportCompanyWebsite,
+    bulkInsertCompanies,
     toggleFavorite,
     addFavorite,
     upsertDealFromBusiness,

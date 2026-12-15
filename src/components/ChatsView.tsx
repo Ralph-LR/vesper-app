@@ -5,13 +5,17 @@ import {
   ArrowUpRight,
   Building2,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
   FileText,
   Hash,
   Headphones,
   ImagePlus,
   Loader2,
+  LogOut,
   MapPin,
+  PanelRight,
   Pin,
   PinOff,
   Plus,
@@ -76,6 +80,8 @@ interface ChatsViewProps {
     name: string;
     memberIds: string[];
   }) => Promise<{ group?: GroupChat; error?: string }>;
+  onLeaveGroupChat?: (roomId: string) => Promise<{ error?: string }>;
+  onDeleteGroupChat?: (roomId: string) => Promise<{ error?: string }>;
   onTogglePinRoom: (roomId: string) => void;
   onToggleFriend: (username: string) => void;
   onOpenUserProfile: (usernameOrUser: string | PlatformUser) => void;
@@ -110,6 +116,40 @@ function getInitials(name: string): string {
       .slice(0, 2)
       .map((p) => p[0]?.toUpperCase() ?? '')
       .join('') || 'VX'
+  );
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function renderHighlightedText(
+  text: string,
+  query: string,
+  isOwnBubble: boolean
+): React.ReactNode {
+  const clean = query.trim();
+  if (!clean) return text;
+  const regex = new RegExp(`(${escapeRegExp(clean)})`, 'gi');
+  const parts = text.split(regex);
+  if (parts.length <= 1) return text;
+
+  const lower = clean.toLowerCase();
+  return parts.map((part, idx) =>
+    part.toLowerCase() === lower ? (
+      <mark
+        key={idx}
+        className={
+          isOwnBubble
+            ? 'rounded bg-sky-500/35 px-0.5 font-semibold text-black'
+            : 'rounded bg-[#0088cc]/40 px-0.5 font-medium text-sky-100'
+        }
+      >
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
   );
 }
 
@@ -262,6 +302,8 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   onClearSupportMessages,
   onSendRoomMessage,
   onCreateGroupChat,
+  onLeaveGroupChat,
+  onDeleteGroupChat,
   onTogglePinRoom,
   onToggleFriend,
   onOpenUserProfile,
@@ -272,6 +314,13 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const [mobilePane, setMobilePane] = useState<'list' | 'chat'>(
     initialTarget.type === 'dm' || initialDraft ? 'chat' : 'list'
   );
+
+  // Telegram-style in-chat message search & right-hand info/members drawer
+  const [messageSearchOpen, setMessageSearchOpen] = useState(false);
+  const [messageSearchQuery, setMessageSearchQuery] = useState('');
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [infoDrawerOpen, setInfoDrawerOpen] = useState(false);
+  const [leavingOrDeletingGroup, setLeavingOrDeletingGroup] = useState(false);
 
   // Smart live Supabase profiles search (sidebar dropdown)
   const [sidebarQuery, setSidebarQuery] = useState('');
@@ -312,6 +361,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const messageSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setActiveTarget(initialTarget);
@@ -582,11 +632,109 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     return roomMessages[activeRoomId] ?? [];
   }, [activeTarget.type, roomMessages, activeRoomId]);
 
+  // Reset in-chat search when switching dialogs
   useEffect(() => {
+    setMessageSearchOpen(false);
+    setMessageSearchQuery('');
+    setActiveMatchIndex(0);
+  }, [activeRoomId]);
+
+  // Compute matching message IDs for Telegram-style search inside open chat
+  const matchedMessageIds = useMemo(() => {
+    const q = messageSearchQuery.trim().toLowerCase();
+    if (!q) return [] as string[];
+    if (activeTarget.type === 'support') {
+      return supportMessages
+        .filter(
+          (m) =>
+            m.text.toLowerCase().includes(q) ||
+            (m.companyCard?.name.toLowerCase().includes(q) ?? false)
+        )
+        .map((m) => m.id);
+    }
+    return currentRoomMessages
+      .filter(
+        (m) =>
+          m.content.toLowerCase().includes(q) ||
+          m.senderName.toLowerCase().includes(q) ||
+          (m.companyCard?.name.toLowerCase().includes(q) ?? false)
+      )
+      .map((m) => m.id);
+  }, [activeTarget.type, supportMessages, currentRoomMessages, messageSearchQuery]);
+
+  useEffect(() => {
+    setActiveMatchIndex(matchedMessageIds.length > 0 ? matchedMessageIds.length - 1 : 0);
+  }, [matchedMessageIds.length, messageSearchQuery]);
+
+  const activeMatchedMessageId =
+    matchedMessageIds.length > 0
+      ? matchedMessageIds[Math.min(activeMatchIndex, matchedMessageIds.length - 1)]
+      : null;
+
+  useEffect(() => {
+    if (!activeMatchedMessageId || !scrollRef.current) return;
+    const targetEl = scrollRef.current.querySelector(
+      `[data-msg-id="${CSS.escape(activeMatchedMessageId)}"]`
+    );
+    if (targetEl instanceof HTMLElement) {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeMatchedMessageId, activeMatchIndex]);
+
+  useEffect(() => {
+    if (messageSearchQuery.trim()) return;
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [activeRoomId, supportMessages.length, currentRoomMessages.length, sending, mobilePane]);
+  }, [activeRoomId, supportMessages.length, currentRoomMessages.length, sending, mobilePane, messageSearchQuery]);
+
+  const drawerMembers = useMemo<PlatformUser[]>(() => {
+    if (activeTarget.type === 'group' && activeGroup) {
+      const resolved = activeGroup.memberIds
+        .map((id) => userByIdMap.get(id))
+        .filter((u): u is PlatformUser => Boolean(u));
+      if (resolved.length > 0) return resolved;
+    }
+    if (activeTarget.type === 'dm' && activeDmUser) {
+      return [activeDmUser];
+    }
+    return allKnownUsers;
+  }, [activeTarget.type, activeGroup, activeDmUser, userByIdMap, allKnownUsers]);
+
+  const isGroupCreator = Boolean(
+    activeGroup &&
+      (!activeGroup.creatorId ||
+        activeGroup.creatorId === profile.id ||
+        profile.isAdmin)
+  );
+
+  const handleLeaveGroup = async () => {
+    if (!activeGroup || !onLeaveGroupChat || leavingOrDeletingGroup) return;
+    setLeavingOrDeletingGroup(true);
+    const res = await onLeaveGroupChat(activeGroup.roomId);
+    setLeavingOrDeletingGroup(false);
+    if (res.error) {
+      onNotify(res.error);
+      return;
+    }
+    setInfoDrawerOpen(false);
+    setActiveTarget({ type: 'general' });
+    onNotify(`Вы вышли из группы «${activeGroup.name}»`);
+  };
+
+  const handleDeleteGroup = async () => {
+    if (!activeGroup || !onDeleteGroupChat || leavingOrDeletingGroup) return;
+    setLeavingOrDeletingGroup(true);
+    const res = await onDeleteGroupChat(activeGroup.roomId);
+    setLeavingOrDeletingGroup(false);
+    if (res.error) {
+      onNotify(res.error);
+      return;
+    }
+    setInfoDrawerOpen(false);
+    setActiveTarget({ type: 'general' });
+    onNotify(`Группа «${activeGroup.name}» удалена`);
+  };
 
   // Visible custom groups where current user is a member or creator
   const myGroups = useMemo(
@@ -1056,11 +1204,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const showSearchDropdown = sidebarSearchFocused && sidebarQuery.trim().length > 0;
 
   return (
-    <div className="min-h-[calc(100vh-56px)] bg-[#09090b] px-3 pb-24 pt-4 sm:px-5 md:pb-6 lg:px-6">
-      <div className="mx-auto grid h-[calc(100dvh-146px)] min-h-[540px] max-w-[1380px] grid-cols-1 overflow-hidden rounded-xl border border-[#27272a] bg-[#121212] md:h-[calc(100vh-104px)] md:grid-cols-[330px_minmax(0,1fr)] lg:grid-cols-[356px_minmax(0,1fr)]">
+    <div className="min-h-[calc(100vh-56px)] px-3 pb-24 pt-4 sm:px-5 md:pb-6 lg:px-6">
+      <div className="mx-auto grid h-[calc(100dvh-146px)] min-h-[540px] max-w-[1380px] grid-cols-1 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111113]/85 backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.55)] md:h-[calc(100vh-104px)] md:grid-cols-[330px_minmax(0,1fr)] lg:grid-cols-[356px_minmax(0,1fr)]">
         {/* LEFT PANE: Search + Pinned + Groups + DMs */}
         <aside
-          className={`min-h-0 flex-col border-[#27272a] bg-[#121212] md:flex md:border-r ${
+          className={`min-h-0 flex-col border-white/[0.08] bg-[#111113]/75 md:flex md:border-r ${
             mobilePane === 'list' ? 'flex' : 'hidden'
           }`}
         >
@@ -1273,14 +1421,15 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
           </div>
         </aside>
 
-        {/* RIGHT PANE: Active Chat Workspace */}
+        {/* RIGHT PANE: Active Chat Workspace + Optional Telegram-style Info Sidebar */}
         <section
-          className={`min-h-0 flex-col bg-[#09090b] md:flex ${
+          className={`relative min-h-0 flex-row bg-[#09090b]/55 md:flex ${
             mobilePane === 'chat' ? 'flex' : 'hidden'
           }`}
         >
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {/* Chat Header */}
-          <div className="flex items-center justify-between gap-2.5 border-b border-[#27272a] bg-[#121212] px-3.5 py-3 sm:px-5">
+          <div className="flex items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#111113]/85 px-3.5 py-3 backdrop-blur-xl sm:px-5">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <button
                 type="button"
@@ -1385,30 +1534,30 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               )}
             </div>
 
-            {/* Right Header Controls */}
-            {activeTarget.type === 'support' && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClearSupportMessages();
-                  onNotify('История поддержки очищена');
-                }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[12px] font-medium text-neutral-400 transition-colors hover:border-neutral-600 hover:text-white"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Очистить</span>
-              </button>
-            )}
+            {/* Right Header Controls: Telegram-style Message Search + Chat Info/Members + Contextual actions */}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {activeTarget.type === 'support' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearSupportMessages();
+                    onNotify('История поддержки очищена');
+                  }}
+                  className="inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#09090b]/80 px-2.5 text-[12px] font-medium text-neutral-400 transition-colors hover:border-white/20 hover:text-white"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">Очистить</span>
+                </button>
+              )}
 
-            {activeTarget.type === 'dm' && activeDmUser && (
-              <div className="flex shrink-0 items-center gap-1.5">
+              {activeTarget.type === 'dm' && activeDmUser && (
                 <button
                   type="button"
                   onClick={() => onToggleFriend(activeDmUser.username)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                  className={`inline-flex h-8.5 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors ${
                     isActiveDmFriend
-                      ? 'border-neutral-600 bg-[#1a1a1f] text-white'
-                      : 'border-[#27272a] bg-[#09090b] text-neutral-300 hover:border-neutral-600 hover:text-white'
+                      ? 'border-white/20 bg-white/[0.08] text-white'
+                      : 'border-white/[0.08] bg-[#09090b]/80 text-neutral-300 hover:border-white/20 hover:text-white'
                   }`}
                 >
                   {isActiveDmFriend ? (
@@ -1416,22 +1565,140 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   ) : (
                     <UserPlus className="h-3.5 w-3.5" />
                   )}
-                  <span className="hidden sm:inline">
+                  <span className="hidden lg:inline">
                     {isActiveDmFriend ? 'В друзьях' : 'В друзья'}
                   </span>
                 </button>
+              )}
 
-                <button
-                  type="button"
-                  onClick={() => onOpenUserProfile(activeDmUser)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 py-1.5 text-[12px] font-medium text-neutral-200 transition-colors hover:border-neutral-600 hover:text-white"
-                >
-                  <User className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Профиль</span>
-                </button>
-              </div>
-            )}
+              {/* Button 1: Search in messages */}
+              <button
+                type="button"
+                onClick={() => {
+                  setMessageSearchOpen((prev) => {
+                    const next = !prev;
+                    if (!next) {
+                      setMessageSearchQuery('');
+                    } else {
+                      window.setTimeout(() => messageSearchInputRef.current?.focus(), 60);
+                    }
+                    return next;
+                  });
+                }}
+                title="Поиск по сообщениям"
+                aria-label="Поиск по сообщениям"
+                aria-pressed={messageSearchOpen}
+                className={`flex h-8.5 w-8.5 items-center justify-center rounded-lg border transition-colors ${
+                  messageSearchOpen
+                    ? 'border-white/30 bg-white text-black'
+                    : 'border-white/[0.08] bg-[#09090b]/80 text-neutral-300 hover:border-white/20 hover:text-white'
+                }`}
+              >
+                <Search className="h-4 w-4" />
+              </button>
+
+              {/* Button 2: Chat Info / Participants right sidebar */}
+              <button
+                type="button"
+                onClick={() => setInfoDrawerOpen((prev) => !prev)}
+                title="Инфо о чате и участники"
+                aria-label="Инфо о чате и участники"
+                aria-pressed={infoDrawerOpen}
+                className={`flex h-8.5 w-8.5 items-center justify-center rounded-lg border transition-colors ${
+                  infoDrawerOpen
+                    ? 'border-white/30 bg-white text-black'
+                    : 'border-white/[0.08] bg-[#09090b]/80 text-neutral-300 hover:border-white/20 hover:text-white'
+                }`}
+              >
+                <PanelRight className="h-4 w-4" />
+              </button>
+            </div>
           </div>
+
+          {/* Slide-down Telegram-style Message Search Bar */}
+          <AnimatePresence>
+            {messageSearchOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="overflow-hidden border-b border-white/[0.08] bg-[#111113]/90 backdrop-blur-xl"
+              >
+                <div className="flex items-center gap-2 px-3.5 py-2 sm:px-5">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
+                    <input
+                      ref={messageSearchInputRef}
+                      type="text"
+                      value={messageSearchQuery}
+                      onChange={(e) => setMessageSearchQuery(e.target.value)}
+                      placeholder="Поиск по сообщениям в этом диалоге..."
+                      className="h-8.5 w-full rounded-lg border border-white/[0.08] bg-[#09090b]/85 pl-8.5 pr-8 text-[12.5px] text-white placeholder:text-neutral-500 focus:border-white/25 focus:outline-none"
+                    />
+                    {messageSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setMessageSearchQuery('')}
+                        aria-label="Очистить поиск сообщений"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {messageSearchQuery.trim() && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="px-1.5 font-mono text-[11.5px] tabular-nums text-neutral-400">
+                        {matchedMessageIds.length > 0
+                          ? `${Math.min(activeMatchIndex + 1, matchedMessageIds.length)} / ${matchedMessageIds.length}`
+                          : '0 совп.'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={matchedMessageIds.length === 0}
+                        onClick={() =>
+                          setActiveMatchIndex((i) =>
+                            i > 0 ? i - 1 : Math.max(0, matchedMessageIds.length - 1)
+                          )
+                        }
+                        aria-label="Предыдущее совпадение"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] bg-[#09090b] text-neutral-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-35"
+                      >
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={matchedMessageIds.length === 0}
+                        onClick={() =>
+                          setActiveMatchIndex((i) =>
+                            i + 1 < matchedMessageIds.length ? i + 1 : 0
+                          )
+                        }
+                        aria-label="Следующее совпадение"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] bg-[#09090b] text-neutral-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-35"
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMessageSearchOpen(false);
+                      setMessageSearchQuery('');
+                    }}
+                    aria-label="Закрыть поиск"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Messages Stream */}
           <div
@@ -1442,17 +1709,19 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               <>
                 {supportMessages.map((msg) => {
                   const isUser = msg.role === 'user';
+                  const isActiveMatch = activeMatchedMessageId === msg.id;
                   return (
                     <div
                       key={msg.id}
+                      data-msg-id={msg.id}
                       className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                     >
                       <div
-                        className={`max-w-[86%] rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed sm:max-w-[74%] ${
+                        className={`max-w-[86%] rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed transition-shadow sm:max-w-[74%] ${
                           isUser
                             ? 'rounded-br-sm bg-white text-black'
-                            : 'rounded-bl-sm border border-[#27272a] bg-[#121212] text-neutral-100'
-                        }`}
+                            : 'rounded-bl-sm border border-white/[0.08] bg-[#111113]/90 text-neutral-100'
+                        } ${isActiveMatch ? 'ring-2 ring-[#38bdf8]/75' : ''}`}
                       >
                         {msg.companyCard && (
                           <div className={msg.text || msg.attachments?.length ? 'mb-2.5' : ''}>
@@ -1500,7 +1769,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                           </div>
                         )}
 
-                        {msg.text && <p className="whitespace-pre-line">{msg.text}</p>}
+                        {msg.text && (
+                          <p className="whitespace-pre-line">
+                            {renderHighlightedText(msg.text, messageSearchQuery, isUser)}
+                          </p>
+                        )}
 
                         <p
                           className={`mt-1 text-right font-mono text-[10.5px] ${
@@ -1554,10 +1827,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 ) : (
                   currentRoomMessages.map((msg) => {
                     const isMe = Boolean(msg.isCurrentUser);
+                    const isActiveMatch = activeMatchedMessageId === msg.id;
 
                     return (
                       <div
                         key={msg.id}
+                        data-msg-id={msg.id}
                         className={`flex items-end gap-2.5 ${
                           isMe ? 'justify-end' : 'justify-start'
                         }`}
@@ -1605,11 +1880,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                           )}
 
                           <div
-                            className={`rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed ${
+                            className={`rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed transition-shadow ${
                               isMe
                                 ? 'rounded-br-sm bg-white text-black'
-                                : 'rounded-bl-sm border border-[#27272a] bg-[#121212] text-neutral-100'
-                            }`}
+                                : 'rounded-bl-sm border border-white/[0.08] bg-[#111113]/90 text-neutral-100'
+                            } ${isActiveMatch ? 'ring-2 ring-[#38bdf8]/75' : ''}`}
                           >
                             {msg.companyCard && (
                               <div
@@ -1664,7 +1939,9 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                             )}
 
                             {msg.content && (
-                              <p className="whitespace-pre-line">{msg.content}</p>
+                              <p className="whitespace-pre-line">
+                                {renderHighlightedText(msg.content, messageSearchQuery, isMe)}
+                              </p>
                             )}
 
                             <p
@@ -1805,6 +2082,179 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               )}
             </button>
           </form>
+          </div>
+
+          {/* Telegram-style Right Slide-over Info & Participants Sidebar */}
+          <AnimatePresence>
+            {infoDrawerOpen && (
+              <motion.aside
+                initial={{ opacity: 0, x: 28 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 24 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-y-0 right-0 z-30 flex w-[285px] max-w-[85vw] flex-col border-l border-white/[0.08] bg-[#111113]/95 backdrop-blur-2xl shadow-2xl xl:static xl:z-auto xl:shadow-none"
+              >
+                <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
+                  <span className="font-display text-[13.5px] font-semibold text-white">
+                    Инфо о чате
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setInfoDrawerOpen(false)}
+                    aria-label="Закрыть панель информации"
+                    className="flex h-7.5 w-7.5 items-center justify-center rounded-lg text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Chat Identity Summary */}
+                <div className="border-b border-white/[0.08] px-4 py-4">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.1] bg-[#09090b] font-display text-[13px] font-semibold text-white">
+                      {activeTarget.type === 'support' ? (
+                        <Headphones className="h-5 w-5" />
+                      ) : activeTarget.type === 'general' ? (
+                        <Hash className="h-5 w-5" />
+                      ) : activeTarget.type === 'group' ? (
+                        <Users className="h-5 w-5" />
+                      ) : activeDmUser?.avatarUrl ? (
+                        <img
+                          src={activeDmUser.avatarUrl}
+                          alt={activeDmUser.name}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        getInitials(activeDmUser?.name || 'VX')
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate font-display text-[14.5px] font-semibold text-white">
+                        {activeTarget.type === 'support'
+                          ? 'Поддержка VesperX'
+                          : activeTarget.type === 'general'
+                            ? 'Общий чат VesperX'
+                            : activeTarget.type === 'group' && activeGroup
+                              ? activeGroup.name
+                              : activeDmUser?.name || 'Личный диалог'}
+                      </p>
+                      <p className="mt-0.5 text-[12px] text-neutral-400">
+                        {activeTarget.type === 'support'
+                          ? 'Служба поддержки'
+                          : activeTarget.type === 'general'
+                            ? `${Math.max(1, drawerMembers.length)} участников`
+                            : activeTarget.type === 'group' && activeGroup
+                              ? `${activeGroup.memberIds.length} участников`
+                              : activeDmUser
+                                ? `@${activeDmUser.username}`
+                                : ''}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Participants List */}
+                <div className="flex-1 overflow-y-auto px-2.5 py-3">
+                  <div className="mb-2 flex items-center justify-between px-2">
+                    <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-500">
+                      {activeTarget.type === 'dm' ? 'Участник' : 'Участники'}
+                    </span>
+                    <span className="font-mono text-[11px] text-neutral-500">
+                      {activeTarget.type === 'support' ? '1' : drawerMembers.length}
+                    </span>
+                  </div>
+
+                  {activeTarget.type === 'support' ? (
+                    <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3 text-[12.5px] leading-relaxed text-neutral-300">
+                      Команда VesperX отвечает по вопросам базы компаний, CRM-канбана и доступа к платформе.
+                    </div>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {drawerMembers.map((member) => {
+                        const isSelf = member.id === profile.id;
+                        const isCreator =
+                          activeTarget.type === 'group' &&
+                          activeGroup?.creatorId === member.id;
+                        return (
+                          <button
+                            key={member.id}
+                            type="button"
+                            onClick={() => onOpenUserProfile(member)}
+                            className="group flex w-full items-center gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                          >
+                            <div className="flex h-8.5 w-8.5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.1] bg-[#09090b] font-display text-[11px] font-semibold text-white">
+                              {member.avatarUrl ? (
+                                <img
+                                  src={member.avatarUrl}
+                                  alt={member.name}
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                getInitials(member.name)
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-[13px] font-medium text-white group-hover:underline">
+                                  {member.name}
+                                </span>
+                                {isSelf && (
+                                  <span className="shrink-0 rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] text-neutral-300">
+                                    Вы
+                                  </span>
+                                )}
+                                {isCreator && (
+                                  <span className="shrink-0 rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-neutral-300">
+                                    Создатель
+                                  </span>
+                                )}
+                              </div>
+                              <p className="truncate text-[11.5px] text-neutral-400">
+                                <span className="font-mono">@{member.username}</span>
+                                {member.role ? ` · ${member.role}` : ''}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Group Management Actions (Leave / Delete for custom user groups) */}
+                {activeTarget.type === 'group' && activeGroup && (
+                  <div className="space-y-1.5 border-t border-white/[0.08] p-3">
+                    {onLeaveGroupChat && (
+                      <button
+                        type="button"
+                        disabled={leavingOrDeletingGroup}
+                        onClick={() => void handleLeaveGroup()}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-amber-500/35 hover:bg-amber-500/10 hover:text-amber-300 disabled:opacity-50"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>Выйти из группы</span>
+                      </button>
+                    )}
+
+                    {isGroupCreator && onDeleteGroupChat && (
+                      <button
+                        type="button"
+                        disabled={leavingOrDeletingGroup}
+                        onClick={() => void handleDeleteGroup()}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-[12.5px] font-medium text-rose-300 transition-colors hover:border-rose-500/45 hover:bg-rose-500/20 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Удалить группу</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </motion.aside>
+            )}
+          </AnimatePresence>
         </section>
       </div>
 

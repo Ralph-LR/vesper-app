@@ -529,18 +529,40 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
           : undefined
   );
 
-  const status = normalizeWebsiteStatus(
+  const explicitHasWebsite: boolean | undefined =
+    typeof row.has_website === 'boolean'
+      ? row.has_website
+      : typeof row.has_website === 'string'
+        ? row.has_website.trim().toLowerCase() === 'true'
+          ? true
+          : row.has_website.trim().toLowerCase() === 'false'
+            ? false
+            : undefined
+        : undefined;
+
+  const rawNormalizedStatus = normalizeWebsiteStatus(
     row.website_status ?? row.status ?? row.site_status,
-    Boolean(currentUrl)
+    explicitHasWebsite ?? Boolean(currentUrl)
   );
+  const status: SiteStatus =
+    explicitHasWebsite === false && rawNormalizedStatus !== 'broken_site'
+      ? 'no_site'
+      : rawNormalizedStatus;
+  const hasWebsite =
+    explicitHasWebsite !== undefined
+      ? explicitHasWebsite
+      : status !== 'no_site' && Boolean(currentUrl);
 
   const phone = String(row.phone ?? '').trim();
-  const hasExplicitWhatsapp = 'whatsapp' in row || 'whatsapp_phone' in row;
+  const hasExplicitWhatsapp =
+    'whatsapp' in row || 'whatsapp_phone' in row || 'whatsapp_url' in row;
   const whatsappPhone = hasExplicitWhatsapp
-    ? normalizeWhatsappDigits(row.whatsapp ?? row.whatsapp_phone)
+    ? normalizeWhatsappDigits(row.whatsapp ?? row.whatsapp_phone ?? row.whatsapp_url)
     : normalizeWhatsappDigits(phone);
 
-  const telegramHandle = normalizeTelegramHandle(row.telegram ?? row.telegram_handle);
+  const telegramHandle = normalizeTelegramHandle(
+    row.telegram ?? row.telegram_handle ?? row.telegram_url
+  );
 
   const { label: estimatedCheck, amount: estimatedCheckNumber } = parseEstimatedCheck(
     row.estimated_check,
@@ -568,7 +590,7 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     : [name, city, district ?? '', nicheLabel, growthPoint].filter(Boolean);
 
   const ratingNum = Number(row.rating ?? 0);
-  const reviewCountNum = Number(row.reviews_count ?? row.review_count ?? 0);
+  const reviewCountNum = Number(row.reviews_count ?? row.review_count ?? row.reviews ?? 0);
   const photos = extractCompanyPhotos(row);
   const photoUrl = photos[0];
   const logoUrl = safeMediaUrl(
@@ -605,6 +627,7 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     address: String(row.address ?? (district ? `${city}, ${district}` : city)),
     rating: Number.isFinite(ratingNum) && ratingNum > 0 ? ratingNum : 0,
     reviewCount: Number.isFinite(reviewCountNum) && reviewCountNum >= 0 ? reviewCountNum : 0,
+    hasWebsite,
     status,
     currentUrl,
     adChannel: row.ad_channel ? String(row.ad_channel) : undefined,
@@ -1002,15 +1025,34 @@ export async function searchCompaniesInSupabase(
 
   for (const orFilter of filterAttempts) {
     try {
-      const { data, error } = await supabase
+      let res = await supabase
         .from('companies')
         .select('*')
+        .eq('has_website', false)
         .or(orFilter)
+        .order('rating', { ascending: false, nullsFirst: false })
+        .order('reviews_count', { ascending: false, nullsFirst: false })
         .limit(limit);
-      if (!error && Array.isArray(data)) {
-        return data.map((row) => mapCompanyRow(row as Record<string, unknown>));
+
+      if (res.error && isSchemaColumnError(res.error)) {
+        res = await supabase
+          .from('companies')
+          .select('*')
+          .or(orFilter)
+          .limit(limit);
       }
-      if (error && !isSchemaColumnError(error)) {
+
+      if (!res.error && Array.isArray(res.data)) {
+        return res.data
+          .map((row) => mapCompanyRow(row as Record<string, unknown>))
+          .filter((b) => b.hasWebsite !== true)
+          .sort(
+            (a, b) =>
+              (b.rating || 0) - (a.rating || 0) ||
+              (b.reviewCount || 0) - (a.reviewCount || 0)
+          );
+      }
+      if (res.error && !isSchemaColumnError(res.error)) {
         return [];
       }
     } catch {

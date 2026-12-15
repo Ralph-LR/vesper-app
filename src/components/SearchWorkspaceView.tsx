@@ -10,11 +10,13 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Flag,
   Globe,
   Hammer,
   Heart,
   HeartPulse,
   LayoutGrid,
+  Loader2,
   MapPin,
   MessageSquare,
   Phone,
@@ -33,12 +35,16 @@ import {
 import {
   Business,
   CommunityScript,
+  CrowdLeadInput,
   CustomScript,
   DealRecord,
   PlatformUser,
   UserProfile,
 } from '../types';
-import { searchAndRankBusinesses } from '../data/businesses';
+import {
+  isCompanyWithoutWebsite,
+  searchAndRankBusinesses,
+} from '../data/businesses';
 import { searchPlatformUsers } from '../data/community';
 import { fillScriptTemplate } from '../data/offers';
 import {
@@ -58,7 +64,6 @@ import {
   WhatsAppLogo,
 } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
-import { VesperOrbitalWatermark } from './VesperOrbitalWatermark';
 import {
   formatPhoneDigitsForLink,
   isDirectTelegramUsername,
@@ -86,6 +91,13 @@ interface SearchWorkspaceViewProps {
   onOpenUserProfile: (username: string) => void;
   onMessageUser: (username: string) => void;
   onAddToDeals: (business: Business, note?: string) => void;
+  onSubmitCrowdLead?: (
+    params: CrowdLeadInput
+  ) => Promise<{ company?: Business; xpAwarded?: number; error?: string }>;
+  onReportCompanyWebsite?: (
+    companyId: string,
+    websiteUrl: string
+  ) => Promise<{ xpAwarded?: number; normalizedUrl?: string; error?: string }>;
   onNotify: (message: string) => void;
 }
 
@@ -236,6 +248,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   onOpenUserProfile,
   onMessageUser,
   onAddToDeals,
+  onSubmitCrowdLead,
+  onReportCompanyWebsite,
   onNotify,
 }) => {
   const [query, setQuery] = useState('');
@@ -294,6 +308,26 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const [copiedPhone, setCopiedPhone] = useState<boolean>(false);
   const [isSpinningRefresh, setIsSpinningRefresh] = useState<boolean>(false);
 
+  // Crowd-Radar: Add Lead (+50 XP) modal state
+  const [addLeadOpen, setAddLeadOpen] = useState<boolean>(false);
+  const [leadName, setLeadName] = useState<string>('');
+  const [leadCity, setLeadCity] = useState<string>('Москва');
+  const [leadCustomCity, setLeadCustomCity] = useState<string>('');
+  const [leadNiche, setLeadNiche] = useState<Exclude<NicheFilterId, 'all'>>('auto');
+  const [leadSphere, setLeadSphere] = useState<string>('');
+  const [leadPhone, setLeadPhone] = useState<string>('');
+  const [leadTelegram, setLeadTelegram] = useState<string>('');
+  const [leadWhatsapp, setLeadWhatsapp] = useState<string>('');
+  const [leadMapUrl, setLeadMapUrl] = useState<string>('');
+  const [leadSubmitting, setLeadSubmitting] = useState<boolean>(false);
+  const [leadFormError, setLeadFormError] = useState<string | null>(null);
+
+  // Crowd-Radar: Report Website (+10 XP) inline bar state
+  const [reportSiteOpen, setReportSiteOpen] = useState<boolean>(false);
+  const [reportSiteUrl, setReportSiteUrl] = useState<string>('');
+  const [reportSiteSubmitting, setReportSiteSubmitting] = useState<boolean>(false);
+  const [reportSiteError, setReportSiteError] = useState<string | null>(null);
+
   const filterBarRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
@@ -332,11 +366,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     if (isAtMentionQuery) return [];
     const ranked = searchAndRankBusinesses(businesses, trimmedQuery);
     return ranked.filter((biz) => {
-      // Site status group: if both checked, match either no_site OR broken_site
+      // Site status group: if both checked, match either has_website===false/no_site OR broken_site
       if (onlyNoSite && onlyBrokenSite) {
-        if (biz.status !== 'no_site' && biz.status !== 'broken_site') return false;
+        if (!isCompanyWithoutWebsite(biz) && biz.status !== 'broken_site') return false;
       } else if (onlyNoSite) {
-        if (biz.status !== 'no_site') return false;
+        if (!isCompanyWithoutWebsite(biz)) return false;
       } else if (onlyBrokenSite) {
         if (biz.status !== 'broken_site') return false;
       }
@@ -424,6 +458,87 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       setOfferVariant(0);
     }
   }, [selectedBusiness, selectedId]);
+
+  useEffect(() => {
+    setReportSiteOpen(false);
+    setReportSiteUrl('');
+    setReportSiteError(null);
+  }, [selectedBusiness?.id]);
+
+  const handleSubmitAddLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSubmitCrowdLead) return;
+    setLeadFormError(null);
+
+    const resolvedCity =
+      leadCity === '__custom__' ? leadCustomCity.trim() : leadCity.trim();
+    if (leadName.trim().length < 2) {
+      setLeadFormError('Укажите название компании (минимум 2 символа).');
+      return;
+    }
+    if (!resolvedCity) {
+      setLeadFormError('Укажите город компании.');
+      return;
+    }
+
+    const nicheMeta = CATALOG_NICHES.find((n) => n.id === leadNiche);
+    const resolvedSphere = leadSphere.trim() || nicheMeta?.label || 'Локальный бизнес';
+
+    setLeadSubmitting(true);
+    const res = await onSubmitCrowdLead({
+      name: leadName.trim(),
+      city: resolvedCity,
+      niche: leadNiche,
+      sphere: resolvedSphere,
+      phone: leadPhone.trim() || undefined,
+      telegram: leadTelegram.trim() || undefined,
+      whatsapp: leadWhatsapp.trim() || undefined,
+      mapUrl: leadMapUrl.trim() || undefined,
+    });
+    setLeadSubmitting(false);
+
+    if (res.error) {
+      setLeadFormError(res.error);
+      onNotify(res.error);
+      return;
+    }
+
+    setAddLeadOpen(false);
+    setLeadName('');
+    setLeadSphere('');
+    setLeadPhone('');
+    setLeadTelegram('');
+    setLeadWhatsapp('');
+    setLeadMapUrl('');
+    setLeadCustomCity('');
+    if (res.company) {
+      setSelectedId(res.company.id);
+    }
+    onNotify(`Лид добавлен в базу VesperX! Начислено +${res.xpAwarded ?? 50} XP`);
+  };
+
+  const handleSubmitReportSite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBusiness || !onReportCompanyWebsite) return;
+    setReportSiteError(null);
+
+    setReportSiteSubmitting(true);
+    const res = await onReportCompanyWebsite(selectedBusiness.id, reportSiteUrl);
+    setReportSiteSubmitting(false);
+
+    if (res.error) {
+      setReportSiteError(res.error);
+      return;
+    }
+
+    setReportSiteOpen(false);
+    setReportSiteUrl('');
+    onNotify(
+      res.xpAwarded && res.xpAwarded > 0
+        ? `Сайт подтверждён и скрыт из «Без сайта». Начислено +${res.xpAwarded} XP`
+        : 'Сайт компании обновлён в базе Supabase'
+    );
+  };
 
   useEffect(() => {
     if (!selectedBusiness) return;
@@ -611,9 +726,6 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
   return (
     <div className="relative">
-      {/* Atmospheric SpaceX-inspired VESPERX Big Logo Watermark behind translucent cards */}
-      <VesperOrbitalWatermark />
-
       <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-col px-3 pb-20 pt-3 sm:px-5 md:pb-4 lg:px-6">
         {/* 1. MONOLITHIC SINGLE-ROW GLASS CAPSULE FILTER BAR (Raycast / Linear) */}
         <section aria-label="Фильтры каталога" className="relative z-30 pb-3.5">
@@ -1069,6 +1181,23 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 />
               </button>
             )}
+
+            {onSubmitCrowdLead && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLeadFormError(null);
+                  setAddLeadOpen(true);
+                }}
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-xl bg-white px-3 text-[12px] font-semibold text-black whitespace-nowrap transition-all duration-150 hover:bg-neutral-200 active:scale-[0.97]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Добавить лид</span>
+                <span className="rounded-md bg-black/10 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-black">
+                  +50 XP
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -1340,37 +1469,37 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           </span>
                         ) : null}
 
-                        <span
-                          className="inline-flex items-center gap-1.5"
-                          aria-label="Доступные каналы связи"
-                        >
+                        {(hasTg || hasWa || hasPhone) && (
                           <span
-                            title={hasTg ? 'Есть Telegram' : 'Telegram не указан'}
-                            className={
-                              hasTg
-                                ? 'text-[#38bdf8] drop-shadow-[0_0_6px_rgba(56,189,248,0.35)]'
-                                : 'text-neutral-700/35'
-                            }
+                            className="inline-flex items-center gap-1.5"
+                            aria-label="Доступные каналы связи"
                           >
-                            <TelegramLogo className="h-3.5 w-3.5" />
+                            {hasTg && (
+                              <span
+                                title="Есть Telegram"
+                                className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-[#0088cc]/30 bg-[#0088cc]/15 text-[#38bdf8]"
+                              >
+                                <TelegramLogo className="h-3 w-3" />
+                              </span>
+                            )}
+                            {hasWa && (
+                              <span
+                                title="Есть WhatsApp"
+                                className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-[#25d366]/30 bg-[#25d366]/15 text-[#4ade80]"
+                              >
+                                <WhatsAppLogo className="h-3 w-3" />
+                              </span>
+                            )}
+                            {hasPhone && (
+                              <span
+                                title="Есть телефон"
+                                className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-zinc-400/25 bg-zinc-200/10 text-zinc-200"
+                              >
+                                <Phone className="h-2.5 w-2.5" />
+                              </span>
+                            )}
                           </span>
-                          <span
-                            title={hasWa ? 'Есть WhatsApp' : 'WhatsApp не указан'}
-                            className={
-                              hasWa
-                                ? 'text-[#4ade80] drop-shadow-[0_0_6px_rgba(74,222,128,0.32)]'
-                                : 'text-neutral-700/35'
-                            }
-                          >
-                            <WhatsAppLogo className="h-3.5 w-3.5" />
-                          </span>
-                          <span
-                            title={hasPhone ? 'Есть телефон' : 'Телефон не указан'}
-                            className={hasPhone ? 'text-zinc-300' : 'text-neutral-700/35'}
-                          >
-                            <Phone className="h-3 w-3" />
-                          </span>
-                        </span>
+                        )}
                       </div>
                     </div>
                   </motion.button>
@@ -1557,9 +1686,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={handleSilentCopyOffer}
-                            className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#4da8ff] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#0088cc]/25 hover:border-[#0088cc]/50"
+                            className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#38bdf8] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-[#0088cc]/50 hover:bg-[#0088cc]/25"
                           >
-                            <TelegramLogo className="h-4 w-4 shrink-0 text-[#4da8ff]" />
+                            <TelegramLogo className="h-4 w-4 shrink-0 text-[#38bdf8]" />
                             <span>Telegram</span>
                             <ExternalLink className="h-3 w-3 opacity-75" />
                           </a>
@@ -1571,7 +1700,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={handleSilentCopyOffer}
-                            className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#25d366]/30 bg-[#25d366]/12 px-3.5 text-[13px] font-medium text-[#4ade80] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#25d366]/20 hover:border-[#25d366]/50"
+                            className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#25d366]/30 bg-[#25d366]/15 px-3.5 text-[13px] font-medium text-[#4ade80] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-[#25d366]/50 hover:bg-[#25d366]/25"
                           >
                             <WhatsAppLogo className="h-4 w-4 shrink-0 text-[#4ade80]" />
                             <span>WhatsApp</span>
@@ -1580,19 +1709,19 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         )}
 
                         {selectedPhoneDigits && (
-                          <div className="inline-flex h-9.5 items-stretch overflow-hidden rounded-xl border border-zinc-700 bg-zinc-800/60 transition-colors hover:border-zinc-500">
+                          <div className="inline-flex h-9.5 items-stretch overflow-hidden rounded-xl border border-zinc-300/25 bg-gradient-to-b from-zinc-200/[0.14] to-zinc-400/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-200 hover:border-zinc-200/40">
                             <a
                               href={`tel:+${selectedPhoneDigits}`}
-                              className="inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-zinc-100 whitespace-nowrap transition-colors hover:bg-zinc-700"
+                              className="inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-zinc-100 whitespace-nowrap transition-colors hover:bg-white/[0.1] hover:text-white"
                               title={`Позвонить ${selectedBusiness.phone}`}
                             >
                               <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-200" />
-                              <span>Позвонить</span>
+                              <span>Телефон</span>
                             </a>
                             <button
                               type="button"
                               onClick={handleCopyPhone}
-                              className="inline-flex items-center gap-1.5 border-l border-zinc-700 px-3 text-[12.5px] font-medium text-zinc-200 whitespace-nowrap transition-colors hover:bg-zinc-700 hover:text-white"
+                              className="inline-flex items-center gap-1.5 border-l border-zinc-300/20 px-3 text-[12.5px] font-medium text-zinc-200 whitespace-nowrap transition-colors hover:bg-white/[0.1] hover:text-white"
                               title={`Скопировать ${selectedBusiness.phone}`}
                             >
                               {copiedPhone ? (
@@ -1603,7 +1732,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               ) : (
                                 <>
                                   <Copy className="h-3.5 w-3.5 text-zinc-300" />
-                                  <span>Скопировать номер</span>
+                                  <span>Копировать</span>
                                 </>
                               )}
                             </button>
@@ -1623,6 +1752,88 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           </a>
                         )}
                       </div>
+
+                      {/* Crowd-Verification Strip: Check in Yandex + Report found website (+10 XP) */}
+                      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
+                        <a
+                          href={`https://yandex.ru/search/?text=${encodeURIComponent(
+                            `${selectedBusiness.name} ${selectedBusiness.city}`
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b]/90 px-3 text-[12px] font-medium text-neutral-200 whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
+                        >
+                          <Search className="h-3.5 w-3.5 text-neutral-400" />
+                          <span>Проверить в Яндексе</span>
+                          <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
+                        </a>
+
+                        {onReportCompanyWebsite && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportSiteError(null);
+                              setReportSiteOpen((prev) => !prev);
+                            }}
+                            className={`inline-flex h-8.5 items-center gap-1.5 rounded-xl border px-3 text-[12px] font-medium whitespace-nowrap transition-colors ${
+                              reportSiteOpen
+                                ? 'border-white/30 bg-white/[0.1] text-white'
+                                : 'border-[#27272a] bg-[#09090b]/90 text-neutral-300 hover:border-white/25 hover:text-white'
+                            }`}
+                          >
+                            <Flag className="h-3.5 w-3.5 text-amber-300" />
+                            <span>Нашли сайт? Сообщить</span>
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-300">
+                              +10 XP
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      {reportSiteOpen && onReportCompanyWebsite && (
+                        <form
+                          onSubmit={(e) => void handleSubmitReportSite(e)}
+                          className="mt-2.5 rounded-xl border border-[#27272a] bg-[#09090b] p-3"
+                        >
+                          <label className="text-[11.5px] text-neutral-400">
+                            Укажите ссылку на найденный сайт — компания скроется из «Только без сайта», а вам начислится +10 XP
+                          </label>
+                          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                            <input
+                              type="text"
+                              value={reportSiteUrl}
+                              onChange={(e) => setReportSiteUrl(e.target.value)}
+                              placeholder="https://company-site.ru"
+                              disabled={reportSiteSubmitting}
+                              className="h-9 flex-1 rounded-lg border border-[#27272a] bg-[#121212] px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                            />
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="submit"
+                                disabled={reportSiteSubmitting}
+                                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-3.5 text-[12px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200 disabled:opacity-50"
+                              >
+                                {reportSiteSubmitting ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Check className="h-3.5 w-3.5" />
+                                )}
+                                <span>Отправить (+10 XP)</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setReportSiteOpen(false)}
+                                className="inline-flex h-9 items-center rounded-lg border border-[#27272a] px-2.5 text-[12px] text-neutral-400 hover:text-white"
+                              >
+                                Отмена
+                              </button>
+                            </div>
+                          </div>
+                          {reportSiteError && (
+                            <p className="mt-1.5 text-[12px] text-rose-400">{reportSiteError}</p>
+                          )}
+                        </form>
+                      )}
                     </div>
                   </div>
 
@@ -1758,6 +1969,214 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
         </div>
       ) : null}
       </div>
+
+      {/* Modal: Crowd-Radar Add Lead (+50 XP) */}
+      <AnimatePresence>
+        {addLeadOpen && onSubmitCrowdLead && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Добавить компанию без сайта"
+            onClick={() => !leadSubmitting && setAddLeadOpen(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 6 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg rounded-2xl border border-[#27272a] bg-[#121212] p-5 shadow-[0_24px_70px_rgba(0,0,0,0.85)]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-display text-[17px] font-bold text-white">
+                      Добавить лид без сайта
+                    </h3>
+                    <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+                      +50 XP
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[12.5px] text-neutral-400">
+                    Запись сразу попадёт в общую базу Supabase, а вам начислится +50 XP к рангу.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={leadSubmitting}
+                  onClick={() => setAddLeadOpen(false)}
+                  aria-label="Закрыть"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 hover:border-white/25 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleSubmitAddLead(e)} className="mt-4 space-y-3">
+                <div>
+                  <label className="text-[11.5px] text-neutral-400">
+                    Название компании *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={leadName}
+                    onChange={(e) => setLeadName(e.target.value)}
+                    placeholder="Например: Детейлинг-студия Гранит"
+                    className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Город *</label>
+                    <select
+                      value={leadCity}
+                      onChange={(e) => setLeadCity(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white focus:border-white/30 focus:outline-none"
+                    >
+                      {CATALOG_CITIES.filter((c) => c !== 'Все города').map((city) => (
+                        <option key={city} value={city} className="bg-[#09090b]">
+                          {city}
+                        </option>
+                      ))}
+                      <option value="__custom__" className="bg-[#09090b]">
+                        Другой город...
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Ниша *</label>
+                    <select
+                      value={leadNiche}
+                      onChange={(e) =>
+                        setLeadNiche(e.target.value as Exclude<NicheFilterId, 'all'>)
+                      }
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white focus:border-white/30 focus:outline-none"
+                    >
+                      {CATALOG_NICHES.filter((n) => n.id !== 'all').map((niche) => (
+                        <option key={niche.id} value={niche.id} className="bg-[#09090b]">
+                          {niche.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {leadCity === '__custom__' && (
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">
+                      Название города *
+                    </label>
+                    <input
+                      type="text"
+                      value={leadCustomCity}
+                      onChange={(e) => setLeadCustomCity(e.target.value)}
+                      placeholder="Например: Сочи"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="text-[11.5px] text-neutral-400">
+                    Сфера / специализация
+                  </label>
+                  <input
+                    type="text"
+                    value={leadSphere}
+                    onChange={(e) => setLeadSphere(e.target.value)}
+                    placeholder="Например: Полировка, химчистка и керамика"
+                    className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Телефон</label>
+                    <input
+                      type="text"
+                      value={leadPhone}
+                      onChange={(e) => setLeadPhone(e.target.value)}
+                      placeholder="+7 (999) 123-45-67"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Telegram</label>
+                    <input
+                      type="text"
+                      value={leadTelegram}
+                      onChange={(e) => setLeadTelegram(e.target.value)}
+                      placeholder="@company_tg"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">WhatsApp</label>
+                    <input
+                      type="text"
+                      value={leadWhatsapp}
+                      onChange={(e) => setLeadWhatsapp(e.target.value)}
+                      placeholder="+7 (999) 123-45-67"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[11.5px] text-neutral-400">
+                    Ссылка на карту (Яндекс Карты / 2ГИС)
+                  </label>
+                  <input
+                    type="text"
+                    value={leadMapUrl}
+                    onChange={(e) => setLeadMapUrl(e.target.value)}
+                    placeholder="https://yandex.ru/maps/org/..."
+                    className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
+
+                {leadFormError && (
+                  <p className="text-[12.5px] text-rose-400">{leadFormError}</p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={leadSubmitting}
+                    onClick={() => setAddLeadOpen(false)}
+                    className="h-10 rounded-xl border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-300 hover:border-white/25 hover:text-white"
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={leadSubmitting}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+                  >
+                    {leadSubmitting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Сохраняем...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-4 w-4" />
+                        <span>Добавить лид (+50 XP)</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

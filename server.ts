@@ -515,6 +515,495 @@ async function startServer() {
     }
   });
 
+  // 3. AutoFlow 24/7 — Real API Status & Manual Collection (2GIS, Yandex Geosearch, OpenStreetMap Overpass)
+  const AUTOFLOW_CITIES: Record<
+    string,
+    { label: string; bbox: [number, number, number, number]; lat: number; lon: number }
+  > = {
+    Москва: { label: 'Москва', bbox: [55.62, 37.45, 55.86, 37.78], lat: 55.7558, lon: 37.6173 },
+    'Санкт-Петербург': {
+      label: 'Санкт-Петербург',
+      bbox: [59.84, 30.18, 60.05, 30.48],
+      lat: 59.9343,
+      lon: 30.3351,
+    },
+    Екатеринбург: {
+      label: 'Екатеринбург',
+      bbox: [56.76, 60.48, 56.91, 60.72],
+      lat: 56.8389,
+      lon: 60.6057,
+    },
+    Казань: { label: 'Казань', bbox: [55.72, 49.02, 55.86, 49.24], lat: 55.7961, lon: 49.1064 },
+    Новосибирск: {
+      label: 'Новосибирск',
+      bbox: [54.94, 82.8, 55.1, 83.06],
+      lat: 55.0084,
+      lon: 82.9357,
+    },
+    Краснодар: {
+      label: 'Краснодар',
+      bbox: [44.98, 38.9, 45.12, 39.1],
+      lat: 45.0355,
+      lon: 38.9753,
+    },
+    'Нижний Новгород': {
+      label: 'Нижний Новгород',
+      bbox: [56.24, 43.86, 56.37, 44.1],
+      lat: 56.3269,
+      lon: 44.0059,
+    },
+    Самара: { label: 'Самара', bbox: [53.16, 50.08, 53.28, 50.28], lat: 53.1959, lon: 50.1002 },
+  };
+
+  const AUTOFLOW_NICHES: Record<
+    string,
+    { label: string; queryRu: string; osmFilters: string[] }
+  > = {
+    auto: {
+      label: 'Авто и детейлинг',
+      queryRu: 'автосервис детейлинг',
+      osmFilters: ['["shop"="car_repair"]', '["amenity"="car_wash"]', '["shop"="tyres"]'],
+    },
+    repair: {
+      label: 'Ремонт и стройка',
+      queryRu: 'ремонт квартир строительство',
+      osmFilters: [
+        '["shop"="hardware"]',
+        '["shop"="doityourself"]',
+        '["craft"~"carpenter|plumber|electrician|painter|window_construction"]',
+      ],
+    },
+    medical: {
+      label: 'Медицина и клиники',
+      queryRu: 'стоматология клиника',
+      osmFilters: ['["amenity"="dentist"]', '["amenity"="clinic"]', '["amenity"="veterinary"]'],
+    },
+    beauty: {
+      label: 'Бьюти и салоны',
+      queryRu: 'салон красоты барбершоп',
+      osmFilters: ['["shop"="hairdresser"]', '["shop"="beauty"]', '["shop"="massage"]'],
+    },
+    food: {
+      label: 'Кафе и доставка',
+      queryRu: 'кофейня пекарня кафе',
+      osmFilters: ['["amenity"="cafe"]', '["shop"="bakery"]', '["amenity"="fast_food"]'],
+    },
+    b2b: {
+      label: 'Услуги для бизнеса',
+      queryRu: 'юридические услуги бухгалтерия типография',
+      osmFilters: [
+        '["office"="lawyer"]',
+        '["office"="accountant"]',
+        '["shop"="copyshop"]',
+        '["office"="estate_agent"]',
+      ],
+    },
+  };
+
+  interface CollectedLeadPayload {
+    name: string;
+    city: string;
+    niche: string;
+    category: string;
+    phone: string;
+    telegram: string;
+    whatsapp: string;
+    address: string;
+    mapUrl: string;
+    rating: number;
+    reviewsCount: number;
+    source: '2gis' | 'yandex' | 'osm';
+  }
+
+  function hasRealWebsiteValue(raw?: unknown): boolean {
+    if (typeof raw !== 'string') return false;
+    const trimmed = raw.trim().toLowerCase();
+    if (!trimmed || trimmed === '-' || trimmed === 'none' || trimmed === 'null') return false;
+    // Social-only links (vk/t.me/instagram/wa.me) are not standalone websites
+    if (/(^https?:\/\/)?(www\.)?(vk\.com|t\.me|telegram\.me|wa\.me|instagram\.com|ok\.ru)/i.test(trimmed)) {
+      return false;
+    }
+    return trimmed.includes('.');
+  }
+
+  function extractTelegramFromText(raw?: unknown): string {
+    if (typeof raw !== 'string') return '';
+    const m = raw.match(/(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\/([a-zA-Z][a-zA-Z0-9_]{3,31})/i);
+    if (m) return m[1];
+    const clean = raw.trim().replace(/^@+/, '');
+    if (/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(clean)) return clean;
+    return '';
+  }
+
+  async function fetchJsonWithTimeout(url: string, init: RequestInit, timeoutMs: number) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...init, signal: controller.signal });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      return await response.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function collectFrom2Gis(
+    cityName: string,
+    nicheId: string,
+    apiKey: string
+  ): Promise<{ leads: CollectedLeadPayload[]; filteredWithSite: number }> {
+    const cityCfg = AUTOFLOW_CITIES[cityName];
+    const nicheCfg = AUTOFLOW_NICHES[nicheId];
+    if (!cityCfg || !nicheCfg) return { leads: [], filteredWithSite: 0 };
+
+    const q = encodeURIComponent(`${nicheCfg.queryRu} ${cityCfg.label}`);
+    const url = `https://catalog.api.2gis.com/3.0/items?q=${q}&fields=items.contact_groups,items.reviews,items.address_name,items.point&page_size=25&key=${encodeURIComponent(apiKey)}`;
+    const json = (await fetchJsonWithTimeout(url, { method: 'GET' }, 12000)) as {
+      result?: { items?: Array<Record<string, unknown>> };
+    };
+    const items = json?.result?.items ?? [];
+    const leads: CollectedLeadPayload[] = [];
+    let filteredWithSite = 0;
+
+    for (const item of items) {
+      const name = typeof item.name === 'string' ? item.name.trim() : '';
+      if (!name) continue;
+
+      let website = '';
+      let phone = '';
+      let telegram = '';
+      let whatsapp = '';
+      const groups = Array.isArray(item.contact_groups)
+        ? (item.contact_groups as Array<{ contacts?: Array<Record<string, unknown>> }>)
+        : [];
+      for (const g of groups) {
+        for (const c of g.contacts ?? []) {
+          const type = String(c.type ?? '').toLowerCase();
+          const val = String(c.value ?? c.url ?? c.text ?? '').trim();
+          if (!val) continue;
+          if (type === 'website' && hasRealWebsiteValue(val)) website = val;
+          else if (type === 'phone' && !phone) phone = val;
+          else if (type === 'telegram' && !telegram) telegram = extractTelegramFromText(val);
+          else if (type === 'whatsapp' && !whatsapp) whatsapp = val;
+        }
+      }
+
+      if (website) {
+        filteredWithSite += 1;
+        continue;
+      }
+
+      const reviewsObj = (item.reviews ?? {}) as Record<string, unknown>;
+      const rating = Number(reviewsObj.general_rating ?? 0) || 0;
+      const reviewsCount = Number(reviewsObj.general_review_count ?? 0) || 0;
+      const address =
+        typeof item.address_name === 'string' && item.address_name.trim()
+          ? `${cityCfg.label}, ${item.address_name.trim()}`
+          : cityCfg.label;
+      const idStr = item.id ? String(item.id) : '';
+      const mapUrl = idStr
+        ? `https://2gis.ru/firm/${encodeURIComponent(idStr)}`
+        : `https://yandex.ru/maps/?text=${encodeURIComponent(`${cityCfg.label} ${name}`)}`;
+
+      leads.push({
+        name,
+        city: cityCfg.label,
+        niche: nicheId,
+        category: nicheCfg.label,
+        phone,
+        telegram,
+        whatsapp: whatsapp || phone,
+        address,
+        mapUrl,
+        rating,
+        reviewsCount,
+        source: '2gis',
+      });
+    }
+
+    return { leads, filteredWithSite };
+  }
+
+  async function collectFromYandexGeosearch(
+    cityName: string,
+    nicheId: string,
+    apiKey: string
+  ): Promise<{ leads: CollectedLeadPayload[]; filteredWithSite: number }> {
+    const cityCfg = AUTOFLOW_CITIES[cityName];
+    const nicheCfg = AUTOFLOW_NICHES[nicheId];
+    if (!cityCfg || !nicheCfg) return { leads: [], filteredWithSite: 0 };
+
+    const text = encodeURIComponent(`${nicheCfg.queryRu} ${cityCfg.label}`);
+    const url = `https://search-maps.yandex.ru/v1/?text=${text}&type=biz&lang=ru_RU&results=25&apikey=${encodeURIComponent(apiKey)}`;
+    const json = (await fetchJsonWithTimeout(url, { method: 'GET' }, 12000)) as {
+      features?: Array<{ properties?: { CompanyMetaData?: Record<string, unknown> } }>;
+    };
+    const features = json?.features ?? [];
+    const leads: CollectedLeadPayload[] = [];
+    let filteredWithSite = 0;
+
+    for (const feat of features) {
+      const meta = feat?.properties?.CompanyMetaData;
+      if (!meta) continue;
+      const name = typeof meta.name === 'string' ? meta.name.trim() : '';
+      if (!name) continue;
+      if (hasRealWebsiteValue(meta.url)) {
+        filteredWithSite += 1;
+        continue;
+      }
+
+      const phones = Array.isArray(meta.Phones)
+        ? (meta.Phones as Array<{ formatted?: string }>)
+        : [];
+      const phone = phones[0]?.formatted ? String(phones[0].formatted).trim() : '';
+      const address =
+        typeof meta.address === 'string' && meta.address.trim()
+          ? meta.address.trim()
+          : cityCfg.label;
+      const categories = Array.isArray(meta.Categories)
+        ? (meta.Categories as Array<{ name?: string }>)
+        : [];
+      const categoryLabel = categories[0]?.name ? String(categories[0].name).trim() : nicheCfg.label;
+
+      leads.push({
+        name,
+        city: cityCfg.label,
+        niche: nicheId,
+        category: categoryLabel,
+        phone,
+        telegram: '',
+        whatsapp: phone,
+        address,
+        mapUrl: `https://yandex.ru/maps/?text=${encodeURIComponent(`${cityCfg.label} ${name}`)}`,
+        rating: 0,
+        reviewsCount: 0,
+        source: 'yandex',
+      });
+    }
+
+    return { leads, filteredWithSite };
+  }
+
+  async function collectFromOpenStreetMap(
+    cityName: string,
+    nicheId: string
+  ): Promise<{ leads: CollectedLeadPayload[]; filteredWithSite: number }> {
+    const cityCfg = AUTOFLOW_CITIES[cityName];
+    const nicheCfg = AUTOFLOW_NICHES[nicheId];
+    if (!cityCfg || !nicheCfg) return { leads: [], filteredWithSite: 0 };
+
+    const [south, west, north, east] = cityCfg.bbox;
+    const bboxStr = `${south},${west},${north},${east}`;
+    const clauses = nicheCfg.osmFilters
+      .map((f) => `node${f}["name"](${bboxStr});way${f}["name"](${bboxStr});`)
+      .join('\n');
+    const overpassQuery = `[out:json][timeout:14];(\n${clauses}\n);out center tags 60;`;
+
+    const mirrors = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter',
+    ];
+
+    interface OverpassResponse {
+      elements?: Array<{
+        id: number;
+        type: string;
+        lat?: number;
+        lon?: number;
+        center?: { lat: number; lon: number };
+        tags?: Record<string, string>;
+      }>;
+    }
+
+    let data: OverpassResponse | null = null;
+
+    let lastErr: unknown = null;
+    for (const mirror of mirrors) {
+      try {
+        data = (await fetchJsonWithTimeout(
+          mirror,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+              'User-Agent': 'VesperX-AutoFlow/1.0',
+            },
+            body: `data=${encodeURIComponent(overpassQuery)}`,
+          },
+          15000
+        )) as OverpassResponse;
+        if (data && Array.isArray(data.elements)) break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    if (!data || !Array.isArray(data.elements)) {
+      throw lastErr instanceof Error ? lastErr : new Error('OpenStreetMap Overpass временно недоступен');
+    }
+
+    const leads: CollectedLeadPayload[] = [];
+    let filteredWithSite = 0;
+
+    for (const el of data.elements) {
+      const tags = el.tags ?? {};
+      const name = (tags['name:ru'] || tags.name || '').trim();
+      if (!name || name.length < 2) continue;
+
+      if (
+        hasRealWebsiteValue(tags.website) ||
+        hasRealWebsiteValue(tags['contact:website']) ||
+        hasRealWebsiteValue(tags.url)
+      ) {
+        filteredWithSite += 1;
+        continue;
+      }
+
+      const phone = (tags['contact:phone'] || tags.phone || '').trim();
+      const telegram = extractTelegramFromText(tags['contact:telegram'] || tags.telegram || '');
+      const whatsapp = (tags['contact:whatsapp'] || tags.whatsapp || phone).trim();
+      const street = tags['addr:street'] || '';
+      const house = tags['addr:housenumber'] || '';
+      const addressParts = [cityCfg.label, street, house].filter(Boolean);
+      const address = addressParts.join(', ');
+      const mapUrl = `https://yandex.ru/maps/?text=${encodeURIComponent(`${cityCfg.label} ${name}`)}`;
+
+      leads.push({
+        name,
+        city: cityCfg.label,
+        niche: nicheId,
+        category: nicheCfg.label,
+        phone,
+        telegram,
+        whatsapp,
+        address,
+        mapUrl,
+        rating: 0,
+        reviewsCount: 0,
+        source: 'osm',
+      });
+    }
+
+    return { leads: leads.slice(0, 35), filteredWithSite };
+  }
+
+  app.get('/api/autoflow/status', (_req, res) => {
+    const has2Gis = Boolean(process.env.TWOGIS_API_KEY?.trim());
+    const hasYandex = Boolean(process.env.YANDEX_GEOSEARCH_API_KEY?.trim());
+    res.json({
+      providers: {
+        twogis: {
+          connected: has2Gis,
+          envVar: 'TWOGIS_API_KEY',
+        },
+        yandex: {
+          connected: hasYandex,
+          envVar: 'YANDEX_GEOSEARCH_API_KEY',
+        },
+        osm: {
+          connected: true,
+          envVar: null,
+        },
+      },
+    });
+  });
+
+  app.post('/api/autoflow/collect', async (req, res) => {
+    const rawCity = typeof req.body?.city === 'string' ? req.body.city.trim() : 'Москва';
+    const rawNiche = typeof req.body?.niche === 'string' ? req.body.niche.trim() : 'auto';
+
+    const targetCities =
+      rawCity === 'all' || rawCity === 'Все 8 городов'
+        ? Object.keys(AUTOFLOW_CITIES)
+        : AUTOFLOW_CITIES[rawCity]
+          ? [rawCity]
+          : ['Москва'];
+
+    const targetNiches =
+      rawNiche === 'all'
+        ? Object.keys(AUTOFLOW_NICHES)
+        : AUTOFLOW_NICHES[rawNiche]
+          ? [rawNiche]
+          : ['auto'];
+
+    // Cap queries per manual run so response finishes swiftly without hitting Overpass rate limits
+    const maxPairs = targetCities.length > 1 ? 4 : Math.min(targetNiches.length, 3);
+    const pairs: Array<{ city: string; niche: string }> = [];
+    for (const c of targetCities) {
+      for (const n of targetNiches) {
+        pairs.push({ city: c, niche: n });
+        if (pairs.length >= maxPairs) break;
+      }
+      if (pairs.length >= maxPairs) break;
+    }
+
+    const twoGisKey = process.env.TWOGIS_API_KEY?.trim();
+    const yandexKey = process.env.YANDEX_GEOSEARCH_API_KEY?.trim();
+
+    const collected: CollectedLeadPayload[] = [];
+    const sourcesUsed = new Set<string>();
+    let filteredWithWebsite = 0;
+    const warnings: string[] = [];
+
+    for (const pair of pairs) {
+      if (twoGisKey) {
+        try {
+          const r = await collectFrom2Gis(pair.city, pair.niche, twoGisKey);
+          collected.push(...r.leads);
+          filteredWithWebsite += r.filteredWithSite;
+          sourcesUsed.add('2ГИС Places API');
+        } catch (err) {
+          warnings.push(`2ГИС (${pair.city}): ${err instanceof Error ? err.message : 'ошибка'}`);
+        }
+      }
+
+      if (yandexKey) {
+        try {
+          const r = await collectFromYandexGeosearch(pair.city, pair.niche, yandexKey);
+          collected.push(...r.leads);
+          filteredWithWebsite += r.filteredWithSite;
+          sourcesUsed.add('Яндекс Геопоиск');
+        } catch (err) {
+          warnings.push(`Яндекс (${pair.city}): ${err instanceof Error ? err.message : 'ошибка'}`);
+        }
+      }
+
+      try {
+        const r = await collectFromOpenStreetMap(pair.city, pair.niche);
+        collected.push(...r.leads);
+        filteredWithWebsite += r.filteredWithSite;
+        sourcesUsed.add('OpenStreetMap');
+      } catch (err) {
+        warnings.push(`OSM (${pair.city}): ${err instanceof Error ? err.message : 'ошибка'}`);
+      }
+    }
+
+    // Deduplicate within batch by normalized (name + city)
+    const seen = new Set<string>();
+    const uniqueItems: CollectedLeadPayload[] = [];
+    let batchDuplicates = 0;
+
+    for (const item of collected) {
+      const key = `${item.name.toLowerCase().replace(/[^a-zа-яё0-9]/gi, '')}::${item.city.toLowerCase()}`;
+      if (seen.has(key)) {
+        batchDuplicates += 1;
+        continue;
+      }
+      seen.add(key);
+      uniqueItems.push(item);
+    }
+
+    res.json({
+      items: uniqueItems,
+      sourcesUsed: Array.from(sourcesUsed),
+      filteredWithWebsite,
+      batchDuplicates,
+      warnings: warnings.length > 0 ? warnings : undefined,
+    });
+  });
+
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {

@@ -8,7 +8,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { normalizeTelegramUrl, safeHref } from '../lib/supabase';
-import { MaxLogo, TelegramLogo, WhatsAppLogo } from './BrandIcons';
+import { TelegramLogo, WhatsAppLogo } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
 
 export interface VesperIdProject {
@@ -72,8 +72,8 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
     .map((p) => p[0]?.toUpperCase() ?? '')
     .join('');
 
-  const telegramHref =
-    normalizeTelegramUrl(data.telegramUrl) ?? `https://t.me/${cleanUsername}`;
+  // Strictly use user's explicit telegramUrl only — NEVER fall back to internal VesperX @username
+  const telegramHref = normalizeTelegramUrl(data.telegramUrl) ?? null;
   const whatsappHref = `https://wa.me/?text=${encodeURIComponent(
     `Здравствуйте! Визитка и кейсы VesperX: ${cardUrl}`
   )}`;
@@ -184,34 +184,27 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
             </div>
           </div>
 
-          {/* Messenger Action Buttons */}
+          {/* Messenger Action Buttons (soft branded colors; Telegram only when explicitly set; no empty MAX stub) */}
           <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={telegramHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.1]"
-            >
-              <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
-              Telegram
-            </a>
+            {telegramHref && (
+              <a
+                href={telegramHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#38bdf8] transition-colors hover:bg-[#0088cc]/25"
+              >
+                <TelegramLogo className="h-4 w-4 text-[#38bdf8]" />
+                Telegram
+              </a>
+            )}
             <a
               href={whatsappHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.2] hover:bg-white/[0.1]"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#25d366]/30 bg-[#25d366]/15 px-3.5 text-[13px] font-medium text-[#4ade80] transition-colors hover:bg-[#25d366]/25"
             >
-              <WhatsAppLogo className="h-4 w-4 text-[#25D366]" />
+              <WhatsAppLogo className="h-4 w-4 text-[#4ade80]" />
               WhatsApp
-            </a>
-            <a
-              href="https://web.max.ru"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.18] hover:bg-white/[0.09]"
-            >
-              <MaxLogo className="h-4 w-4" />
-              MAX
             </a>
           </div>
         </div>

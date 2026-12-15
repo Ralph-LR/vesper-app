@@ -2,10 +2,13 @@ import { Business, DealRecord } from '../types';
 import { STATUS_META } from '../data/businesses';
 
 export const XP_PER_VERIFIED_SITE = 300;
+export const XP_PER_CROWD_LEAD = 50;
+export const XP_PER_SITE_REPORT = 10;
 
 /**
  * Fixed 10-rank progression ladder from «Стажёр» to «Агентство».
- * Each verified unique delivered project awards exactly +300 XP.
+ * Each verified unique delivered project awards +300 XP;
+ * Crowd-Radar awards +50 XP per added lead and +10 XP per verified site report.
  */
 export const RANK_LADDER: { level: number; title: string; minXp: number }[] = [
   { level: 1, title: 'Стажёр', minXp: 0 },
@@ -33,11 +36,18 @@ export interface RankProgress {
   totalIncome: number;
 }
 
-export function computeRankAndIncome(deals: Record<string, DealRecord>): RankProgress {
+export function computeRankAndIncome(
+  deals: Record<string, DealRecord>,
+  bonusXp = 0
+): RankProgress {
   const completed = Object.values(deals).filter(
     (d) => d.stage === 'completed' && Boolean(d.liveUrl)
   );
-  const xp = completed.reduce((acc, d) => acc + (d.xpAwarded ?? XP_PER_VERIFIED_SITE), 0);
+  const completedXp = completed.reduce(
+    (acc, d) => acc + (d.xpAwarded ?? XP_PER_VERIFIED_SITE),
+    0
+  );
+  const xp = completedXp + Math.max(0, Math.round(bonusXp || 0));
 
   let current = RANK_LADDER[0];
   for (const r of RANK_LADDER) {

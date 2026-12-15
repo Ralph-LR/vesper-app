@@ -79,10 +79,19 @@ export function computeLeadPriority(b: Business): number {
   return statusWeight + ratingWeight + reviewWeight;
 }
 
+export function isCompanyWithoutWebsite(b: Business): boolean {
+  if (typeof b.hasWebsite === 'boolean') {
+    return b.hasWebsite === false;
+  }
+  return b.status === 'no_site';
+}
+
 export function compareBusinessesByDefaultPriority(a: Business, b: Business): number {
-  const tierDiff = getDefaultSortTier(a) - getDefaultSortTier(b);
-  if (tierDiff !== 0) return tierDiff;
-  return computeLeadPriority(b) - computeLeadPriority(a);
+  const ratingDiff = (b.rating || 0) - (a.rating || 0);
+  if (Math.abs(ratingDiff) > 0.001) return ratingDiff;
+  const reviewsDiff = (b.reviewCount || 0) - (a.reviewCount || 0);
+  if (reviewsDiff !== 0) return reviewsDiff;
+  return a.name.localeCompare(b.name, 'ru');
 }
 
 const STOP_WORDS = new Set([

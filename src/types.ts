@@ -46,6 +46,7 @@ export interface Business {
   address: string;
   rating: number;
   reviewCount: number;
+  hasWebsite?: boolean;
   status: SiteStatus;
   currentUrl?: string;
   adChannel?: string;
@@ -60,6 +61,42 @@ export interface Business {
   yandexMapsUrl: string;
   verifiedAt?: string;
   auroraColors: [string, string];
+}
+
+export interface CrowdLeadInput {
+  name: string;
+  city: string;
+  niche: string;
+  sphere: string;
+  phone?: string;
+  telegram?: string;
+  whatsapp?: string;
+  mapUrl?: string;
+}
+
+export interface AutoFlowLeadInput {
+  name: string;
+  city: string;
+  niche?: string;
+  category: string;
+  phone?: string;
+  telegram?: string;
+  whatsapp?: string;
+  address?: string;
+  mapUrl?: string;
+  rating?: number;
+  reviewsCount?: number;
+  source?: '2gis' | 'yandex' | 'osm' | 'csv';
+}
+
+export interface AutoFlowRunLog {
+  id: string;
+  createdAt: string;
+  source: string;
+  scope: string;
+  addedCount: number;
+  duplicatesCount: number;
+  filteredWithSiteCount?: number;
 }
 
 export interface PlatformUser {

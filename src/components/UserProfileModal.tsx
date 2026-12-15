@@ -6,7 +6,6 @@ import {
   Crown,
   MapPin,
   MessageSquare,
-  Send,
   Shield,
   UserCheck,
   UserPlus,
@@ -14,6 +13,8 @@ import {
 } from 'lucide-react';
 import { Article, CaseStudy, PlatformUser } from '../types';
 import { ACCOUNT_ROLE_LABELS } from '../data/offers';
+import { normalizeTelegramUrl } from '../lib/supabase';
+import { TelegramLogo } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
 
 interface UserProfileModalProps {
@@ -56,6 +57,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
     user?.isVerified ?? user?.badges?.includes('verified')
   );
   const customBadgeLabel = user?.customBadge?.trim() || '';
+  const explicitTelegramHref = normalizeTelegramUrl(user?.telegramUrl) ?? null;
 
   return (
     <AnimatePresence>
@@ -230,16 +232,17 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   )}
                 </button>
 
-                {user.telegramUrl && (
+                {explicitTelegramHref && (
                   <a
-                    href={user.telegramUrl}
+                    href={explicitTelegramHref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    title="Открыть Telegram"
-                    aria-label="Открыть Telegram"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-sky-400 transition-colors hover:border-sky-500/40 hover:bg-sky-500/10"
+                    title="Написать в Telegram"
+                    aria-label="Написать в Telegram"
+                    className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-[#0088cc]/30 bg-[#0088cc]/15 px-3 text-[13px] font-medium text-[#38bdf8] transition-colors hover:bg-[#0088cc]/25"
                   >
-                    <Send className="h-4 w-4" />
+                    <TelegramLogo className="h-4 w-4 text-[#38bdf8]" />
+                    <span>Telegram</span>
                   </a>
                 )}
               </div>
