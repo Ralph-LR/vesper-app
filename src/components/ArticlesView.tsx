@@ -1,21 +1,19 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  ArrowLeft,
-  BookOpen,
-  Clock,
+  Check,
+  CheckSquare,
+  Copy,
   Download,
+  FileSignature,
   FileText,
-  ImagePlus,
-  Loader2,
-  Paperclip,
-  PenSquare,
+  Presentation,
+  Send,
   X,
 } from 'lucide-react';
 import { Article, ArticleTag } from '../types';
-import { safeMediaUrl } from '../lib/supabase';
 
-interface ArticlesViewProps {
+export interface ArticlesViewProps {
   articles: Article[];
   onPublishArticle: (params: {
     title: string;
@@ -28,608 +26,648 @@ interface ArticlesViewProps {
   onNotify: (message: string) => void;
 }
 
-const ARTICLE_TAGS: ArticleTag[] = ['Продажи', 'Дизайн', 'Разработка', 'Офферы', 'Кейсы'];
+type DocumentCategory = 'Договоры' | 'Брифы' | 'Коммерческие предложения';
+type FilterCategory = 'Все' | DocumentCategory;
 
-function formatDate(iso: string): string {
+interface DealTemplate {
+  id: string;
+  category: DocumentCategory;
+  title: string;
+  description: string;
+  meta: string;
+  fileName: string;
+  variables: string[];
+  icon: 'contract' | 'brief' | 'proposal' | 'checklist';
+  content: string;
+}
+
+const FILTER_CATEGORIES: FilterCategory[] = [
+  'Все',
+  'Договоры',
+  'Брифы',
+  'Коммерческие предложения',
+];
+
+const DEAL_TEMPLATES: DealTemplate[] = [
+  {
+    id: 'tpl-contract-website',
+    category: 'Договоры',
+    title: 'Договор на разработку сайта (для самозанятого и ИП)',
+    description:
+      'Понятный договор без лишней канцелярщины: предмет работ, оплата 50% предоплата / 50% после сдачи, 2 круга правок, сроки и передача прав.',
+    meta: 'Самозанятый / ИП · 7 разделов',
+    fileName: 'dogovor-razrabotka-saita-vesperx.txt',
+    variables: ['[Исполнитель]', '[Заказчик]', '[Стоимость]', '[Срок]'],
+    icon: 'contract',
+    content: `ДОГОВОР ОКАЗАНИЯ УСЛУГ ПО РАЗРАБОТКЕ САЙТА № ___
+
+г. [Город]                                                        «___» ___________ 2026 г.
+
+[Исполнитель] (далее — «Исполнитель»), действующий в качестве плательщика налога на профессиональный доход (самозанятый) / ИП, с одной стороны, и [Заказчик] (далее — «Заказчик»), с другой стороны, заключили настоящий Договор о нижеследующем:
+
+1. ПРЕДМЕТ ДОГОВОРА
+1.1. Исполнитель обязуется разработать и запустить веб-сайт для компании «[Компания]» (далее — «Сайт») в соответствии с согласованной структурой и брифом, а Заказчик обязуется принять результат работ и оплатить его.
+1.2. В базовый объём работ входит:
+— проектирование структуры и адаптивного дизайна (ПК и смартфоны);
+— вёрстка и подключение форм обратной связи (Telegram / WhatsApp / почта);
+— базовая техническая настройка (SSL-сертификат, favicon, OpenGraph, подключение Яндекс Метрики);
+— публикация Сайта на домене и хостинге Заказчика.
+
+2. СТОИМОСТЬ РАБОТ И ПОРЯДОК ОПЛАТЫ
+2.1. Общая стоимость разработки Сайта составляет [Стоимость] рублей (НДС не облагается).
+2.2. Оплата производится в два этапа (50 / 50):
+— Этап 1 (предоплата 50%): оплачивается Заказчиком в течение 2 рабочих дней с момента подписания Договора. Исполнитель приступает к работе после поступления предоплаты.
+— Этап 2 (остаток 50%): оплачивается Заказчиком после демонстрации готового Сайта на тестовой ссылке, до переноса на основной домен и передачи доступов.
+2.3. На каждую оплату Исполнитель формирует и направляет Заказчику официальный чек (приложение «Мой налог» / счёт ИП).
+
+3. СРОКИ ВЫПОЛНЕНИЯ
+3.1. Общий срок разработки составляет [Срок] рабочих дней с момента получения предоплаты и заполненного брифа (фото, прайс, контакты).
+3.2. Если Заказчик задерживает передачу материалов или согласование этапа более чем на 2 рабочих дня, срок сдачи пропорционально сдвигается.
+
+4. ПРАВКИ И СОГЛАСОВАНИЕ
+4.1. В стоимость Договора включено 2 (два) раунда правок на этапе готового макета/прототипа в рамках исходного брифа.
+4.2. Правки оформляются Заказчиком единым списком в Telegram или на почту.
+4.3. Изменение концепции, добавление новых разделов, калькуляторов или функций вне исходного брифа согласуются и оплачиваются отдельно.
+
+5. ПРИЁМКА РАБОТ И ПЕРЕДАЧА ПРАВ
+5.1. По завершении работ Исполнитель отправляет ссылку на готовый Сайт. Заказчик проверяет результат в течение 3 рабочих дней и направляет подтверждение либо список правок.
+5.2. После получения финальной оплаты Исполнитель переносит Сайт на домен Заказчика и передаёт все доступы. Исключительные права на разработанный Сайт переходят к Заказчику в полном объёме с момента полной оплаты.
+
+6. ОТВЕТСТВЕННОСТЬ И РАСТОРЖЕНИЕ
+6.1. Заказчик гарантирует наличие прав на передаваемые Исполнителю фотографии, логотипы и тексты.
+6.2. При отказе Заказчика от проекта по собственной инициативе после старта работ предоплата за фактически выполненный объём (прототип, дизайн, вёрстка) не возвращается.
+
+7. РЕКВИЗИТЫ И ПОДПИСИ СТОРОН
+
+Исполнитель: [Исполнитель]
+ИНН: [ИНН Исполнителя]
+Телефон / Telegram: [Контакт Исполнителя]
+Подпись: ___________________
+
+Заказчик: [Заказчик]
+Компания / ИНН: [Компания]
+Телефон / Telegram: [Контакт Заказчика]
+Подпись: ___________________`,
+  },
+  {
+    id: 'tpl-express-brief',
+    category: 'Брифы',
+    title: 'Экспресс-бриф для клиента в Telegram / WhatsApp',
+    description:
+      '7 коротких вопросов простыми словами — без таблиц и сложных анкет. Клиент отвечает текстом или голосовым за 5 минут прямо в чате.',
+    meta: '7 вопросов · Для мессенджера',
+    fileName: 'express-brief-telegram-whatsapp.txt',
+    variables: ['[Заказчик]', '[Компания]', '[Город]'],
+    icon: 'brief',
+    content: `[Заказчик], чтобы я не тратил ваше время на длинные анкеты и сразу собрал сильную структуру сайта для «[Компания]», ответьте, пожалуйста, коротко на 7 вопросов (можно текстом или голосовыми прямо здесь):
+
+1. Главные услуги и средний чек
+Какие 2–3 услуги или направления приносят вам основную выручку и на что делаем главный акцент на сайте? Какой примерный средний чек или диапазон цен?
+
+2. География работы
+Вы работаете по всему городу [Город] или по конкретному району / с выездом по области?
+
+3. Ваши сильные стороны (почему выбирают вас)
+Чем вы объективно отличаетесь от конкурентов? Например: гарантия, опыт мастеров, скорость, прозрачная смета, собственное оборудование, удобное расположение.
+
+4. Конкуренты и ориентиры
+Есть ли 2–3 сайта конкурентов или просто компании из вашей сферы, которые вам нравятся визуально? Если есть ссылки — скиньте, если нет — подберу сам.
+
+5. Главное действие на сайте
+Как вам удобнее получать заявки: звонок, сообщение в Telegram/WhatsApp, запись на конкретное время или заявка на расчёт стоимости?
+
+6. Фотографии и материалы
+Есть ли живые фото работ, мастеров, офиса/помещения и логотип? (Живые фото на сайте всегда повышают доверие и конверсию.)
+
+7. Контакты и график работы
+Напишите, пожалуйста, точный адрес, часы работы, номер телефона и ник/ссылку на Telegram или WhatsApp, куда будем вести заявки с сайта.
+
+Как только получу ответы — подготовлю первый экран и структуру сайта, чтобы вы сразу увидели, как это будет выглядеть.`,
+  },
+  {
+    id: 'tpl-proposal-local',
+    category: 'Коммерческие предложения',
+    title: 'Структура КП для локального бизнеса без сайта',
+    description:
+      'Готовое коммерческое предложение для компаний с хорошим рейтингом на картах: почему бизнес теряет заявки из поиска и 3 понятных тарифа.',
+    meta: '4 блока · 3 тарифа на выбор',
+    fileName: 'kp-lokalnyi-biznes-bez-saita.txt',
+    variables: ['[Заказчик]', '[Компания]', '[Город]', '[Стоимость]', '[Срок]', '[Исполнитель]'],
+    icon: 'proposal',
+    content: `КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ
+Разработка сайта для «[Компания]» ([Город])
+
+Здравствуйте, [Заказчик]!
+Изучил карточку вашей компании на картах — у вас уже сформирована отличная репутация и доверие клиентов, но сейчас бизнес недополучает часть горячих заявок из-за отсутствия собственного сайта.
+
+ПОЧЕМУ СВОЙ САЙТ НУЖЕН ДАЖЕ ПРИ ВЫСОКОМ РЕЙТИНГЕ НА КАРТАХ
+1. Поиск в Яндексе и Google. Значительная часть клиентов ищет услугу в браузере, сравнивает 3–4 сайта с понятным прайсом и примерами работ и оставляет заявку там, где быстрее поняли цену и условия.
+2. Потеря на этапе сравнения. Когда клиент переходит из карт и не видит сайта, он часто уходит к конкуренту, у которого подробно расписаны услуги, фото «до/после» и есть кнопка быстрой записи.
+3. Прямые заявки без комиссий. Сайт работает круглосуточно, собирает заявки напрямую в ваш Telegram/WhatsApp и служит базой для запуска рекламы в любой момент.
+
+ЧТО ВЫ ПОЛУЧИТЕ В РЕЗУЛЬТАТЕ
+— Современный быстрый сайт с идеальным отображением на смартфонах (80% локального трафика — мобильный).
+— Упаковку ваших ключевых услуг, прозрачный блок цен и живые отзывы клиентов с карт.
+— Прямые кнопки связи в один клик: Telegram, WhatsApp, звонок и форма быстрого расчёта.
+— Базовую SEO-подготовку под запросы в г. [Город] и подключённую Яндекс Метрику.
+
+ВАРИАНТЫ ЗАПУСКА (3 ТАРИФА)
+
+1. Тариф «Старт» — от [Стоимость] ₽ · [Срок] рабочих дней
+— Компактный одностраничный сайт под главную услугу.
+— Адаптация под телефоны, блок преимуществ, отзывы, контакты и карта проезда.
+— Форма заявки с мгновенным уведомлением в Telegram.
+
+2. Тариф «Бизнес» — оптимальный выбор
+— Полноценный сайт-витрина со всеми направлениями и прайс-листом.
+— Интерактивный расчёт стоимости или форма подбора услуги для повышения конверсии.
+— Галерея работ, ответы на частые вопросы, SEO-структура под [Город] и настройка целей в Метрике.
+
+3. Тариф «Под ключ»
+— Всё из тарифа «Бизнес» + написание продающих текстов на основе короткого интервью.
+— Подключение домена, корпоративной почты, SSL-сертификата и оформление политики 152-ФЗ.
+— Месяц технической поддержки после запуска (обновление цен, фото, акций).
+
+КАК МЫ РАБОТАЕМ
+1. Согласуем тариф и за 5 минут заполняем экспресс-бриф в чате.
+2. Фиксируем условия и стартуем по предоплате 50%.
+3. Показываю готовый сайт на тестовой ссылке, вносим правки.
+4. После утверждения оплачиваете остаток 50% — я переношу сайт на ваш домен и передаю все доступы.
+
+Напишите, какой из 3 вариантов вам ближе, и я пришлю ориентировочную структуру первого экрана для «[Компания]».
+
+С уважением,
+[Исполнитель]`,
+  },
+  {
+    id: 'tpl-prelaunch-checklist',
+    category: 'Брифы',
+    title: 'Чек-лист перед сдачей сайта клиенту',
+    description:
+      'Финальная проверка перед отправкой ссылки заказчику: мобильная вёрстка, заявки в Telegram/WhatsApp, SSL, Метрика, превью и скорость.',
+    meta: '6 блоков · 24 пункта проверки',
+    fileName: 'checklist-pered-sdachei-saita.txt',
+    variables: ['[Компания]', '[Домен]', '[Исполнитель]'],
+    icon: 'checklist',
+    content: `ЧЕК-ЛИСТ ПЕРЕД СДАЧЕЙ САЙТА КЛИЕНТУ
+Проект: «[Компания]» · Домен: [Домен]
+Проверил: [Исполнитель]
+
+1. МОБИЛЬНАЯ ВЕРСИЯ И ВЁРСТКА
+[ ] Сайт проверен на ширине 375px, 390px, 768px и 1440px — нигде нет горизонтального скролла.
+[ ] Тексты читаются без приближения, кнопки удобно нажимать пальцем (высота от 44px).
+[ ] Все номера телефонов обёрнуты в кликабельный tel:, почта — в mailto:.
+[ ] Нет обрезанных заголовков, наезжающих блоков и «рыбного» текста.
+
+2. ФОРМЫ ЗАЯВОК И МЕССЕНДЖЕРЫ
+[ ] Проведена тестовая отправка КАЖДОЙ формы на сайте — заявка реально дошла клиенту.
+[ ] Уведомления настроены в Telegram / WhatsApp / почту и содержат имя, телефон и источник.
+[ ] После отправки формы показывается понятный статус успеха (кнопка не зависает).
+[ ] Кнопки Telegram и WhatsApp открывают правильный контакт с предзаполненным приветствием.
+[ ] Под формами есть ссылка на политику обработки персональных данных (152-ФЗ).
+
+3. ДОМЕН, SSL И ТЕХНИЧЕСКАЯ ЧАСТЬ
+[ ] Установлен и активен SSL-сертификат (сайт открывается по https:// без предупреждений).
+[ ] Настроен 301-редирект с http:// на https:// и с www на основное зеркало.
+[ ] Настроена аккуратная страница 404 с кнопкой возврата на главную.
+[ ] Проверены все внешние ссылки, соцсети и виджет карты проезда.
+
+4. АНАЛИТИКА И КОНВЕРСИИ
+[ ] Установлен счётчик Яндекс Метрики (номер счётчика передан клиенту).
+[ ] Включён Вебвизор и карта кликов.
+[ ] Настроены цели: отправка формы, клик по телефону, клик по Telegram и WhatsApp.
+
+5. SEO И ПРЕВЬЮ В МЕССЕНДЖЕРАХ
+[ ] Заполнены уникальные теги <title> и <meta name="description"> с упоминанием города и услуги.
+[ ] Загружен чёткий favicon (отображается во вкладке браузера и в выдаче).
+[ ] Настроены OpenGraph-теги (og:title, og:description, og:image) — ссылка красиво раскрывается при отправке в Telegram и WhatsApp.
+[ ] Прописаны robots.txt и sitemap.xml.
+
+6. СКОРОСТЬ И ПЕРЕДАЧА ДОСТУПОВ
+[ ] Изображения сжаты (WebP/оптимизированный JPG), первый экран загружается быстро.
+[ ] В консоли браузера нет критических ошибок JS и битых картинок (404).
+[ ] Клиенту подготовлен короткий список всех доступов: регистратор домена, хостинг, Яндекс Метрика.`,
+  },
+];
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
-    return new Date(iso).toLocaleDateString('ru-RU', {
-      day: 'numeric',
-      month: 'long',
-    });
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
   } catch {
-    return '';
+    // Fallback below
+  }
+
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
   }
 }
 
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+function downloadTxtFile(fileName: string, content: string): void {
+  const blob = new Blob([`\uFEFF${content}`], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export const ArticlesView: React.FC<ArticlesViewProps> = ({
-  articles,
-  onPublishArticle,
-  onOpenUserProfile,
-  onNotify,
-}) => {
-  const [selectedTag, setSelectedTag] = useState<'Все' | ArticleTag>('Все');
-  const [readingId, setReadingId] = useState<string | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
+function renderHighlightedLine(line: string): React.ReactNode {
+  const trimmed = line.trim();
+  const isCheckboxLine = trimmed.startsWith('[ ] ');
 
-  const [title, setTitle] = useState('');
-  const [tag, setTag] = useState<ArticleTag>('Продажи');
-  const [body, setBody] = useState('');
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
-  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
-  const docInputRef = useRef<HTMLInputElement | null>(null);
-
-  const visibleArticles = useMemo(() => {
-    if (selectedTag === 'Все') return articles;
-    return articles.filter((a) => a.tag === selectedTag);
-  }, [articles, selectedTag]);
-
-  const activeArticle = useMemo(
-    () => (readingId ? articles.find((a) => a.id === readingId) ?? null : null),
-    [articles, readingId]
-  );
-
-  const resetEditor = () => {
-    setTitle('');
-    setTag('Продажи');
-    setBody('');
-    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
-    setImagePreviewUrl(null);
-    setImageFile(null);
-    setAttachmentFile(null);
-    setFormError(null);
-  };
-
-  const handleSelectImage = (file: File | null) => {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setFormError('Для обложки выберите изображение (PNG, JPG или WebP).');
-      return;
-    }
-    if (file.size > 3 * 1024 * 1024) {
-      setFormError('Размер обложки не должен превышать 3 МБ.');
-      return;
-    }
-    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
-    setImageFile(file);
-    setImagePreviewUrl(URL.createObjectURL(file));
-    setFormError(null);
-  };
-
-  const handleSelectAttachment = (file: File | null) => {
-    if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      setFormError('Размер прикреплённого файла не должен превышать 3 МБ.');
-      return;
-    }
-    setAttachmentFile(file);
-    setFormError(null);
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (title.trim().length < 5) {
-      setFormError('Добавьте заголовок статьи (от 5 символов).');
-      return;
-    }
-    if (body.trim().length < 25) {
-      setFormError('Напишите основной текст статьи (от 25 символов).');
-      return;
-    }
-
-    setSubmitting(true);
-    setFormError(null);
-    const res = await onPublishArticle({
-      title: title.trim(),
-      tag,
-      body: body.trim(),
-      imageFile,
-      attachmentFile,
+  const renderVariables = (segment: string, keyPrefix: string) => {
+    const parts = segment.split(/(\[[^\]\n]{2,42}\])/g);
+    return parts.map((part, idx) => {
+      if (part.startsWith('[') && part.endsWith(']') && part.length > 3) {
+        return (
+          <span
+            key={`${keyPrefix}-${idx}`}
+            className="mx-0.5 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[12px] font-medium text-amber-200"
+          >
+            {part}
+          </span>
+        );
+      }
+      return <React.Fragment key={`${keyPrefix}-${idx}`}>{part}</React.Fragment>;
     });
-    setSubmitting(false);
-
-    if (res.error) {
-      setFormError(res.error);
-      return;
-    }
-
-    resetEditor();
-    setEditorOpen(false);
-    setSelectedTag('Все');
-    onNotify('Статья опубликована в ленте Vesper');
   };
 
-  // Full Article Reading View
-  if (activeArticle) {
-    const paragraphs = activeArticle.body
-      .split(/\n{2,}/)
-      .map((p) => p.trim())
-      .filter(Boolean);
-    const safeCover = safeMediaUrl(activeArticle.imageUrl);
-    const safeFile = safeMediaUrl(activeArticle.fileUrl);
-
+  if (isCheckboxLine) {
     return (
-      <div className="mx-auto max-w-[820px] px-4 pb-20 pt-8 sm:px-6">
-        <button
-          type="button"
-          onClick={() => setReadingId(null)}
-          className="inline-flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-2 text-[13px] font-medium text-neutral-300 transition-colors hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white active:scale-[0.98]"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Все статьи
-        </button>
-
-        <article className="vesper-glass mt-5 overflow-hidden rounded-3xl">
-          {safeCover && (
-            <div className="aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-black/50">
-              <img
-                src={safeCover}
-                alt={activeArticle.title}
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
-              />
-            </div>
-          )}
-
-          <div className="p-6 sm:p-9">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-neutral-400">
-              <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-medium text-neutral-200">
-                {activeArticle.tag}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{formatDate(activeArticle.createdAt)}</span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 font-mono">
-                <Clock className="h-3 w-3" />
-                {activeArticle.readMinutes} мин
-              </span>
-            </div>
-
-            <h1 className="mt-4 font-display text-[24px] font-bold leading-snug tracking-[-0.02em] text-white sm:text-[30px]">
-              {activeArticle.title}
-            </h1>
-
-            <div className="mt-5 flex items-center justify-between gap-3 border-y border-white/[0.06] py-3.5">
-              <div className="flex items-center gap-2.5 text-[13px]">
-                <span className="text-neutral-500">Автор:</span>
-                <button
-                  type="button"
-                  onClick={() => onOpenUserProfile(activeArticle.authorUsername)}
-                  className="font-medium text-white transition-colors hover:underline"
-                >
-                  {activeArticle.authorName}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenUserProfile(activeArticle.authorUsername)}
-                  className="font-mono text-[12px] text-neutral-400 transition-colors hover:text-white"
-                >
-                  @{activeArticle.authorUsername}
-                </button>
-              </div>
-              <span className="hidden text-[12px] text-neutral-500 sm:inline">
-                {activeArticle.authorRole}
-              </span>
-            </div>
-
-            <div className="mt-6 space-y-4 text-[15px] leading-[1.75] text-neutral-200">
-              {paragraphs.map((para, idx) => (
-                <p key={idx} className="whitespace-pre-line">
-                  {para}
-                </p>
-              ))}
-            </div>
-
-            {safeFile && (
-              <div className="mt-7 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-4 py-3.5">
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.05] text-neutral-200">
-                    <FileText className="h-4.5 w-4.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-[13.5px] font-medium text-white">
-                      {activeArticle.fileName || 'Прикреплённый материал'}
-                    </p>
-                    <p className="text-[11.5px] text-neutral-500">
-                      Чек-лист / шаблон к статье
-                    </p>
-                  </div>
-                </div>
-                <a
-                  href={safeFile}
-                  download={activeArticle.fileName || 'material'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-[12.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Скачать файл
-                </a>
-              </div>
-            )}
-          </div>
-        </article>
-      </div>
+      <span className="flex items-start gap-2.5 py-0.5">
+        <span
+          aria-hidden="true"
+          className="mt-1 inline-block h-3.5 w-3.5 shrink-0 rounded-[3px] border border-neutral-600 bg-[#121212]"
+        />
+        <span>{renderVariables(trimmed.slice(4), 'cb')}</span>
+      </span>
     );
   }
 
+  return renderVariables(line, 'ln');
+}
+
+function renderTemplateIcon(icon: DealTemplate['icon']) {
+  switch (icon) {
+    case 'contract':
+      return <FileSignature className="h-4 w-4 text-neutral-200" />;
+    case 'brief':
+      return <Send className="h-4 w-4 text-neutral-200" />;
+    case 'proposal':
+      return <Presentation className="h-4 w-4 text-neutral-200" />;
+    case 'checklist':
+      return <CheckSquare className="h-4 w-4 text-neutral-200" />;
+  }
+}
+
+export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
+  const [selectedCategory, setSelectedCategory] = useState<FilterCategory>('Все');
+  const [activeDoc, setActiveDoc] = useState<DealTemplate | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const visibleTemplates = useMemo(() => {
+    if (selectedCategory === 'Все') return DEAL_TEMPLATES;
+    return DEAL_TEMPLATES.filter((tpl) => tpl.category === selectedCategory);
+  }, [selectedCategory]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<FilterCategory, number> = {
+      Все: DEAL_TEMPLATES.length,
+      Договоры: 0,
+      Брифы: 0,
+      'Коммерческие предложения': 0,
+    };
+    for (const tpl of DEAL_TEMPLATES) {
+      counts[tpl.category] += 1;
+    }
+    return counts;
+  }, []);
+
+  useEffect(() => {
+    if (!activeDoc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveDoc(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeDoc]);
+
+  const handleCopy = async (tpl: DealTemplate, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    const ok = await copyTextToClipboard(tpl.content);
+    if (ok) {
+      setCopiedId(tpl.id);
+      onNotify(`Шаблон «${tpl.title}» скопирован`);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === tpl.id ? null : prev));
+      }, 2000);
+    } else {
+      onNotify('Не удалось скопировать текст — выделите его вручную');
+    }
+  };
+
+  const handleDownload = (tpl: DealTemplate, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    downloadTxtFile(tpl.fileName, tpl.content);
+    onNotify(`Файл ${tpl.fileName} скачан`);
+  };
+
   return (
-    <div className="mx-auto max-w-[1120px] px-4 pb-16 pt-8 sm:px-6 lg:px-8">
-      {/* Header */}
-      <div className="flex flex-col justify-between gap-4 border-b border-white/[0.06] pb-6 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="font-display text-[26px] font-bold tracking-[-0.02em] text-white sm:text-[28px]">
-            Статьи
+    <div className="min-h-[calc(100vh-56px)] bg-[#09090b] pb-24 text-neutral-100 md:pb-12">
+      <div className="mx-auto max-w-[1200px] px-4 pt-7 sm:px-6 lg:px-8">
+        {/* Page Header */}
+        <header className="border-b border-[#27272a] pb-6">
+          <h1 className="font-display text-[24px] font-semibold tracking-[-0.025em] text-white sm:text-[28px]">
+            Документы и шаблоны для сделок
           </h1>
-          <p className="mt-1 text-[14px] text-neutral-400">
-            База знаний и разборы участников Vesper — гайды, чек-листы, шаблоны смет и кейсы продаж.
+          <p className="mt-1.5 max-w-[700px] text-[14px] leading-relaxed text-neutral-400">
+            Готовые договоры, брифы и коммерческие предложения, чтобы быстро закрыть клиента после
+            переписки
           </p>
-        </div>
 
-        <button
-          type="button"
-          onClick={() => setEditorOpen(true)}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-        >
-          <PenSquare className="h-4 w-4" />
-          Написать статью
-        </button>
-      </div>
-
-      {/* Tag Filters */}
-      <div className="mt-5 flex flex-wrap items-center gap-1.5">
-        {(['Все', ...ARTICLE_TAGS] as const).map((t) => {
-          const active = selectedTag === t;
-          return (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setSelectedTag(t)}
-              className={`rounded-xl px-3.5 py-1.5 text-[13px] font-medium transition-all active:scale-[0.98] ${
-                active
-                  ? 'bg-white text-black'
-                  : 'border border-white/[0.06] bg-white/[0.025] text-neutral-400 hover:border-white/[0.14] hover:text-white'
-              }`}
-            >
-              {t}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Articles Feed or Clean Empty State */}
-      {visibleArticles.length === 0 ? (
-        <div className="vesper-glass mt-8 flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.04] text-neutral-300">
-            <BookOpen className="h-5 w-5" />
-          </div>
-          <p className="mt-4 font-display text-[17.5px] font-semibold text-white">
-            {articles.length === 0
-              ? 'В базе знаний пока нет статей'
-              : `По тегу «${selectedTag}» пока нет публикаций`}
-          </p>
-          <p className="mt-1.5 max-w-md text-[13.5px] leading-relaxed text-neutral-400">
-            Поделитесь рабочим гайдом, разбором сделки или прикрепите шаблон договора / сметы для участников платформы.
-          </p>
-          <button
-            type="button"
-            onClick={() => setEditorOpen(true)}
-            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-4.5 py-2.5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+          {/* Category Filter Chips */}
+          <div
+            role="tablist"
+            aria-label="Фильтр документов по категориям"
+            className="mt-5 flex flex-wrap items-center gap-2"
           >
-            <PenSquare className="h-4 w-4" />
-            Написать первую статью
-          </button>
-        </div>
-      ) : (
-        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-          {visibleArticles.map((article) => {
-            const excerpt = article.body.replace(/\s+/g, ' ').trim();
-            const safeCover = safeMediaUrl(article.imageUrl);
-            const safeFile = safeMediaUrl(article.fileUrl);
+            {FILTER_CATEGORIES.map((category) => {
+              const isActive = selectedCategory === category;
+              return (
+                <button
+                  key={category}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setSelectedCategory(category)}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+                    isActive
+                      ? 'border-white bg-white text-black'
+                      : 'border-[#27272a] bg-[#121212] text-neutral-400 hover:border-neutral-600 hover:text-white'
+                  }`}
+                >
+                  <span>{category}</span>
+                  <span
+                    className={`font-mono text-[11px] ${
+                      isActive ? 'text-black/65' : 'text-neutral-500'
+                    }`}
+                  >
+                    {categoryCounts[category]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </header>
 
+        {/* Templates Grid */}
+        <section aria-label="Список шаблонов документов" className="mt-6 grid gap-4 md:grid-cols-2">
+          {visibleTemplates.map((tpl) => {
+            const isCopied = copiedId === tpl.id;
             return (
               <article
-                key={article.id}
-                onClick={() => setReadingId(article.id)}
-                className="vesper-glass vesper-glass-hover group flex cursor-pointer flex-col justify-between overflow-hidden rounded-3xl"
+                key={tpl.id}
+                onClick={() => setActiveDoc(tpl)}
+                className="group flex cursor-pointer flex-col justify-between rounded-xl border border-[#27272a] bg-[#121212] p-5 transition-colors hover:border-neutral-600"
               >
                 <div>
-                  {safeCover && (
-                    <div className="aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-black/40">
-                      <img
-                        src={safeCover}
-                        alt={article.title}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
-                      />
-                    </div>
-                  )}
-
-                  <div className="p-5 sm:p-6">
-                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-neutral-500">
-                      <span className="rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-medium text-neutral-300">
-                        {article.tag}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b]">
+                        {renderTemplateIcon(tpl.icon)}
                       </span>
-                      <div className="flex items-center gap-2 font-mono">
-                        <span>{formatDate(article.createdAt)}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{article.readMinutes} мин</span>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
+                        <span className="font-medium text-neutral-200">{tpl.category}</span>
+                        <span aria-hidden="true" className="text-neutral-600">
+                          ·
+                        </span>
+                        <span className="text-neutral-500">{tpl.meta}</span>
                       </div>
                     </div>
+                  </div>
 
-                    <h2 className="mt-3 font-display text-[18px] font-semibold leading-snug tracking-[-0.015em] text-white transition-colors group-hover:text-neutral-100">
-                      {article.title}
-                    </h2>
+                  <h2 className="mt-4 font-display text-[17px] font-semibold leading-snug tracking-[-0.015em] text-white group-hover:text-white">
+                    {tpl.title}
+                  </h2>
 
-                    <p className="mt-2.5 line-clamp-3 text-[13.5px] leading-relaxed text-neutral-400">
-                      {excerpt}
-                    </p>
+                  <p className="mt-2 text-[13.5px] leading-relaxed text-neutral-400">
+                    {tpl.description}
+                  </p>
 
-                    {safeFile && (
-                      <div
-                        className="mt-4 inline-flex max-w-full items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[12px] text-neutral-300"
-                        onClick={(e) => e.stopPropagation()}
+                  {/* Highlighted key variables preview */}
+                  <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                    {tpl.variables.map((variable) => (
+                      <span
+                        key={variable}
+                        className="rounded border border-[#27272a] bg-[#09090b] px-2 py-0.5 font-mono text-[11px] text-neutral-400"
                       >
-                        <Paperclip className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                        <a
-                          href={safeFile}
-                          download={article.fileName || 'material'}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="truncate hover:text-white hover:underline"
-                        >
-                          {article.fileName || 'Скачать вложение'}
-                        </a>
-                      </div>
-                    )}
+                        {variable}
+                      </span>
+                    ))}
                   </div>
                 </div>
 
-                <div
-                  className="mx-5 mb-5 flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3.5 sm:mx-6 sm:mb-6"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <div className="mt-5 flex items-center justify-between gap-2 border-t border-[#27272a] pt-4">
                   <button
                     type="button"
-                    onClick={() => onOpenUserProfile(article.authorUsername)}
-                    className="flex min-w-0 items-center gap-1.5 text-left text-[12.5px] text-neutral-400 transition-colors hover:text-white"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveDoc(tpl);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-[12.5px] font-medium text-black transition-colors hover:bg-neutral-200"
                   >
-                    <span className="truncate font-medium text-neutral-200 hover:underline">
-                      {article.authorName}
-                    </span>
-                    <span className="shrink-0 font-mono text-[11.5px] text-neutral-500">
-                      @{article.authorUsername}
-                    </span>
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Открыть шаблон</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setReadingId(article.id)}
-                    className="shrink-0 text-[12.5px] font-medium text-neutral-300 transition-colors hover:text-white"
-                  >
-                    Читать →
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => void handleCopy(tpl, e)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3 py-2 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-neutral-600 hover:text-white"
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Скопировано</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5 text-neutral-400" />
+                          <span>Копировать</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => handleDownload(tpl, e)}
+                      title="Скачать .txt"
+                      aria-label={`Скачать ${tpl.title} в формате .txt`}
+                      className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 transition-colors hover:border-neutral-600 hover:text-white"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               </article>
             );
           })}
-        </div>
-      )}
+        </section>
+      </div>
 
-      {/* Article Editor Modal with Cover Image + File Attachment */}
+      {/* Document Preview Modal */}
       <AnimatePresence>
-        {editorOpen && (
-          <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
+        {activeDoc && (
+          <div className="fixed inset-0 z-[95] flex items-center justify-center p-3 sm:p-6">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setEditorOpen(false)}
-              className="fixed inset-0 bg-black/75 backdrop-blur-md"
+              transition={{ duration: 0.16 }}
+              onClick={() => setActiveDoc(null)}
+              className="fixed inset-0 bg-black/75 backdrop-blur-sm"
             />
+
             <motion.div
               role="dialog"
               aria-modal="true"
-              aria-label="Написать статью"
-              initial={{ opacity: 0, y: 12, scale: 0.97 }}
+              aria-labelledby="doc-preview-title"
+              initial={{ opacity: 0, y: 12, scale: 0.985 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.97 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 flex max-h-[90vh] w-full max-w-[660px] flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0A0A0D]/95 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_32px_90px_rgba(0,0,0,0.92)] backdrop-blur-2xl"
+              exit={{ opacity: 0, y: 8, scale: 0.985 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-10 flex max-h-[88vh] w-full max-w-[780px] flex-col overflow-hidden rounded-xl border border-[#27272a] bg-[#121212] shadow-2xl"
             >
-              <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-4">
-                <div>
-                  <h2 className="font-display text-[17px] font-semibold text-white">
-                    Новая статья
+              {/* Modal Header */}
+              <div className="flex items-start justify-between gap-4 border-b border-[#27272a] px-5 py-4 sm:px-6">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-neutral-400">
+                    <span className="font-medium text-neutral-200">{activeDoc.category}</span>
+                    <span aria-hidden="true" className="text-neutral-600">
+                      ·
+                    </span>
+                    <span>{activeDoc.meta}</span>
+                  </div>
+                  <h2
+                    id="doc-preview-title"
+                    className="mt-1 font-display text-[18px] font-semibold leading-snug text-white sm:text-[20px]"
+                  >
+                    {activeDoc.title}
                   </h2>
-                  <p className="text-[12px] text-neutral-500">
-                    Публикация сохранится в облачной базе и сразу появится в ленте «Статьи»
-                  </p>
                 </div>
+
                 <button
                   type="button"
-                  onClick={() => setEditorOpen(false)}
-                  aria-label="Закрыть редактор"
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-neutral-400 transition-colors hover:bg-white/[0.1] hover:text-white"
+                  onClick={() => setActiveDoc(null)}
+                  aria-label="Закрыть просмотр документа"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 transition-colors hover:border-neutral-600 hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              <form onSubmit={handleSubmit} className="space-y-4 overflow-y-auto px-6 py-5">
-                <div>
-                  <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                    Заголовок
-                  </label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Например: Как мы закрыли клинику на 140 000 ₽ с одного разбора"
-                    className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 text-[14px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
-                  />
-                </div>
+              {/* Variables Legend Bar */}
+              <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] bg-[#0c0c0e] px-5 py-2.5 text-[12px] text-neutral-400 sm:px-6">
+                <span>Замените поля перед отправкой:</span>
+                {activeDoc.variables.map((variable) => (
+                  <span
+                    key={variable}
+                    className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[11px] text-amber-200"
+                  >
+                    {variable}
+                  </span>
+                ))}
+              </div>
 
-                <div>
-                  <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                    Тег
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {ARTICLE_TAGS.map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => setTag(t)}
-                        className={`rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
-                          tag === t
-                            ? 'bg-white text-black'
-                            : 'border border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:text-white'
-                        }`}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {/* Readable Formatted Document Content */}
+              <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+                <div className="rounded-lg border border-[#27272a] bg-[#09090b] p-4 sm:p-6">
+                  <div className="space-y-1.5 text-[13.5px] leading-[1.65] text-neutral-200">
+                    {activeDoc.content.split('\n').map((line, index) => {
+                      const trimmed = line.trim();
+                      if (!trimmed) {
+                        return <div key={index} className="h-2.5" />;
+                      }
 
-                <div>
-                  <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                    Текст статьи
-                  </label>
-                  <textarea
-                    rows={7}
-                    value={body}
-                    onChange={(e) => setBody(e.target.value)}
-                    placeholder="Поделитесь практическим опытом, структурой оффера, ошибками или рабочими цифрами..."
-                    className="w-full resize-y rounded-2xl border border-white/[0.08] bg-black/50 p-3.5 text-[13.5px] leading-relaxed text-neutral-100 placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
-                  />
-                </div>
+                      const isSectionHeader =
+                        /^[0-9]+\.\s[А-ЯЁA-Z\s/(),—-]+$/.test(trimmed) ||
+                        /^[А-ЯЁA-Z0-9\s№«»()—-]{12,}$/.test(trimmed);
 
-                {/* Attachments Row: Cover Image + File (Checklist / Estimate / Contract) */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                      Обложка / фото
-                    </label>
-                    <input
-                      ref={imageInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        handleSelectImage(e.target.files?.[0] ?? null);
-                        e.target.value = '';
-                      }}
-                    />
-                    {imagePreviewUrl ? (
-                      <div className="relative overflow-hidden rounded-xl border border-white/[0.1]">
-                        <img
-                          src={imagePreviewUrl}
-                          alt="Обложка статьи"
-                          className="h-24 w-full object-cover"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
-                            setImagePreviewUrl(null);
-                            setImageFile(null);
-                          }}
-                          className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/80 text-white hover:bg-black"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => imageInputRef.current?.click()}
-                        className="flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/[0.12] bg-white/[0.02] px-3 text-center text-[12px] text-neutral-400 transition-colors hover:border-white/[0.24] hover:bg-white/[0.05] hover:text-white"
-                      >
-                        <ImagePlus className="h-4 w-4" />
-                        <span>Прикрепить фото</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                      Файл (чек-лист, смета, договор)
-                    </label>
-                    <input
-                      ref={docInputRef}
-                      type="file"
-                      accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.md,.zip,.fig,.png,.jpg,.jpeg"
-                      className="hidden"
-                      onChange={(e) => {
-                        handleSelectAttachment(e.target.files?.[0] ?? null);
-                        e.target.value = '';
-                      }}
-                    />
-                    {attachmentFile ? (
-                      <div className="flex h-24 flex-col justify-between rounded-xl border border-white/[0.1] bg-white/[0.04] p-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <FileText className="h-4 w-4 shrink-0 text-neutral-300" />
-                            <span className="truncate text-[12.5px] font-medium text-white">
-                              {attachmentFile.name}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setAttachmentFile(null)}
-                            className="shrink-0 text-neutral-400 hover:text-white"
+                      if (isSectionHeader) {
+                        return (
+                          <div
+                            key={index}
+                            className="pt-1 font-display text-[13px] font-semibold tracking-[0.01em] text-white"
                           >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
+                            {renderHighlightedLine(line)}
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div key={index} className="whitespace-pre-wrap break-words text-neutral-300">
+                          {renderHighlightedLine(line)}
                         </div>
-                        <p className="font-mono text-[11px] text-neutral-500">
-                          {formatFileSize(attachmentFile.size)}
-                        </p>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => docInputRef.current?.click()}
-                        className="flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/[0.12] bg-white/[0.02] px-3 text-center text-[12px] text-neutral-400 transition-colors hover:border-white/[0.24] hover:bg-white/[0.05] hover:text-white"
-                      >
-                        <Paperclip className="h-4 w-4" />
-                        <span>Прикрепить файл (до 3 МБ)</span>
-                      </button>
-                    )}
+                      );
+                    })}
                   </div>
                 </div>
+              </div>
 
-                {formError && <p className="text-[12.5px] text-rose-300">{formError}</p>}
+              {/* Modal Footer Actions */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#27272a] bg-[#121212] px-5 py-4 sm:px-6">
+                <span className="font-mono text-[11.5px] text-neutral-500">
+                  {activeDoc.fileName}
+                </span>
 
-                <div className="flex items-center justify-end gap-2.5 border-t border-white/[0.06] pt-4">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setEditorOpen(false)}
-                    className="rounded-xl border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-[13px] font-medium text-neutral-300 transition-colors hover:bg-white/[0.08] hover:text-white"
+                    onClick={() => handleDownload(activeDoc)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#27272a] bg-[#09090b] px-4 py-2 text-[13px] font-medium text-neutral-200 transition-colors hover:border-neutral-600 hover:text-white"
                   >
-                    Отмена
+                    <Download className="h-4 w-4 text-neutral-400" />
+                    <span>Скачать .txt</span>
                   </button>
+
                   <button
-                    type="submit"
-                    disabled={submitting}
-                    className="inline-flex items-center gap-2 rounded-xl bg-white px-4.5 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+                    type="button"
+                    onClick={() => void handleCopy(activeDoc)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200"
                   >
-                    {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{submitting ? 'Публикуем...' : 'Опубликовать'}</span>
+                    {copiedId === activeDoc.id ? (
+                      <>
+                        <Check className="h-4 w-4 text-emerald-600" />
+                        <span>Текст скопирован</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        <span>Скопировать текст</span>
+                      </>
+                    )}
                   </button>
                 </div>
-              </form>
+              </div>
             </motion.div>
           </div>
         )}

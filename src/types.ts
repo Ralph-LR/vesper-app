@@ -58,6 +58,7 @@ export interface Business {
   whatsappPhone: string;
   telegramHandle: string;
   yandexMapsUrl: string;
+  verifiedAt?: string;
   auroraColors: [string, string];
 }
 
@@ -173,6 +174,7 @@ export interface Article {
 
 export interface NewsItem {
   id: string;
+  version?: string;
   dateLabel: string;
   tag: 'База' | 'Скрипты' | 'Платформа' | 'VesperX';
   title: string;
@@ -188,12 +190,23 @@ export interface SupportAttachment {
   dataUrl?: string;
 }
 
+export interface ChatCompanyCard {
+  id: string;
+  name: string;
+  city: string;
+  nicheLabel: string;
+  rating: number;
+  reviewCount: number;
+  status: SiteStatus;
+}
+
 export interface SupportMessage {
   id: string;
   role: 'user' | 'support';
   text: string;
   createdAt: string;
   attachments?: SupportAttachment[];
+  companyCard?: ChatCompanyCard;
   audioUrl?: string;
   audioDuration?: number;
 }
@@ -212,6 +225,7 @@ export interface RealtimeChatMessage {
   content: string;
   createdAt: string;
   attachments?: SupportAttachment[];
+  companyCard?: ChatCompanyCard;
   audioUrl?: string;
   audioDuration?: number;
 }

@@ -501,6 +501,82 @@ export const CompanyPhotoCover: React.FC<CompanyPhotoCoverProps> = ({
   );
 };
 
+interface CompanyCompactAvatarProps {
+  photoUrl?: string;
+  photos?: string[];
+  name: string;
+  niche?: string;
+  nicheLabel?: string;
+}
+
+export const CompanyCompactAvatar: React.FC<CompanyCompactAvatarProps> = ({
+  photoUrl,
+  photos,
+  name,
+  niche,
+  nicheLabel,
+}) => {
+  const candidates = useMemo(() => {
+    const out: string[] = [];
+    if (photoUrl?.trim()) out.push(photoUrl.trim());
+    if (Array.isArray(photos)) {
+      for (const p of photos) {
+        const clean = p?.trim();
+        if (clean && !out.includes(clean)) out.push(clean);
+      }
+    }
+    return out;
+  }, [photoUrl, photos]);
+
+  const candidatesKey = candidates.join('|');
+  const [photoIndex, setPhotoIndex] = useState(0);
+  const [imgLoaded, setImgLoaded] = useState(false);
+
+  useEffect(() => {
+    setPhotoIndex(0);
+    setImgLoaded(false);
+  }, [candidatesKey]);
+
+  const activePhotoUrl = candidates[photoIndex] ?? '';
+  const { Icon } = useMemo(
+    () => resolveNicheIconTheme(niche, nicheLabel, name),
+    [niche, nicheLabel, name]
+  );
+
+  if (activePhotoUrl) {
+    return (
+      <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-[#27272a] bg-[#09090b]">
+        {!imgLoaded && (
+          <div aria-hidden="true" className="absolute inset-0 animate-pulse bg-[#18181b]" />
+        )}
+        <img
+          src={activePhotoUrl}
+          alt={name}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onLoad={() => setImgLoaded(true)}
+          onError={() => {
+            setImgLoaded(false);
+            setPhotoIndex((prev) => prev + 1);
+          }}
+          className={`h-full w-full object-cover transition-opacity duration-200 ${
+            imgLoaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-300"
+    >
+      <Icon className="h-5 w-5" strokeWidth={1.75} />
+    </div>
+  );
+};
+
 interface SourceBadgesProps {
   sources: ('yandex' | '2gis')[];
   compact?: boolean;

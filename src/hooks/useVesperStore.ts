@@ -6,6 +6,7 @@ import {
   ArticleTag,
   Business,
   CaseStudy,
+  ChatCompanyCard,
   CommunityScript,
   CustomScript,
   DealRecord,
@@ -109,7 +110,7 @@ function createDefaultWorkspace(): LocalWorkspaceState {
     customScripts: [],
     readNewsIds: [],
     supportMessages: [DEFAULT_SUPPORT_MESSAGE],
-    pinnedRoomIds: ['support'],
+    pinnedRoomIds: ['support', 'general'],
     monthlyGoal: 300000,
   };
 }
@@ -120,12 +121,10 @@ function loadLocalWorkspace(userId: string): LocalWorkspaceState {
     const raw = window.localStorage.getItem(`vesper_ws_${userId}`);
     if (!raw) return createDefaultWorkspace();
     const parsed = JSON.parse(raw) as Partial<LocalWorkspaceState>;
-    const rawPinned = Array.isArray(parsed.pinnedRoomIds) ? parsed.pinnedRoomIds : ['support'];
-    // Migrate older default where 'general' was forced-pinned alongside 'support'
-    const cleanedPinned =
-      rawPinned.length === 2 && rawPinned.includes('support') && rawPinned.includes('general')
-        ? ['support']
-        : rawPinned;
+    const rawPinned = Array.isArray(parsed.pinnedRoomIds)
+      ? parsed.pinnedRoomIds
+      : ['support', 'general'];
+    const ensuredPinned = Array.from(new Set(['support', 'general', ...rawPinned]));
 
     return {
       favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
@@ -136,7 +135,7 @@ function loadLocalWorkspace(userId: string): LocalWorkspaceState {
         Array.isArray(parsed.supportMessages) && parsed.supportMessages.length > 0
           ? parsed.supportMessages
           : [DEFAULT_SUPPORT_MESSAGE],
-      pinnedRoomIds: cleanedPinned,
+      pinnedRoomIds: ensuredPinned,
       monthlyGoal:
         typeof parsed.monthlyGoal === 'number' && parsed.monthlyGoal >= 50000
           ? parsed.monthlyGoal
@@ -210,6 +209,26 @@ async function upsertProfileResilient(params: {
   level?: number;
 }): Promise<{ error?: string }> {
   const attempts: Record<string, unknown>[] = [
+    {
+      id: params.id,
+      username: params.username,
+      name: params.name,
+      full_name: params.name,
+      city: params.city,
+      specialization: params.specialization,
+      role: params.specialization,
+      avatar_url: params.avatarUrl || null,
+      banner_url: params.bannerUrl || null,
+      badges: params.badges ?? [],
+      is_verified: Boolean(params.isVerified),
+      custom_badge: params.customBadge || null,
+      account_role: params.accountRole ?? 'member',
+      is_pro: Boolean(params.isPro),
+      portfolio_url: params.portfolioUrl || null,
+      telegram_url: params.telegramUrl || null,
+      bio: params.bio || null,
+      level: params.level ?? 1,
+    },
     {
       id: params.id,
       username: params.username,
@@ -535,27 +554,48 @@ export function useVesperStore() {
         .eq('id', user.id)
         .maybeSingle();
 
-      if (!existingProfile) {
+      const existingRow = existingProfile as Record<string, unknown> | null;
+      const missingCoreFields =
+        !existingRow ||
+        !String(existingRow.username ?? '').trim() ||
+        (!String(existingRow.full_name ?? '').trim() && !String(existingRow.name ?? '').trim());
+
+      if (missingCoreFields) {
         const fb = buildFallbackProfileFromAuth(user);
+        const existingUsername = existingRow
+          ? normalizeUsername(String(existingRow.username ?? ''))
+          : '';
+        const resolvedUsername = existingUsername || fb.username;
+        const resolvedName =
+          String(existingRow?.full_name ?? existingRow?.name ?? '').trim() || fb.name;
+        const resolvedRole =
+          String(existingRow?.role ?? existingRow?.specialization ?? '').trim() || fb.senderRole;
+        const resolvedAvatar =
+          String(existingRow?.avatar_url ?? '').trim() || fb.avatarUrl;
+        const resolvedBio = String(existingRow?.bio ?? '').trim() || fb.bio || '';
+        const resolvedCity = String(existingRow?.city ?? '').trim() || fb.city;
+
         const upsertRes = await upsertProfileResilient({
           id: user.id,
-          username: fb.username,
-          name: fb.name,
-          city: fb.city,
-          specialization: fb.senderRole,
-          avatarUrl: fb.avatarUrl,
-          level: 1,
+          username: resolvedUsername,
+          name: resolvedName,
+          city: resolvedCity,
+          specialization: resolvedRole,
+          avatarUrl: resolvedAvatar,
+          bio: resolvedBio,
+          level: Math.max(1, Number(existingRow?.level ?? 1) || 1),
         });
         if (upsertRes.error && upsertRes.error.includes('уже занят')) {
-          const uniqueUsername = `${fb.username.slice(0, 18)}_${user.id.slice(0, 4)}`;
+          const uniqueUsername = `${resolvedUsername.slice(0, 18)}_${user.id.slice(0, 4)}`;
           await upsertProfileResilient({
             id: user.id,
             username: uniqueUsername,
-            name: fb.name,
-            city: fb.city,
-            specialization: fb.senderRole,
-            avatarUrl: fb.avatarUrl,
-            level: 1,
+            name: resolvedName,
+            city: resolvedCity,
+            specialization: resolvedRole,
+            avatarUrl: resolvedAvatar,
+            bio: resolvedBio,
+            level: Math.max(1, Number(existingRow?.level ?? 1) || 1),
           });
         }
       }
@@ -1678,6 +1718,7 @@ export function useVesperStore() {
       roomId: string;
       content: string;
       attachments?: SupportAttachment[];
+      companyCard?: ChatCompanyCard;
       audioBlob?: Blob | null;
       audioDuration?: number;
     }): Promise<{ error?: string }> => {
@@ -1708,30 +1749,44 @@ export function useVesperStore() {
         audioUrl,
         audioDuration: params.audioDuration,
         attachments,
+        companyCard: params.companyCard,
       });
 
-      const payloads: Record<string, unknown>[] = [
-        {
-          room_id: params.roomId,
-          sender_id: currentUserId,
-          content: params.content.trim(),
-          audio_url: audioUrl ?? null,
-          audio_duration: params.audioDuration ?? null,
-          image_url: firstImage?.dataUrl ?? null,
-          file_url: firstFile?.dataUrl ?? null,
-          file_name: firstFile?.name ?? firstImage?.name ?? null,
-        },
-        {
-          room_id: params.roomId,
-          sender_id: currentUserId,
-          content: encodedContent,
-        },
-        {
-          room_id: params.roomId,
-          sender_id: currentUserId,
-          text: encodedContent,
-        },
-      ];
+      const payloads: Record<string, unknown>[] = params.companyCard
+        ? [
+            {
+              room_id: params.roomId,
+              sender_id: currentUserId,
+              content: encodedContent,
+            },
+            {
+              room_id: params.roomId,
+              sender_id: currentUserId,
+              text: encodedContent,
+            },
+          ]
+        : [
+            {
+              room_id: params.roomId,
+              sender_id: currentUserId,
+              content: params.content.trim(),
+              audio_url: audioUrl ?? null,
+              audio_duration: params.audioDuration ?? null,
+              image_url: firstImage?.dataUrl ?? null,
+              file_url: firstFile?.dataUrl ?? null,
+              file_name: firstFile?.name ?? firstImage?.name ?? null,
+            },
+            {
+              room_id: params.roomId,
+              sender_id: currentUserId,
+              content: encodedContent,
+            },
+            {
+              room_id: params.roomId,
+              sender_id: currentUserId,
+              text: encodedContent,
+            },
+          ];
 
       let lastErr = 'Не удалось отправить сообщение.';
       for (const payload of payloads) {

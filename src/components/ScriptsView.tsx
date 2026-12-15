@@ -1,22 +1,27 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookmarkPlus,
+  ArrowUpRight,
   Check,
   Copy,
-  ImagePlus,
-  Loader2,
+  Eye,
   Plus,
-  Sparkles,
-  Users,
+  Search,
+  Tag,
+  Trash2,
   X,
 } from 'lucide-react';
-import { CommunityScript } from '../types';
-import { LIBRARY_SCRIPTS } from '../data/offers';
-import { readFileAsDataUrl } from '../lib/supabase';
+import { CommunityScript, CustomScript } from '../types';
+import {
+  fillScriptPreview,
+  LIBRARY_SCRIPTS,
+  SCRIPT_VARIABLES,
+} from '../data/offers';
 
 interface ScriptsViewProps {
+  customScripts: CustomScript[];
   communityScripts: CommunityScript[];
   onSaveToMyScripts: (title: string, category: 'outreach' | 'objection', body: string) => void;
+  onDeleteCustomScript?: (id: string) => void;
   onPublishCommunityScript: (params: {
     title: string;
     category: 'outreach' | 'objection';
@@ -25,525 +30,561 @@ interface ScriptsViewProps {
     screenshotFile?: File | null;
   }) => Promise<{ error?: string }>;
   onOpenUserProfile: (username: string) => void;
+  onOpenSearch?: () => void;
   onNotify: (message: string) => void;
 }
 
-type SourceTab = 'team' | 'community';
-type ScriptFilter = 'all' | 'outreach' | 'objection';
+type ScriptTab = 'all' | 'outreach' | 'objection' | 'mine';
+
+interface DisplayScript {
+  id: string;
+  title: string;
+  category: 'outreach' | 'objection';
+  subtitle: string;
+  body: string;
+  isCustom: boolean;
+  customId?: string;
+}
+
+const SCRIPT_TABS: { id: ScriptTab; label: string }[] = [
+  { id: 'all', label: 'Все' },
+  { id: 'outreach', label: 'Первое сообщение' },
+  { id: 'objection', label: 'Возражения' },
+  { id: 'mine', label: 'Мои скрипты' },
+];
+
+const TAG_SPLIT_RE = /(\[(?:Компания|Город|Ниша|Рейтинг|Отзывы|4\.9|200\+)\])/gi;
+
+function renderFormattedBody(body: string, usePreview: boolean): React.ReactNode {
+  if (usePreview) {
+    return fillScriptPreview(body);
+  }
+  const parts = body.split(TAG_SPLIT_RE);
+  return parts.map((part, idx) => {
+    if (TAG_SPLIT_RE.test(part)) {
+      TAG_SPLIT_RE.lastIndex = 0;
+      return (
+        <span
+          key={idx}
+          className="rounded border border-[#27272a] bg-[#09090b] px-1.5 py-0.5 font-mono text-[12px] text-neutral-200"
+        >
+          {part}
+        </span>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
 
 export const ScriptsView: React.FC<ScriptsViewProps> = ({
-  communityScripts,
+  customScripts,
   onSaveToMyScripts,
-  onPublishCommunityScript,
-  onOpenUserProfile,
+  onDeleteCustomScript,
+  onOpenSearch,
   onNotify,
 }) => {
-  const [sourceTab, setSourceTab] = useState<SourceTab>('team');
-  const [filter, setFilter] = useState<ScriptFilter>('all');
+  const [activeTab, setActiveTab] = useState<ScriptTab>('all');
+  const [livePreview, setLivePreview] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
-  // Publish modal state
-  const [publishOpen, setPublishOpen] = useState(false);
+  // Add custom script modal state
+  const [modalOpen, setModalOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<'outreach' | 'objection'>('outreach');
-  const [trigger, setTrigger] = useState('');
   const [body, setBody] = useState('');
-  const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
-  const [screenshotPreview, setScreenshotPreview] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const visibleTeamScripts = useMemo(
-    () =>
-      filter === 'all'
-        ? LIBRARY_SCRIPTS
-        : LIBRARY_SCRIPTS.filter((s) => s.category === filter),
-    [filter]
-  );
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen]);
 
-  const visibleCommunityScripts = useMemo(
-    () =>
-      filter === 'all'
-        ? communityScripts
-        : communityScripts.filter((s) => s.category === filter),
-    [communityScripts, filter]
-  );
+  const savedKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of customScripts) {
+      set.add(`${s.title.trim().toLowerCase()}::${s.body.trim().toLowerCase()}`);
+    }
+    return set;
+  }, [customScripts]);
 
-  const handleCopy = async (id: string, scriptTitle: string, scriptBody: string) => {
+  const unifiedScripts = useMemo<DisplayScript[]>(() => {
+    const starter: DisplayScript[] = LIBRARY_SCRIPTS.map((s) => ({
+      id: s.id,
+      title: s.title,
+      category: s.category,
+      subtitle: s.trigger,
+      body: s.body,
+      isCustom: false,
+    }));
+
+    const starterBodies = new Set(
+      LIBRARY_SCRIPTS.map((s) => s.body.trim().toLowerCase())
+    );
+
+    const mine: DisplayScript[] = customScripts.map((s) => ({
+      id: `custom-${s.id}`,
+      customId: s.id,
+      title: s.title,
+      category: s.category,
+      subtitle: 'Мой скрипт',
+      body: s.body,
+      isCustom: true,
+    }));
+
+    if (activeTab === 'mine') {
+      return mine;
+    }
+
+    // In All / Outreach / Objection, include starter scripts + unique custom scripts not cloned verbatim from starter
+    const extraCustom = mine.filter(
+      (m) => !starterBodies.has(m.body.trim().toLowerCase())
+    );
+    const combined = [...extraCustom, ...starter];
+
+    if (activeTab === 'outreach') {
+      return combined.filter((s) => s.category === 'outreach');
+    }
+    if (activeTab === 'objection') {
+      return combined.filter((s) => s.category === 'objection');
+    }
+    return combined;
+  }, [activeTab, customScripts]);
+
+  const handleCopy = async (script: DisplayScript) => {
+    const textToCopy = livePreview ? fillScriptPreview(script.body) : script.body;
     try {
-      await navigator.clipboard.writeText(scriptBody);
-      setCopiedId(id);
-      onNotify(`Скрипт «${scriptTitle}» скопирован`);
-      window.setTimeout(() => setCopiedId(null), 1800);
+      await navigator.clipboard.writeText(textToCopy);
+      setCopiedId(script.id);
+      onNotify(
+        livePreview
+          ? `Пример текста «${script.title}» скопирован`
+          : `Скрипт «${script.title}» скопирован`
+      );
+      window.setTimeout(() => setCopiedId(null), 1600);
     } catch {
       onNotify('Не удалось скопировать текст');
     }
   };
 
-  const handlePickScreenshot = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      onNotify('Скриншот должен быть не больше 3 МБ');
+  const handleUseInSearch = (script: DisplayScript) => {
+    const key = `${script.title.trim().toLowerCase()}::${script.body.trim().toLowerCase()}`;
+    if (!script.isCustom && !savedKeys.has(key)) {
+      onSaveToMyScripts(script.title, script.category, script.body);
+      onNotify('Сохранено в «Мои скрипты» — доступно в Поиске и Волне');
       return;
     }
-    setScreenshotFile(file);
-    try {
-      const url = await readFileAsDataUrl(file);
-      setScreenshotPreview(url);
-    } catch {
-      setScreenshotPreview(null);
+    if (onOpenSearch) {
+      onNotify(`Скрипт «${script.title}» готов к выбору в карточке компании`);
+      onOpenSearch();
+    } else {
+      onNotify('Скрипт уже в «Моих скриптах» и доступен в Поиске и Волне');
     }
   };
 
-  const handlePublishSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-    setSubmitting(true);
-    const res = await onPublishCommunityScript({
-      title,
-      category,
-      trigger,
-      body,
-      screenshotFile,
-    });
-    setSubmitting(false);
-
-    if (res.error) {
-      onNotify(res.error);
+  const handleInsertVariable = (variable: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      setBody((prev) => (prev ? `${prev} ${variable}` : variable));
       return;
     }
+    const start = el.selectionStart ?? body.length;
+    const end = el.selectionEnd ?? body.length;
+    const next = `${body.slice(0, start)}${variable}${body.slice(end)}`;
+    setBody(next);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      const caret = start + variable.length;
+      el.setSelectionRange(caret, caret);
+    });
+  };
 
+  const handleCreateScript = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = title.trim();
+    const cleanBody = body.trim();
+    if (!cleanTitle || !cleanBody) return;
+    onSaveToMyScripts(cleanTitle, category, cleanBody);
     setTitle('');
-    setTrigger('');
     setBody('');
-    setScreenshotFile(null);
-    setScreenshotPreview(null);
-    setPublishOpen(false);
-    setSourceTab('community');
-    onNotify('Скрипт опубликован в разделе «От участников»');
+    setCategory('outreach');
+    setModalOpen(false);
+    setActiveTab('mine');
+    onNotify('Скрипт добавлен в «Мои скрипты» и доступен в Поиске и Волне');
   };
 
   return (
-    <div className="mx-auto max-w-[1140px] px-4 pb-24 pt-6 sm:px-6 md:pb-16 lg:px-8">
-      {/* Sticky Header & Tabs */}
-      <div className="sticky top-[56px] z-20 -mx-4 border-b border-white/[0.08] bg-black/82 px-4 pb-4 pt-3 backdrop-blur-2xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-        <div className="flex flex-col justify-between gap-3.5 sm:flex-row sm:items-end">
-          <div>
-            <h1 className="font-display text-[24px] font-bold tracking-[-0.02em] text-white sm:text-[28px]">
-              Скрипты и возражения
-            </h1>
-            <p className="mt-1 text-[13.5px] text-neutral-400">
-              Рабочие заходы для WhatsApp, Telegram и MAX — от команды VesperX и живого комьюнити.
-            </p>
+    <div className="min-h-[calc(100vh-106px)] bg-[#09090b] pb-20 md:pb-12">
+      <div className="mx-auto max-w-[1160px] px-4 pt-6 sm:px-6 lg:px-8">
+        {/* Header + 4 Tabs + Primary White CTA */}
+        <header className="border-b border-[#27272a] pb-4">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+            <div>
+              <h1 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white sm:text-[26px]">
+                Скрипты и возражения
+              </h1>
+              <p className="mt-1 text-[13px] text-neutral-400">
+                Короткие живые сообщения для Telegram и WhatsApp с автоподстановкой данных компании.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModalOpen(true)}
+              className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 self-start rounded-lg bg-white px-4 text-[13px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200 active:scale-[0.98] sm:self-auto"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Добавить свой скрипт</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setPublishOpen(true)}
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 self-start rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] sm:self-auto"
-          >
-            <Plus className="h-4 w-4" />
-            Опубликовать скрипт
-          </button>
-        </div>
+          {/* 4 Unified Tabs */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="tablist"
+              aria-label="Разделы скриптов"
+              className="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[#27272a] bg-[#121212] p-1"
+            >
+              {SCRIPT_TABS.map((tab) => {
+                const isActive = activeTab === tab.id;
+                const count =
+                  tab.id === 'mine' ? customScripts.length : undefined;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] font-medium whitespace-nowrap transition-colors ${
+                      isActive
+                        ? 'bg-[#222226] text-white'
+                        : 'text-neutral-400 hover:text-neutral-200'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {count !== undefined && count > 0 && (
+                      <span className="font-mono text-[11px] tabular-nums text-neutral-400">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </header>
 
-        {/* Source Switcher + Category Filter */}
-        <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="inline-flex items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.04] p-1">
-            <button
-              type="button"
-              onClick={() => setSourceTab('team')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all ${
-                sourceTab === 'team'
-                  ? 'bg-white text-black'
-                  : 'text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              От команды VesperX
-              <span className="font-mono text-[11px] opacity-70">{LIBRARY_SCRIPTS.length}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSourceTab('community')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all ${
-                sourceTab === 'community'
-                  ? 'bg-white text-black'
-                  : 'text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              От участников
-              <span className="font-mono text-[11px] opacity-70">{communityScripts.length}</span>
-            </button>
+        {/* Compact Live Variable Preview Bar */}
+        <section
+          aria-label="Живой предпросмотр переменных"
+          className="mt-4 flex flex-col justify-between gap-2.5 rounded-xl border border-[#27272a] bg-[#121212] px-4 py-2.5 sm:flex-row sm:items-center"
+        >
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
+            <span className="font-medium text-neutral-300">
+              Живой предпросмотр переменных
+            </span>
+            <span aria-hidden="true" className="text-neutral-700">
+              ·
+            </span>
+            <span className="text-neutral-500">
+              Автосервис «Апекс» · Москва · ★ 4.9 · 142 отзыва
+            </span>
           </div>
 
           <div
             role="group"
-            aria-label="Категория скриптов"
-            className="inline-flex items-center gap-1 self-start rounded-xl border border-white/[0.08] bg-black/50 p-1 sm:self-auto"
+            aria-label="Режим отображения переменных"
+            className="inline-flex shrink-0 items-center gap-1 self-start rounded-lg border border-[#27272a] bg-[#09090b] p-0.5 sm:self-auto"
           >
-            {(
-              [
-                { id: 'all', label: 'Все' },
-                { id: 'outreach', label: 'Первое сообщение' },
-                { id: 'objection', label: 'Возражения' },
-              ] as { id: ScriptFilter; label: string }[]
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`rounded-lg px-2.5 py-1 text-[12px] font-medium whitespace-nowrap transition-all ${
-                  filter === tab.id
-                    ? 'bg-white/[0.14] text-white'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setLivePreview(false)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium whitespace-nowrap transition-colors ${
+                !livePreview
+                  ? 'bg-[#222226] text-white'
+                  : 'text-neutral-400 hover:text-neutral-200'
+              }`}
+            >
+              <Tag className="h-3 w-3" />
+              <span>С тегами [Компания]</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLivePreview(true)}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium whitespace-nowrap transition-colors ${
+                livePreview
+                  ? 'bg-white text-black'
+                  : 'text-neutral-400 hover:text-neutral-200'
+              }`}
+            >
+              <Eye className="h-3 w-3" />
+              <span>Подставить пример</span>
+            </button>
           </div>
-        </div>
-      </div>
+        </section>
 
-      {/* Team Scripts Grid */}
-      {sourceTab === 'team' && (
-        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-          {visibleTeamScripts.map((script) => {
-            const isCopied = copiedId === script.id;
-            return (
-              <article
-                key={script.id}
-                className="vesper-glass vesper-glass-hover flex flex-col justify-between rounded-2xl p-5"
-              >
-                <div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                    <span className="font-medium text-neutral-200">
-                      {script.category === 'outreach' ? 'Первое сообщение' : 'Ответ на возражение'}
-                    </span>
-                    <span className="text-neutral-500">{script.trigger}</span>
-                  </div>
+        {/* Scripts Grid / Empty State for «Мои скрипты» */}
+        {unifiedScripts.length === 0 ? (
+          <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-[#27272a] bg-[#121212] px-6 py-14 text-center">
+            <p className="font-display text-[17px] font-semibold text-white">
+              В «Моих скриптах» пока пусто
+            </p>
+            <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-neutral-400">
+              Добавьте свой шаблон или нажмите «Использовать в поиске» на любом готовом скрипте — он появится здесь и в карточках компаний на вкладках Поиск и Волна.
+            </p>
+            <button
+              type="button"
+              onClick={() => setModalOpen(true)}
+              className="mt-5 inline-flex h-9.5 items-center gap-1.5 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Добавить свой скрипт</span>
+            </button>
+          </div>
+        ) : (
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+            {unifiedScripts.map((script) => {
+              const isCopied = copiedId === script.id;
+              const key = `${script.title.trim().toLowerCase()}::${script.body.trim().toLowerCase()}`;
+              const isSavedInMine = script.isCustom || savedKeys.has(key);
 
-                  <h2 className="mt-2 font-display text-[16px] font-semibold text-white">
-                    {script.title}
-                  </h2>
-
-                  <p className="mt-3 text-[13.5px] leading-[1.65] text-neutral-300">
-                    {script.body}
-                  </p>
-                </div>
-
-                <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.08] pt-3.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSaveToMyScripts(script.title, script.category, script.body);
-                      onNotify('Сохранено в «Мои скрипты» в профиле');
-                    }}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-[12.5px] text-neutral-300 transition-colors hover:border-white/[0.18] hover:text-white active:scale-[0.98]"
-                  >
-                    <BookmarkPlus className="h-3.5 w-3.5" />
-                    В мои скрипты
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(script.id, script.title, script.body)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white px-3.5 text-[12.5px] font-semibold text-black transition-all hover:bg-neutral-200 active:scale-[0.97]"
-                  >
-                    {isCopied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-700" />
-                        Скопировано
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        Копировать
-                      </>
-                    )}
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Community Scripts Grid */}
-      {sourceTab === 'community' && (
-        <div className="mt-6">
-          {visibleCommunityScripts.length === 0 ? (
-            <div className="vesper-glass flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
-              <Users className="h-7 w-7 text-neutral-400" />
-              <h2 className="mt-3 font-display text-[18px] font-semibold text-white">
-                Пока нет опубликованных скриптов от участников
-              </h2>
-              <p className="mt-1.5 max-w-md text-[13.5px] text-neutral-400">
-                Поделитесь своей рабочей связкой и приложите скриншот переписки или отклика — ваш скрипт сразу появится здесь и в автоподстановке поиска.
-              </p>
-              <button
-                type="button"
-                onClick={() => setPublishOpen(true)}
-                className="mt-5 inline-flex h-10 items-center gap-1.5 rounded-xl bg-white px-4 text-[13px] font-semibold text-black hover:bg-neutral-200"
-              >
-                <Plus className="h-4 w-4" />
-                Опубликовать первый скрипт
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {visibleCommunityScripts.map((script) => {
-                const isCopied = copiedId === script.id;
-                return (
-                  <article
-                    key={script.id}
-                    className="vesper-glass vesper-glass-hover flex flex-col justify-between rounded-2xl p-5"
-                  >
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                        <span className="font-medium text-neutral-200">
-                          {script.category === 'outreach' ? 'Первое сообщение' : 'Возражение'}
+              return (
+                <article
+                  key={script.id}
+                  className="flex flex-col justify-between rounded-xl border border-[#27272a] bg-[#121212] p-5 transition-colors hover:border-[#3a3a3f] sm:p-6"
+                >
+                  <div>
+                    {/* Quiet unboxed metadata line */}
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-neutral-500">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="font-medium text-neutral-300">
+                          {script.category === 'outreach'
+                            ? 'Первое сообщение'
+                            : 'Возражение'}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => onOpenUserProfile(script.authorUsername)}
-                          className="font-mono text-neutral-300 transition-colors hover:text-white hover:underline"
-                        >
-                          @{script.authorUsername}
-                        </button>
+                        <span aria-hidden="true" className="text-neutral-700">
+                          ·
+                        </span>
+                        <span className="truncate">{script.subtitle}</span>
                       </div>
 
-                      <h2 className="mt-2 font-display text-[16px] font-semibold text-white">
-                        {script.title}
-                      </h2>
-                      <p className="mt-0.5 text-[12px] text-neutral-500">{script.trigger}</p>
-
-                      <p className="mt-3 whitespace-pre-line text-[13.5px] leading-[1.65] text-neutral-300">
-                        {script.body}
-                      </p>
-
-                      {script.screenshotUrl && (
+                      {script.isCustom && script.customId && onDeleteCustomScript && (
                         <button
                           type="button"
-                          onClick={() => setLightboxSrc(script.screenshotUrl!)}
-                          className="mt-3.5 block w-full overflow-hidden rounded-xl border border-white/[0.1] bg-black/40"
+                          onClick={() => {
+                            onDeleteCustomScript(script.customId!);
+                            onNotify('Скрипт удалён из «Моих скриптов»');
+                          }}
+                          title="Удалить скрипт"
+                          aria-label="Удалить скрипт"
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-white/[0.06] hover:text-rose-400"
                         >
-                          <img
-                            src={script.screenshotUrl}
-                            alt={`Скриншот к скрипту ${script.title}`}
-                            className="max-h-48 w-full object-cover transition-transform duration-300 hover:scale-[1.02]"
-                          />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       )}
                     </div>
 
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.08] pt-3.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSaveToMyScripts(script.title, script.category, script.body);
-                          onNotify('Сохранено в «Мои скрипты»');
-                        }}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 text-[12.5px] text-neutral-300 transition-colors hover:border-white/[0.18] hover:text-white"
-                      >
-                        <BookmarkPlus className="h-3.5 w-3.5" />
-                        В мои скрипты
-                      </button>
+                    <h2 className="mt-2 font-display text-[16px] font-semibold leading-snug text-white">
+                      {script.title}
+                    </h2>
 
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(script.id, script.title, script.body)}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white px-3.5 text-[12.5px] font-semibold text-black hover:bg-neutral-200"
-                      >
-                        {isCopied ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-emerald-700" />
-                            Скопировано
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" />
-                            Копировать
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+                    <p className="mt-3.5 whitespace-pre-line text-[14px] leading-[1.78] text-neutral-200">
+                      {renderFormattedBody(script.body, livePreview)}
+                    </p>
+                  </div>
 
-      {/* Modal: Publish Member Script */}
-      {publishOpen && (
+                  {/* Two clear card footer actions */}
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[#27272a] pt-4">
+                    <button
+                      type="button"
+                      onClick={() => handleUseInSearch(script)}
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-medium whitespace-nowrap transition-colors active:scale-[0.98] ${
+                        isSavedInMine
+                          ? 'border-[#333338] bg-[#18181b] text-neutral-200 hover:border-neutral-500 hover:text-white'
+                          : 'border-[#27272a] bg-[#09090b] text-neutral-300 hover:border-neutral-500 hover:text-white'
+                      }`}
+                    >
+                      {isSavedInMine ? (
+                        <>
+                          <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
+                          <span>Использовать в поиске</span>
+                        </>
+                      ) : (
+                        <>
+                          <Search className="h-3.5 w-3.5 text-neutral-400" />
+                          <span>Использовать в поиске</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(script)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-3.5 text-[12.5px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-700" />
+                          <span>Скопировано</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>Копировать</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Modal: «Добавить свой скрипт» with clickable variable chips */}
+      {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
-          onClick={() => setPublishOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Добавить свой скрипт"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setModalOpen(false)}
         >
           <div
-            className="vesper-glass max-h-[90vh] w-full max-w-[520px] overflow-y-auto rounded-3xl !bg-[#0A0A0E]/96 p-6"
+            className="w-full max-w-[520px] rounded-xl border border-[#27272a] bg-[#121212] p-5 sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-white/[0.07] pb-4">
+            <div className="flex items-start justify-between gap-3 border-b border-[#27272a] pb-4">
               <div>
-                <h3 className="font-display text-[18px] font-bold text-white">
-                  Опубликовать скрипт
-                </h3>
-                <p className="text-[12.5px] text-neutral-400">
-                  Поддерживаются теги [Компания], [Город], [4.9], [200+]
+                <h2 className="font-display text-[18px] font-bold text-white">
+                  Добавить свой скрипт
+                </h2>
+                <p className="mt-0.5 text-[12.5px] text-neutral-400">
+                  Сохранится в «Мои скрипты» и станет доступен в Поиске и Волне.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setPublishOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-neutral-400 hover:text-white"
+                onClick={() => setModalOpen(false)}
+                aria-label="Закрыть окно"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 transition-colors hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <form onSubmit={handlePublishSubmit} className="mt-4 space-y-3.5">
+            <form onSubmit={handleCreateScript} className="mt-4 space-y-4">
               <div>
-                <label className="text-[11.5px] text-neutral-400">Название скрипта</label>
+                <label
+                  htmlFor="custom-script-title"
+                  className="text-[12px] font-medium text-neutral-300"
+                >
+                  Название скрипта
+                </label>
                 <input
+                  id="custom-script-title"
                   type="text"
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Например: Мягкий заход в автосервисы без сайта"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCategory('outreach')}
-                  className={`h-9 rounded-xl text-[12.5px] font-semibold transition-colors ${
-                    category === 'outreach'
-                      ? 'bg-white text-black'
-                      : 'border border-white/[0.1] bg-white/[0.03] text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  Первое сообщение
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCategory('objection')}
-                  className={`h-9 rounded-xl text-[12.5px] font-semibold transition-colors ${
-                    category === 'objection'
-                      ? 'bg-white text-black'
-                      : 'border border-white/[0.1] bg-white/[0.03] text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  Возражение
-                </button>
-              </div>
-
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Когда срабатывает лучше всего</label>
-                <input
-                  type="text"
-                  value={trigger}
-                  onChange={(e) => setTrigger(e.target.value)}
-                  placeholder="Например: Отвечают 3 из 10 в Telegram"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                  placeholder="Например: Короткий заход для автосервисов"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[11.5px] text-neutral-400">Текст скрипта</label>
+                <span className="text-[12px] font-medium text-neutral-300">
+                  Тип сообщения
+                </span>
+                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCategory('outreach')}
+                    className={`h-9 rounded-lg text-[12.5px] font-medium transition-colors ${
+                      category === 'outreach'
+                        ? 'bg-white text-black'
+                        : 'border border-[#27272a] bg-[#09090b] text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    Первое сообщение
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCategory('objection')}
+                    className={`h-9 rounded-lg text-[12.5px] font-medium transition-colors ${
+                      category === 'objection'
+                        ? 'bg-white text-black'
+                        : 'border border-[#27272a] bg-[#09090b] text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    Возражение
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="custom-script-body"
+                    className="text-[12px] font-medium text-neutral-300"
+                  >
+                    Текст шаблона
+                  </label>
+                  <span className="text-[11.5px] text-neutral-500">
+                    Нажмите, чтобы вставить тег:
+                  </span>
+                </div>
+
+                {/* Clickable Variable Chips */}
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {SCRIPT_VARIABLES.map((variable) => (
+                    <button
+                      key={variable}
+                      type="button"
+                      onClick={() => handleInsertVariable(variable)}
+                      className="rounded-md border border-[#27272a] bg-[#09090b] px-2.5 py-1 font-mono text-[11.5px] text-neutral-200 transition-colors hover:border-neutral-500 hover:bg-[#18181b] hover:text-white active:scale-[0.97]"
+                    >
+                      {variable}
+                    </button>
+                  ))}
+                </div>
+
                 <textarea
+                  ref={textareaRef}
+                  id="custom-script-body"
                   rows={5}
                   required
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  placeholder="Здравствуйте! Видел «[Компания]» в [Город]..."
-                  className="mt-1 w-full resize-none rounded-xl border border-white/[0.1] bg-black/55 p-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                  placeholder="Добрый день! Нашёл [Компания] в [Город] — у вас рейтинг [Рейтинг] и [Отзывы] отзывов..."
+                  className="mt-2 w-full resize-none rounded-lg border border-[#27272a] bg-[#09090b] p-3 text-[13.5px] leading-[1.65] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                 />
               </div>
 
-              {/* Optional Screenshot Upload */}
-              <div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={handlePickScreenshot}
-                />
+              <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.18] bg-white/[0.03] px-3 py-3 text-[12.5px] text-neutral-300 transition-colors hover:border-white/35 hover:text-white"
+                  onClick={() => setModalOpen(false)}
+                  className="h-9.5 rounded-lg border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-300 transition-colors hover:border-neutral-500 hover:text-white"
                 >
-                  <ImagePlus className="h-4 w-4" />
-                  {screenshotFile ? screenshotFile.name : 'Приложить скриншот переписки (необязательно)'}
+                  Отмена
                 </button>
-                {screenshotPreview && (
-                  <div className="relative mt-2 overflow-hidden rounded-xl border border-white/[0.1]">
-                    <img
-                      src={screenshotPreview}
-                      alt="Предпросмотр скриншота"
-                      className="max-h-36 w-full object-cover"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScreenshotFile(null);
-                        setScreenshotPreview(null);
-                      }}
-                      className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/75 text-white hover:bg-black"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting || !title.trim() || !body.trim()}
-                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-white text-[13.5px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
-              >
-                {submitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
+                <button
+                  type="submit"
+                  disabled={!title.trim() || !body.trim()}
+                  className="inline-flex h-9.5 items-center gap-1.5 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-45"
+                >
                   <Plus className="h-4 w-4" />
-                )}
-                Опубликовать в комьюнити
-              </button>
+                  <span>Сохранить скрипт</span>
+                </button>
+              </div>
             </form>
           </div>
-        </div>
-      )}
-
-      {/* Lightbox */}
-      {lightboxSrc && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-md"
-          onClick={() => setLightboxSrc(null)}
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxSrc(null)}
-            className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/70 text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <img
-            src={lightboxSrc}
-            alt="Скриншот скрипта"
-            className="max-h-[86vh] max-w-[92vw] rounded-2xl object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
         </div>
       )}
     </div>

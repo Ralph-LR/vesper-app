@@ -1,7 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, BookOpen, Globe2, Shield, X } from 'lucide-react';
-import { ActiveTab, NewsItem, UserProfile } from '../types';
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Bell,
+  Briefcase,
+  CalendarClock,
+  CheckCheck,
+  Clock,
+  Compass,
+  Database,
+  Shield,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { ActiveTab, DealRecord, DealStage, NewsItem, UserProfile } from '../types';
 import { VesperLogo } from './VesperLogo';
 
 interface TopBarProps {
@@ -10,21 +23,68 @@ interface TopBarProps {
   profile: UserProfile;
   isAdmin: boolean;
   level: number;
+  activeDealsCount?: number;
+  deals?: Record<string, DealRecord>;
+  companiesCount?: number;
   news: NewsItem[];
+  readNotificationIds?: string[];
   unreadNewsCount: number;
   onMarkNewsRead: (ids: string[]) => void;
+  onOpenSupportChat?: () => void;
   onOpenWelcome: () => void;
   onOpenFounderCard: () => void;
+}
+
+type DrawerTab = 'events' | 'releases';
+
+interface EventNotification {
+  id: string;
+  kind: 'deal_reminder' | 'deal_stale' | 'system';
+  label: string;
+  title: string;
+  description: string;
+  timeLabel: string;
+  targetTab: ActiveTab;
 }
 
 const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'search', label: 'Поиск' },
   { id: 'volna', label: 'Волна' },
   { id: 'scripts', label: 'Скрипты' },
-  { id: 'cases', label: 'Кейсы' },
-  { id: 'articles', label: 'Статьи' },
+  { id: 'articles', label: 'Документы' },
   { id: 'chats', label: 'Чаты' },
 ];
+
+const DEAL_STAGE_LABELS: Record<DealStage, string> = {
+  new: 'Новый лид',
+  contacted: 'Отправили оффер',
+  negotiation: 'Переговоры',
+  in_progress: 'В работе',
+  completed: 'Завершена',
+};
+
+function startOfDayTs(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function parseDateValue(raw: string): Date | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const isoDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+  const d = isoDateOnly ? new Date(`${trimmed}T00:00:00`) : new Date(trimmed);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatShortRuDate(d: Date): string {
+  try {
+    return d.toLocaleDateString('ru-RU', {
+      day: 'numeric',
+      month: 'short',
+    });
+  } catch {
+    return '';
+  }
+}
 
 export const TopBar: React.FC<TopBarProps> = ({
   activeTab,
@@ -32,13 +92,18 @@ export const TopBar: React.FC<TopBarProps> = ({
   profile,
   isAdmin,
   level,
+  activeDealsCount = 0,
+  deals = {},
+  companiesCount = 0,
   news,
-  unreadNewsCount,
+  readNotificationIds = [],
   onMarkNewsRead,
+  onOpenSupportChat,
   onOpenWelcome,
   onOpenFounderCard,
 }) => {
-  const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('events');
 
   const firstName = profile.name.trim().split(/\s+/)[0] || 'Профиль';
   const initials = profile.name
@@ -48,25 +113,149 @@ export const TopBar: React.FC<TopBarProps> = ({
     .join('');
 
   useEffect(() => {
-    if (!updatesOpen) return;
+    if (!drawerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setUpdatesOpen(false);
+      if (e.key === 'Escape') setDrawerOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [updatesOpen]);
+  }, [drawerOpen]);
 
-  const handleOpenUpdates = () => {
-    setUpdatesOpen(true);
-    if (unreadNewsCount > 0) {
-      onMarkNewsRead(news.map((item) => item.id));
+  // Build live "События и сделки" feed from deals reminders (>due or >2 days in progress) + system notices
+  const eventItems = useMemo<EventNotification[]>(() => {
+    const items: EventNotification[] = [];
+    const now = new Date();
+    const todayTs = startOfDayTs(now);
+    const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
+
+    const dealList = Object.values(deals).sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+
+    for (const deal of dealList) {
+      if (deal.stage === 'completed') continue;
+
+      let addedReminder = false;
+      if (deal.reminderDate) {
+        const remDate = parseDateValue(deal.reminderDate);
+        if (remDate) {
+          const remDayTs = startOfDayTs(remDate);
+          if (remDayTs <= todayTs) {
+            const isOverdue = remDayTs < todayTs;
+            items.push({
+              id: `evt-deal-rem-${deal.businessId}-${deal.reminderDate}`,
+              kind: 'deal_reminder',
+              label: isOverdue ? 'Просроченное напоминание' : 'Напоминание на сегодня',
+              title: `Связаться с «${deal.clientName}»`,
+              description: `${deal.city} · этап «${DEAL_STAGE_LABELS[deal.stage]}». Пора написать клиенту и зафиксировать следующий шаг.`,
+              timeLabel: isOverdue ? `с ${formatShortRuDate(remDate)}` : 'Сегодня',
+              targetTab: 'profile',
+            });
+            addedReminder = true;
+          }
+        }
+      }
+
+      if (!addedReminder && deal.updatedAt) {
+        const updatedDate = parseDateValue(deal.updatedAt);
+        if (updatedDate) {
+          const diffMs = now.getTime() - updatedDate.getTime();
+          if (diffMs >= twoDaysMs) {
+            const days = Math.max(2, Math.floor(diffMs / (24 * 60 * 60 * 1000)));
+            items.push({
+              id: `evt-deal-stale-${deal.businessId}`,
+              kind: 'deal_stale',
+              label: 'Сделка требует внимания',
+              title: `«${deal.clientName}» в работе уже ${days} дн.`,
+              description: `${deal.city} · этап «${DEAL_STAGE_LABELS[deal.stage]}». Проверьте статус переписки или перенесите сделку на следующий этап.`,
+              timeLabel: `${days} дн. назад`,
+              targetTab: 'profile',
+            });
+          }
+        }
+      }
+    }
+
+    items.push({
+      id: 'sys-million-cities-db',
+      kind: 'system',
+      label: 'База компаний',
+      title: 'База компаний по городам-миллионникам обновлена',
+      description:
+        companiesCount > 0
+          ? `В каталоге доступно ${companiesCount} компаний. Включите фильтр «Только без сайта», чтобы сразу видеть горячие лиды.`
+          : 'Откройте каталог «Поиск» и используйте фильтр «Только без сайта» для быстрого отбора клиентов.',
+      timeLabel: 'Актуально',
+      targetTab: 'search',
+    });
+
+    items.push({
+      id: 'sys-welcome-catalog',
+      kind: 'system',
+      label: 'Быстрый старт',
+      title: 'Добро пожаловать в VesperX — выберите нишу в каталоге',
+      description:
+        'Подберите город и сферу бизнеса, соберите первое сообщение в генераторе офферов и добавьте клиента в «Мои сделки».',
+      timeLabel: 'Старт',
+      targetTab: 'search',
+    });
+
+    return items;
+  }, [deals, companiesCount]);
+
+  const readSet = useMemo(() => new Set(readNotificationIds), [readNotificationIds]);
+
+  const unreadEventIds = useMemo(
+    () => eventItems.filter((item) => !readSet.has(item.id)).map((item) => item.id),
+    [eventItems, readSet]
+  );
+
+  const unreadReleaseIds = useMemo(
+    () => news.filter((item) => !readSet.has(item.id)).map((item) => item.id),
+    [news, readSet]
+  );
+
+  const totalUnreadCount = unreadEventIds.length + unreadReleaseIds.length;
+
+  const handleMarkAllRead = () => {
+    const allIds = [...eventItems.map((e) => e.id), ...news.map((n) => n.id)];
+    if (allIds.length > 0) {
+      onMarkNewsRead(allIds);
+    }
+  };
+
+  const handleOpenDrawer = () => {
+    setDrawerTab('events');
+    setDrawerOpen(true);
+  };
+
+  const handleEventClick = (item: EventNotification) => {
+    if (!readSet.has(item.id)) {
+      onMarkNewsRead([item.id]);
+    }
+    setDrawerOpen(false);
+    onSelectTab(item.targetTab);
+  };
+
+  const handleReleaseClick = (item: NewsItem) => {
+    if (!readSet.has(item.id)) {
+      onMarkNewsRead([item.id]);
+    }
+  };
+
+  const handleOpenIdeaOrBug = () => {
+    setDrawerOpen(false);
+    if (onOpenSupportChat) {
+      onOpenSupportChat();
+    } else {
+      onSelectTab('chats');
     }
   };
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-[#050507]/85 backdrop-blur-2xl">
-        <div className="mx-auto flex h-14 max-w-[1360px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-40 border-b border-[#27272a] bg-[#09090b]/95 backdrop-blur-xl">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-3 sm:px-5 lg:px-6">
           {/* Left: VesperX Brand Wordmark (Founder Card) + Early Access Badge (Welcome Modal) */}
           <div className="flex shrink-0 items-center gap-2.5">
             <button
@@ -87,13 +276,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               onClick={onOpenWelcome}
               title="О платформе VesperX • Быстрый старт"
-              className="hidden cursor-pointer rounded-md border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-wider text-neutral-400 transition-colors hover:border-white/[0.22] hover:bg-white/[0.09] hover:text-white active:scale-[0.97] sm:inline-block"
+              className="hidden cursor-pointer rounded-md border border-[#27272a] bg-[#121212] px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-wider text-neutral-400 transition-colors hover:border-neutral-600 hover:text-white active:scale-[0.97] sm:inline-block"
             >
               Early Access
             </button>
           </div>
 
-          {/* Center: 6 Clean Desktop Navigation Items */}
+          {/* Center: Core Working Sections + My Deals Shortcut */}
           <nav aria-label="Основная навигация" className="hidden items-center gap-1 md:flex">
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
@@ -102,9 +291,9 @@ export const TopBar: React.FC<TopBarProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13.5px] font-medium whitespace-nowrap transition-all duration-150 active:scale-[0.98] ${
+                  className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 active:scale-[0.98] ${
                     isActive
-                      ? 'bg-white text-black shadow-[0_2px_10px_rgba(255,255,255,0.12)]'
+                      ? 'bg-white text-black'
                       : 'text-neutral-400 hover:bg-white/[0.05] hover:text-white'
                   }`}
                 >
@@ -112,40 +301,52 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </button>
               );
             })}
+
+            <span aria-hidden="true" className="mx-1.5 h-4 w-px bg-[#27272a]" />
+
+            <button
+              type="button"
+              onClick={() => onSelectTab('profile')}
+              className={`relative inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13.5px] font-medium whitespace-nowrap transition-colors duration-150 active:scale-[0.98] ${
+                activeTab === 'profile'
+                  ? 'bg-white text-black'
+                  : 'text-neutral-300 hover:bg-white/[0.05] hover:text-white'
+              }`}
+            >
+              <Briefcase className="h-3.5 w-3.5" />
+              <span>Мои сделки</span>
+              {activeDealsCount > 0 && (
+                <span
+                  className={`ml-0.5 rounded px-1.5 py-0.5 font-mono text-[10.5px] leading-none ${
+                    activeTab === 'profile'
+                      ? 'bg-black/15 text-black'
+                      : 'bg-[#1a1a1f] text-neutral-300'
+                  }`}
+                >
+                  {activeDealsCount}
+                </span>
+              )}
+            </button>
           </nav>
 
-          {/* Right: Mobile Articles Shortcut + Bell + Profile Chip */}
+          {/* Right: Bell + Profile Chip */}
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => onSelectTab('articles')}
-              aria-label="Статьи"
-              title="Статьи"
-              className={`flex h-9 w-9 items-center justify-center rounded-full border transition-all md:hidden ${
-                activeTab === 'articles'
-                  ? 'border-white bg-white text-black'
-                  : 'border-white/[0.08] bg-white/[0.035] text-neutral-300 hover:text-white'
-              }`}
-            >
-              <BookOpen className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenUpdates}
-              aria-label="Обновления VesperX"
-              title="Обновления VesperX"
-              className={`relative flex h-9 w-9 items-center justify-center rounded-full border transition-all duration-150 active:scale-[0.96] ${
-                updatesOpen
-                  ? 'border-white/25 bg-white/[0.12] text-white'
-                  : 'border-white/[0.08] bg-white/[0.035] text-neutral-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white'
+              onClick={handleOpenDrawer}
+              aria-label="Центр уведомлений и релизов"
+              title="Центр уведомлений и релизов"
+              className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition-colors duration-150 active:scale-[0.96] ${
+                drawerOpen
+                  ? 'border-neutral-500 bg-[#18181b] text-white'
+                  : 'border-[#27272a] bg-[#121212] text-neutral-300 hover:border-neutral-600 hover:text-white'
               }`}
             >
               <Bell className="h-4 w-4" />
-              {unreadNewsCount > 0 && (
+              {totalUnreadCount > 0 && (
                 <span
-                  aria-label="Есть новые обновления"
-                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-white ring-2 ring-[#050507]"
+                  aria-label={`Непрочитанных уведомлений: ${totalUnreadCount}`}
+                  className="absolute right-2 top-2 h-2 w-2 rounded-full bg-white ring-2 ring-[#121212]"
                 />
               )}
             </button>
@@ -156,10 +357,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                 onClick={() => onSelectTab('admin')}
                 aria-label="Админ-панель"
                 title="Админ-панель VesperX"
-                className={`flex h-9 w-9 items-center justify-center rounded-full border transition-all md:hidden ${
+                className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors md:hidden ${
                   activeTab === 'admin'
                     ? 'border-white bg-white text-black'
-                    : 'border-white/[0.14] bg-white/[0.05] text-white hover:bg-white/[0.12]'
+                    : 'border-[#27272a] bg-[#121212] text-white hover:border-neutral-500'
                 }`}
               >
                 <Shield className="h-4 w-4" />
@@ -169,13 +370,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => onSelectTab('profile')}
-              className={`hidden md:flex shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-left transition-all duration-150 active:scale-[0.98] ${
+              className={`hidden md:flex shrink-0 items-center gap-2 rounded-lg border py-1 pl-1.5 pr-3 text-left transition-colors duration-150 active:scale-[0.98] ${
                 activeTab === 'profile'
-                  ? 'border-white/25 bg-white/[0.11] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14)]'
-                  : 'border-white/[0.08] bg-white/[0.035] text-neutral-200 hover:border-white/[0.16] hover:bg-white/[0.07]'
+                  ? 'border-neutral-500 bg-[#1a1a1f] text-white'
+                  : 'border-[#27272a] bg-[#121212] text-neutral-200 hover:border-neutral-600'
               }`}
             >
-              <span className="relative flex h-6.5 w-6.5 items-center justify-center overflow-hidden rounded-full bg-neutral-900 text-[10px] font-bold text-neutral-200 ring-1 ring-white/12">
+              <span className="relative flex h-6.5 w-6.5 items-center justify-center overflow-hidden rounded-full bg-[#09090b] text-[10px] font-bold text-neutral-200 ring-1 ring-[#27272a]">
                 <span>{initials || 'VX'}</span>
                 {profile.avatarUrl && (
                   <img
@@ -198,10 +399,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 onClick={() => onSelectTab('admin')}
                 title="Открыть админ-панель (/admin)"
-                className={`hidden md:inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-all duration-150 active:scale-[0.98] ${
+                className={`hidden md:inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-medium transition-colors duration-150 active:scale-[0.98] ${
                   activeTab === 'admin'
-                    ? 'border-white bg-white text-black shadow-[0_2px_10px_rgba(255,255,255,0.14)]'
-                    : 'border-white/[0.14] bg-white/[0.05] text-neutral-100 hover:border-white/[0.26] hover:bg-white/[0.11] hover:text-white'
+                    ? 'border-white bg-white text-black'
+                    : 'border-[#27272a] bg-[#121212] text-neutral-100 hover:border-neutral-500 hover:text-white'
                 }`}
               >
                 <Shield className="h-3.5 w-3.5" />
@@ -212,77 +413,258 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </header>
 
-      {/* Slide-Out Frosted-Glass Drawer: «Обновления VesperX» */}
+      {/* Slide-Out Notification & Releases Center Drawer */}
       <AnimatePresence>
-        {updatesOpen && (
+        {drawerOpen && (
           <div className="fixed inset-0 z-[90] flex justify-end">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              onClick={() => setUpdatesOpen(false)}
-              className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+              transition={{ duration: 0.16 }}
+              onClick={() => setDrawerOpen(false)}
+              className="fixed inset-0 bg-black/70 backdrop-blur-sm"
             />
 
             <motion.aside
               role="dialog"
               aria-modal="true"
-              aria-label="Обновления VesperX"
+              aria-label="Центр уведомлений и релизов"
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
-              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 flex h-full w-full max-w-[420px] flex-col border-l border-white/[0.08] bg-[#09090C]/94 shadow-[-24px_0_70px_rgba(0,0,0,0.85)] backdrop-blur-2xl"
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-10 flex h-full w-full max-w-[430px] flex-col border-l border-[#27272a] bg-[#09090b] shadow-2xl"
             >
-              <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-5">
-                <div>
-                  <h2 className="font-display text-[17px] font-semibold text-white">
-                    Обновления VesperX
+              {/* Drawer Header */}
+              <div className="border-b border-[#27272a] px-5 pb-3.5 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-display text-[16px] font-semibold tracking-[-0.015em] text-white">
+                    Центр уведомлений
                   </h2>
-                  <p className="mt-0.5 text-[12px] text-neutral-400">
-                    Открытый доступ, инструменты и релизы платформы
-                  </p>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleMarkAllRead}
+                      disabled={totalUnreadCount === 0}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121212] px-2.5 py-1.5 text-[11.5px] font-medium text-neutral-300 transition-colors hover:border-neutral-600 hover:text-white disabled:cursor-default disabled:opacity-40"
+                    >
+                      <CheckCheck className="h-3.5 w-3.5 text-neutral-400" />
+                      <span>Отметить все прочитанными</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setDrawerOpen(false)}
+                      aria-label="Закрыть центр уведомлений"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#27272a] bg-[#121212] text-neutral-400 transition-colors hover:border-neutral-600 hover:text-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
+
+                {/* 2 Compact Internal Tabs */}
+                <div
+                  role="tablist"
+                  aria-label="Разделы центра уведомлений"
+                  className="mt-3.5 grid grid-cols-2 gap-1.5 rounded-lg border border-[#27272a] bg-[#121212] p-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={drawerTab === 'events'}
+                    onClick={() => setDrawerTab('events')}
+                    className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12.5px] font-medium transition-colors ${
+                      drawerTab === 'events'
+                        ? 'bg-white text-black'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <span>События и сделки</span>
+                    {unreadEventIds.length > 0 && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] leading-none ${
+                          drawerTab === 'events'
+                            ? 'bg-black/15 text-black'
+                            : 'bg-[#1f1f24] text-neutral-200'
+                        }`}
+                      >
+                        {unreadEventIds.length}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={drawerTab === 'releases'}
+                    onClick={() => setDrawerTab('releases')}
+                    className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12.5px] font-medium transition-colors ${
+                      drawerTab === 'releases'
+                        ? 'bg-white text-black'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <span>Обновления платформы</span>
+                    {unreadReleaseIds.length > 0 && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] leading-none ${
+                          drawerTab === 'releases'
+                            ? 'bg-black/15 text-black'
+                            : 'bg-[#1f1f24] text-neutral-200'
+                        }`}
+                      >
+                        {unreadReleaseIds.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Drawer Scrollable Content */}
+              <div className="flex-1 overflow-y-auto px-5 py-4">
+                {drawerTab === 'events' ? (
+                  <div className="space-y-2.5">
+                    {eventItems.map((item) => {
+                      const isUnread = !readSet.has(item.id);
+                      const isDeal =
+                        item.kind === 'deal_reminder' || item.kind === 'deal_stale';
+
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleEventClick(item)}
+                          className={`group flex w-full flex-col rounded-xl border p-3.5 text-left transition-colors ${
+                            isUnread
+                              ? 'border-[#333338] bg-[#121212] hover:border-neutral-500'
+                              : 'border-[#27272a] bg-[#121212]/70 hover:border-neutral-600'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-[11.5px]">
+                              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#27272a] bg-[#09090b] text-neutral-300">
+                                {item.kind === 'deal_reminder' ? (
+                                  <CalendarClock className="h-3.5 w-3.5 text-amber-300" />
+                                ) : item.kind === 'deal_stale' ? (
+                                  <Clock className="h-3.5 w-3.5 text-neutral-200" />
+                                ) : item.id === 'sys-million-cities-db' ? (
+                                  <Database className="h-3.5 w-3.5 text-neutral-300" />
+                                ) : (
+                                  <Compass className="h-3.5 w-3.5 text-neutral-300" />
+                                )}
+                              </span>
+                              <span
+                                className={
+                                  isDeal
+                                    ? 'font-medium text-neutral-200'
+                                    : 'font-medium text-neutral-400'
+                                }
+                              >
+                                {item.label}
+                              </span>
+                              <span aria-hidden="true" className="text-neutral-600">
+                                ·
+                              </span>
+                              <span className="font-mono text-[11px] text-neutral-500">
+                                {item.timeLabel}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5">
+                              {isUnread && (
+                                <span
+                                  aria-label="Непрочитанное событие"
+                                  className="h-2 w-2 rounded-full bg-white"
+                                />
+                              )}
+                              <ArrowUpRight className="h-3.5 w-3.5 text-neutral-600 transition-colors group-hover:text-white" />
+                            </div>
+                          </div>
+
+                          <h3 className="mt-2 font-display text-[14px] font-semibold leading-snug text-white">
+                            {item.title}
+                          </h3>
+                          <p className="mt-1 text-[12.5px] leading-relaxed text-neutral-400">
+                            {item.description}
+                          </p>
+
+                          {isDeal && (
+                            <span className="mt-2.5 inline-flex items-center gap-1 text-[11.5px] font-medium text-neutral-300 group-hover:text-white">
+                              <span>Открыть раздел «Мои сделки»</span>
+                              <ArrowRight className="h-3 w-3" />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {news.map((item) => {
+                      const isUnread = !readSet.has(item.id);
+                      return (
+                        <article
+                          key={item.id}
+                          onClick={() => handleReleaseClick(item)}
+                          className={`cursor-pointer rounded-xl border p-4 transition-colors ${
+                            isUnread
+                              ? 'border-[#333338] bg-[#121212] hover:border-neutral-500'
+                              : 'border-[#27272a] bg-[#121212]/70 hover:border-neutral-600'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-[11.5px]">
+                              {item.version && (
+                                <span className="rounded border border-[#27272a] bg-[#09090b] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-white">
+                                  {item.version}
+                                </span>
+                              )}
+                              <span className="font-mono text-neutral-400">
+                                {item.dateLabel}
+                              </span>
+                              <span aria-hidden="true" className="text-neutral-600">
+                                ·
+                              </span>
+                              <span className="text-neutral-500">{item.tag}</span>
+                            </div>
+
+                            {isUnread && (
+                              <span
+                                aria-label="Новое обновление"
+                                className="h-2 w-2 rounded-full bg-white"
+                              />
+                            )}
+                          </div>
+
+                          <h3 className="mt-2.5 font-display text-[14.5px] font-semibold leading-snug text-white">
+                            {item.version ? `${item.version} · ${item.title}` : item.title}
+                          </h3>
+                          <p className="mt-1.5 text-[13px] leading-relaxed text-neutral-400">
+                            {item.description}
+                          </p>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Drawer Footer: Idea / Bug Feedback Button -> Support Chat */}
+              <div className="border-t border-[#27272a] bg-[#09090b] px-5 py-3.5">
                 <button
                   type="button"
-                  onClick={() => setUpdatesOpen(false)}
-                  aria-label="Закрыть панель обновлений"
-                  className="flex h-8.5 w-8.5 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-neutral-300 transition-colors hover:bg-white/[0.1] hover:text-white"
+                  onClick={handleOpenIdeaOrBug}
+                  className="group flex w-full items-center justify-between gap-2 rounded-xl border border-[#27272a] bg-[#121212] px-4 py-2.5 text-left text-[13px] font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:bg-[#18181b] hover:text-white"
                 >
-                  <X className="h-4 w-4" />
+                  <span className="inline-flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-neutral-400 transition-colors group-hover:text-white" />
+                    <span>Предложить идею или сообщить о баге</span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-neutral-500 transition-transform group-hover:translate-x-0.5 group-hover:text-white" />
                 </button>
-              </div>
-
-              <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5">
-                {news.map((item) => (
-                  <article
-                    key={item.id}
-                    className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]"
-                  >
-                    <div className="flex items-center gap-2 text-[11.5px] text-neutral-500">
-                      <span className="font-medium text-neutral-300">{item.tag}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono">{item.dateLabel}</span>
-                    </div>
-                    <h3 className="mt-1.5 font-display text-[14.5px] font-semibold leading-snug text-white">
-                      {item.title}
-                    </h3>
-                    <p className="mt-1.5 text-[13px] leading-relaxed text-neutral-400">
-                      {item.description}
-                    </p>
-                  </article>
-                ))}
-              </div>
-
-              <div className="border-t border-white/[0.06] bg-white/[0.02] px-6 py-4">
-                <div className="flex items-center gap-2 text-[12px] font-medium text-neutral-300">
-                  <Globe2 className="h-4 w-4 text-neutral-400" />
-                  <span>Облачная база VesperX · Realtime</span>
-                </div>
-                <p className="mt-1 text-[12px] text-neutral-500">
-                  Все функции открыты бесплатно на этапе Early Access.
-                </p>
               </div>
             </motion.aside>
           </div>

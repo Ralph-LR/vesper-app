@@ -1,18 +1,22 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
-  FolderPlus,
+  Check,
+  Copy,
   Globe,
   ImagePlus,
   Loader2,
   Plus,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { CaseStudy } from '../types';
 import { formatRub } from '../utils/vesperHelpers';
 import { safeHref } from '../lib/supabase';
+import autoDetailingPreview from '../assets/images/case_auto_detailing_1797366164539.jpg';
+import repairQuizPreview from '../assets/images/case_repair_quiz_1797366165146.jpg';
+import dentalClinicPreview from '../assets/images/case_dental_clinic_1797366164963.jpg';
+import cafeDeliveryPreview from '../assets/images/case_cafe_delivery_1797366165830.jpg';
 
 interface CasesViewProps {
   cases: CaseStudy[];
@@ -32,12 +36,120 @@ interface CasesViewProps {
   onNotify: (message: string) => void;
 }
 
+type ShowcaseNicheFilter = 'all' | 'auto' | 'repair' | 'medical' | 'food';
+
+interface ShowcaseCardItem extends CaseStudy {
+  isStarter?: boolean;
+}
+
+const NICHE_CHIPS: {
+  id: ShowcaseNicheFilter;
+  label: string;
+  pattern?: RegExp;
+}[] = [
+  { id: 'all', label: 'Все ниши' },
+  {
+    id: 'auto',
+    label: 'Авто и детейлинг',
+    pattern: /(авто|детейлинг|сто\b|шиномонтаж|мойк|оклейк|тюнинг|auto|car)/i,
+  },
+  {
+    id: 'repair',
+    label: 'Ремонт и стройка',
+    pattern: /(ремонт|строй|строител|отделк|интерьер|кровл|окна|мебел|квиз|repair|build)/i,
+  },
+  {
+    id: 'medical',
+    label: 'Медицина',
+    pattern: /(медицин|стоматолог|клиник|врач|медцентр|здоров|dental|clinic|med)/i,
+  },
+  {
+    id: 'food',
+    label: 'Кафе и доставка',
+    pattern: /(кафе|доставк|ресторан|кофейн|меню|еда|пицц|суши|пекарн|cafe|food)/i,
+  },
+];
+
+const STARTER_SHOWCASE_CASES: ShowcaseCardItem[] = [
+  {
+    id: 'starter-auto-detailing',
+    clientName: 'Лендинг + расчёт стоимости оклейки',
+    city: 'Москва',
+    nicheLabel: 'Авто и детейлинг',
+    format: 'Лендинг с калькулятором услуг и быстрой заявкой в Telegram/WhatsApp',
+    duration: '5 дней',
+    checkAmount: 45000,
+    resultMetric: '28 заявок на расчёт оклейки за первые 2 недели',
+    liveUrl: 'https://vesperx.ru/examples/auto-detailing',
+    previewImage: autoDetailingPreview,
+    authorUsername: 'ralph',
+    authorName: 'VesperX',
+    isStarter: true,
+  },
+  {
+    id: 'starter-repair-quiz',
+    clientName: 'Квиз-сайт с калькулятором ремонта',
+    city: 'Санкт-Петербург',
+    nicheLabel: 'Ремонт и стройка',
+    format: 'Пошаговый расчёт сметы ремонта квартиры с передачей лида в мессенджер',
+    duration: '7 дней',
+    checkAmount: 60000,
+    resultMetric: 'Конверсия в заявку 9,4% с горячего поиска',
+    liveUrl: 'https://vesperx.ru/examples/repair-quiz',
+    previewImage: repairQuizPreview,
+    authorUsername: 'ralph',
+    authorName: 'VesperX',
+    isStarter: true,
+  },
+  {
+    id: 'starter-dental-clinic',
+    clientName: 'Сайт клиники с онлайн-записью',
+    city: 'Казань',
+    nicheLabel: 'Медицина и стоматология',
+    format: 'Структура услуг, карточки врачей и запись на приём в два клика',
+    duration: '10 дней',
+    checkAmount: 75000,
+    resultMetric: '+34% первичных записей на консультацию за первый месяц',
+    liveUrl: 'https://vesperx.ru/examples/dental-clinic',
+    previewImage: dentalClinicPreview,
+    authorUsername: 'ralph',
+    authorName: 'VesperX',
+    isStarter: true,
+  },
+  {
+    id: 'starter-cafe-delivery',
+    clientName: 'Витрина меню с заказом в WhatsApp/Telegram',
+    city: 'Екатеринбург',
+    nicheLabel: 'Кафе и доставка',
+    format: 'Мобильная витрина меню и быстрый заказ без комиссий агрегаторов',
+    duration: '4 дня',
+    checkAmount: 35000,
+    resultMetric: 'Прямые заказы в мессенджер без комиссии с первого дня',
+    liveUrl: 'https://vesperx.ru/examples/cafe-delivery',
+    previewImage: cafeDeliveryPreview,
+    authorUsername: 'ralph',
+    authorName: 'VesperX',
+    isStarter: true,
+  },
+];
+
 function extractDomain(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
     return url.replace(/^https?:\/\//, '');
   }
+}
+
+function matchesShowcaseNiche(
+  item: ShowcaseCardItem,
+  filter: ShowcaseNicheFilter
+): boolean {
+  if (filter === 'all') return true;
+  const chip = NICHE_CHIPS.find((c) => c.id === filter);
+  if (!chip?.pattern) return true;
+  const haystack = `${item.nicheLabel} ${item.clientName} ${item.format}`;
+  return chip.pattern.test(haystack);
 }
 
 export const CasesView: React.FC<CasesViewProps> = ({
@@ -47,13 +159,18 @@ export const CasesView: React.FC<CasesViewProps> = ({
   onOpenUserProfile,
   onNotify,
 }) => {
+  const [nicheFilter, setNicheFilter] = useState<ShowcaseNicheFilter>('all');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+
+  // Add project modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [clientName, setClientName] = useState('');
   const [city, setCity] = useState(defaultCity || '');
   const [nicheLabel, setNicheLabel] = useState('');
   const [format, setFormat] = useState('');
-  const [duration, setDuration] = useState('14 дней');
-  const [checkAmount, setCheckAmount] = useState('65000');
+  const [duration, setDuration] = useState('7 дней');
+  const [checkAmount, setCheckAmount] = useState('50000');
   const [resultMetric, setResultMetric] = useState('');
   const [liveUrl, setLiveUrl] = useState('');
   const [previewFile, setPreviewFile] = useState<File | null>(null);
@@ -63,18 +180,32 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const avgCheck =
-    cases.length > 0
-      ? Math.round(cases.reduce((acc, c) => acc + c.checkAmount, 0) / cases.length)
-      : 0;
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen]);
+
+  const sourceItems: ShowcaseCardItem[] = useMemo(() => {
+    if (cases.length > 0) return cases;
+    return STARTER_SHOWCASE_CASES;
+  }, [cases]);
+
+  const filteredItems = useMemo(
+    () => sourceItems.filter((item) => matchesShowcaseNiche(item, nicheFilter)),
+    [sourceItems, nicheFilter]
+  );
 
   const resetForm = () => {
     setClientName('');
     setCity(defaultCity || '');
     setNicheLabel('');
     setFormat('');
-    setDuration('14 дней');
-    setCheckAmount('65000');
+    setDuration('7 дней');
+    setCheckAmount('50000');
     setResultMetric('');
     setLiveUrl('');
     setPreviewFile(null);
@@ -86,7 +217,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
   const handleSelectPreview = (file: File | null) => {
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setFormError('Для обложки кейса выберите изображение (PNG, JPG или WebP).');
+      setFormError('Выберите изображение в формате PNG, JPG или WebP.');
       return;
     }
     if (file.size > 3 * 1024 * 1024) {
@@ -99,14 +230,26 @@ export const CasesView: React.FC<CasesViewProps> = ({
     setFormError(null);
   };
 
+  const handleCopyForClient = async (item: ShowcaseCardItem) => {
+    const text = `Вот пример того, как мы упаковываем сайт под вашу нишу с фокусом на заявки: ${item.liveUrl}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(item.id);
+      onNotify('Сообщение с примером скопировано для отправки клиенту');
+      window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      onNotify('Не удалось скопировать ссылку');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (clientName.trim().length < 2) {
-      setFormError('Укажите название клиента или проекта.');
+      setFormError('Укажите название проекта.');
       return;
     }
     if (!safeHref(liveUrl)) {
-      setFormError('Укажите корректную ссылку на готовый сайт (например, https://example.ru).');
+      setFormError('Укажите корректную ссылку на сайт (например, https://example.ru).');
       return;
     }
 
@@ -115,11 +258,11 @@ export const CasesView: React.FC<CasesViewProps> = ({
     const res = await onPublishCase({
       clientName: clientName.trim(),
       city: city.trim() || defaultCity || 'Россия',
-      nicheLabel: nicheLabel.trim() || 'Веб-разработка',
-      format: format.trim() || 'Разработка сайта',
-      duration: duration.trim() || '14 дней',
+      nicheLabel: nicheLabel.trim() || 'Авто и детейлинг',
+      format: format.trim() || 'Разработка сайта под заявки',
+      duration: duration.trim() || '7 дней',
       checkAmount: Math.max(0, Number(checkAmount) || 0),
-      resultMetric: resultMetric.trim() || 'Сайт запущен на домене клиента',
+      resultMetric: resultMetric.trim() || 'Сайт запущен и принимает заявки',
       liveUrl: liveUrl.trim(),
       previewFile,
     });
@@ -132,195 +275,244 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
     resetForm();
     setModalOpen(false);
-    onNotify('Кейс опубликован в облачной базе Vesper');
+    onNotify('Проект добавлен в витрину примеров');
   };
 
   return (
-    <div className="mx-auto max-w-[1220px] px-4 pb-16 pt-8 sm:px-6 lg:px-8">
-      <div className="flex flex-col justify-between gap-4 border-b border-white/[0.06] pb-6 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="font-display text-[26px] font-bold tracking-[-0.02em] text-white sm:text-[28px]">
-            Кейсы Vesper
-          </h1>
-          <p className="mt-1 text-[14px] text-neutral-400">
-            Реальные сайты участников платформы — с превью, сроком запуска, чеком и профилем автора.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4">
-          {cases.length > 0 && (
-            <div className="flex items-center gap-5 text-[13px] text-neutral-400">
-              <div>
-                <span>Проектов: </span>
-                <strong className="font-mono tabular-nums text-white">{cases.length}</strong>
-              </div>
-              <div>
-                <span>Средний чек: </span>
-                <strong className="font-mono tabular-nums text-white">
-                  {formatRub(avgCheck)}
-                </strong>
-              </div>
+    <div className="min-h-[calc(100vh-106px)] bg-[#09090b] pb-20 md:pb-12">
+      <div className="mx-auto max-w-[1220px] px-4 pt-6 sm:px-6 lg:px-8">
+        {/* Header + Niche Filter Chips + Add CTA */}
+        <header className="border-b border-[#27272a] pb-4">
+          <div className="flex flex-col justify-between gap-3.5 sm:flex-row sm:items-end">
+            <div>
+              <h1 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white sm:text-[26px]">
+                Примеры сайтов по нишам
+              </h1>
+              <p className="mt-1 text-[13.5px] text-neutral-400">
+                Готовые концепты и работы участников, которые можно отправлять клиентам в переписке как референс
+              </p>
             </div>
-          )}
 
-          <button
-            type="button"
-            onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-          >
-            <Plus className="h-4 w-4" />
-            Добавить кейс
-          </button>
-        </div>
-      </div>
-
-      {cases.length === 0 ? (
-        <div className="vesper-glass mt-10 flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.04] text-neutral-300">
-            <FolderPlus className="h-5 w-5" />
+            <button
+              type="button"
+              onClick={() => setModalOpen(true)}
+              className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 self-start rounded-lg bg-white px-4 text-[13px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200 active:scale-[0.98] sm:self-auto"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Добавить проект</span>
+            </button>
           </div>
-          <h2 className="mt-4 font-display text-[18px] font-semibold text-white">
-            В каталоге пока нет опубликованных кейсов
-          </h2>
-          <p className="mt-1.5 max-w-md text-[13.5px] leading-relaxed text-neutral-400">
-            Добавьте свой первый завершённый проект со ссылкой на сайт, чеком и результатом — он сразу появится в общей ленте и в вашем профиле.
-          </p>
-          <button
-            type="button"
-            onClick={() => setModalOpen(true)}
-            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-white px-4.5 py-2.5 text-[13.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-          >
-            <Plus className="h-4 w-4" />
-            Опубликовать первый кейс
-          </button>
-        </div>
-      ) : (
-        <div className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {cases.map((item) => {
-            const domain = extractDomain(item.liveUrl);
-            const safeUrl = safeHref(item.liveUrl) ?? '#';
-            return (
-              <article
-                key={item.id}
-                className={`group vesper-glass vesper-glass-hover flex flex-col overflow-hidden rounded-3xl hover:-translate-y-0.5 ${
-                  item.isUserProject ? '!border-white/[0.16] !bg-white/[0.045]' : ''
-                }`}
+
+          {/* Horizontal Niche Filter Chips */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <div
+              role="tablist"
+              aria-label="Фильтр по нишам"
+              className="no-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto py-0.5"
+            >
+              {NICHE_CHIPS.map((chip) => {
+                const isActive = nicheFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setNicheFilter(chip.id)}
+                    className={`h-8 shrink-0 rounded-md border px-3 text-[12.5px] font-medium whitespace-nowrap transition-colors ${
+                      isActive
+                        ? 'border-neutral-500 bg-[#222226] text-white'
+                        : 'border-[#27272a] bg-[#121212] text-neutral-400 hover:border-[#3a3a3f] hover:text-neutral-200'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="hidden font-mono text-[12px] tabular-nums text-neutral-500 sm:inline">
+              {filteredItems.length}{' '}
+              {filteredItems.length === 1
+                ? 'проект'
+                : filteredItems.length >= 2 && filteredItems.length <= 4
+                  ? 'проекта'
+                  : 'проектов'}
+            </span>
+          </div>
+        </header>
+
+        {/* Portfolio Grid */}
+        {filteredItems.length === 0 ? (
+          <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-[#27272a] bg-[#121212] px-6 py-14 text-center">
+            <p className="font-display text-[17px] font-semibold text-white">
+              В этой нише пока нет примеров
+            </p>
+            <p className="mt-1.5 max-w-md text-[13px] text-neutral-400">
+              Переключите фильтр на «Все ниши» или добавьте свой проект, чтобы показывать его клиентам.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setNicheFilter('all')}
+                className="inline-flex h-9 items-center rounded-lg border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:text-white"
               >
-                {/* 16:9 Website Preview Frame */}
-                <div className="relative aspect-video w-full overflow-hidden border-b border-white/[0.06] bg-[#0B0B0E]">
-                  <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-br from-[#141418] via-[#0B0B0E] to-[#050507] p-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="h-2 w-2 rounded-full bg-white/20" />
-                        <span className="h-2 w-2 rounded-full bg-white/15" />
-                        <span className="h-2 w-2 rounded-full bg-white/10" />
+                Показать все ниши
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalOpen(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Добавить проект</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-2">
+            {filteredItems.map((item) => {
+              const safeUrl = safeHref(item.liveUrl) ?? '#';
+              const domain = extractDomain(item.liveUrl);
+              const isCopied = copiedId === item.id;
+              const showImage = Boolean(item.previewImage) && !failedImages[item.id];
+
+              return (
+                <article
+                  key={item.id}
+                  className="group flex flex-col overflow-hidden rounded-xl border border-[#27272a] bg-[#121212] transition-colors hover:border-[#3f3f46]"
+                >
+                  {/* 16:9 Website Preview or Stylish Dark Niche Fallback */}
+                  <div className="relative aspect-video w-full overflow-hidden border-b border-[#27272a] bg-[#0c0c0f]">
+                    {showImage ? (
+                      <>
+                        <img
+                          src={item.previewImage}
+                          alt={`Превью проекта ${item.clientName}`}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedImages((prev) => ({ ...prev, [item.id]: true }))
+                          }
+                          className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#121212]/70 via-transparent to-black/15"
+                        />
+                      </>
+                    ) : (
+                      <div className="flex h-full w-full flex-col justify-between bg-[#0d0d10] p-5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-neutral-500">
+                            {domain}
+                          </span>
+                          <Globe className="h-4 w-4 text-neutral-600" />
+                        </div>
+                        <div>
+                          <p className="text-[12px] font-medium text-neutral-400">
+                            {item.nicheLabel}
+                          </p>
+                          <p className="mt-1 font-display text-[18px] font-bold leading-snug text-white">
+                            {item.clientName}
+                          </p>
+                        </div>
                       </div>
-                      <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-black/50 px-2 py-0.5 font-mono text-[10.5px] text-neutral-300">
-                        <Globe className="h-3 w-3 text-neutral-400" />
-                        {domain}
-                      </span>
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-medium text-neutral-400">
-                        {item.nicheLabel}
-                      </p>
-                      <p className="mt-1 font-display text-[17px] font-bold text-white">
-                        {item.clientName}
-                      </p>
-                    </div>
+                    )}
                   </div>
 
-                  {item.previewImage && (
-                    <img
-                      src={item.previewImage}
-                      alt={`Превью сайта ${item.clientName}`}
-                      referrerPolicy="no-referrer"
-                      className="relative z-10 h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).style.display = 'none';
-                      }}
-                    />
-                  )}
+                  {/* Card Content */}
+                  <div className="flex flex-1 flex-col justify-between p-5">
+                    <div>
+                      {/* Niche · City · Author (clean unboxed metadata) */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-neutral-400">
+                        <span>
+                          {item.nicheLabel} · {item.city}
+                        </span>
+                        {item.isStarter ? (
+                          <span className="text-neutral-500">Референс VesperX</span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onOpenUserProfile(item.authorUsername)}
+                            className="font-mono text-neutral-400 transition-colors hover:text-white hover:underline"
+                          >
+                            @{item.authorUsername}
+                          </button>
+                        )}
+                      </div>
 
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 z-20 bg-gradient-to-t from-[#0A0A0D]/80 via-transparent to-black/20"
-                  />
+                      <h2 className="mt-2 font-display text-[17.5px] font-semibold leading-snug text-white">
+                        {item.clientName}
+                      </h2>
 
-                  {item.isUserProject && (
-                    <span className="absolute left-3 top-3 z-30 inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-md">
-                      <ShieldCheck className="h-3.5 w-3.5 text-white" />
-                      Ваш кейс
-                    </span>
-                  )}
-                </div>
+                      {item.format && (
+                        <p className="mt-1.5 text-[13px] leading-[1.6] text-neutral-400">
+                          {item.format}
+                        </p>
+                      )}
 
-                {/* Card Body */}
-                <div className="flex flex-1 flex-col justify-between p-5">
-                  <div>
-                    <p className="text-[12px] text-neutral-400">
-                      {item.nicheLabel} · {item.city}
-                    </p>
+                      {item.resultMetric && (
+                        <p className="mt-3 text-[13px] font-medium text-neutral-200">
+                          Результат: <span className="font-normal text-neutral-300">{item.resultMetric}</span>
+                        </p>
+                      )}
 
-                    <h2 className="mt-1.5 font-display text-[17.5px] font-semibold tracking-[-0.01em] text-white">
-                      {item.clientName}
-                    </h2>
+                      {/* Key Metrics Row: Launch Time & Average Check */}
+                      <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-[#27272a] pt-3.5 text-[12.5px]">
+                        <div>
+                          <span className="text-neutral-500">Срок: </span>
+                          <span className="font-mono tabular-nums text-neutral-200">
+                            {item.duration}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-neutral-500">Чек: </span>
+                          <span className="font-mono font-semibold tabular-nums text-white">
+                            {formatRub(item.checkAmount)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
 
-                    <p className="mt-1.5 text-[13.5px] leading-relaxed text-neutral-300">
-                      {item.format}
-                    </p>
+                    {/* Footer Action Buttons: Open Site + Copy for Client */}
+                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[#27272a] pt-4">
+                      <a
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-9.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 text-[13px] font-medium text-neutral-200 whitespace-nowrap transition-colors hover:border-neutral-500 hover:text-white"
+                      >
+                        <span>Открыть сайт</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </a>
 
-                    <p className="mt-3 text-[12.5px] font-medium text-neutral-200">
-                      {item.resultMetric}
-                    </p>
-
-                    {/* Clickable Author @username */}
-                    <div className="mt-3 flex items-center gap-1.5 text-[12px] text-neutral-500">
-                      <span>Автор:</span>
                       <button
                         type="button"
-                        onClick={() => onOpenUserProfile(item.authorUsername)}
-                        className="font-mono text-neutral-300 transition-colors hover:text-white hover:underline"
+                        onClick={() => handleCopyForClient(item)}
+                        className="inline-flex h-9.5 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white px-3.5 text-[13px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200 active:scale-[0.98]"
                       >
-                        @{item.authorUsername}
+                        {isCopied ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-700" />
+                            <span>Скопировано</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>Скопировать для клиента</span>
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
-                  <div className="mt-4 flex items-end justify-between gap-3 border-t border-white/[0.06] pt-4">
-                    <div className="flex items-center gap-4">
-                      <div>
-                        <p className="text-[11px] text-neutral-500">Чек</p>
-                        <p className="font-mono text-[14.5px] font-semibold tabular-nums text-white">
-                          {formatRub(item.checkAmount)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] text-neutral-500">Срок</p>
-                        <p className="font-mono text-[13.5px] tabular-nums text-neutral-300">
-                          {item.duration}
-                        </p>
-                      </div>
-                    </div>
-
-                    <a
-                      href={safeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white whitespace-nowrap active:scale-[0.97]"
-                    >
-                      Сайт
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Create Case Modal */}
+      {/* Modal: Add Project to Showcase (no technical jargon) */}
       <AnimatePresence>
         {modalOpen && (
           <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
@@ -329,32 +521,32 @@ export const CasesView: React.FC<CasesViewProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setModalOpen(false)}
-              className="fixed inset-0 bg-black/75 backdrop-blur-md"
+              className="fixed inset-0 bg-black/80 backdrop-blur-sm"
             />
             <motion.div
               role="dialog"
               aria-modal="true"
-              aria-label="Добавить кейс"
-              initial={{ opacity: 0, y: 12, scale: 0.97 }}
+              aria-label="Добавить проект"
+              initial={{ opacity: 0, y: 10, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.97 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 flex max-h-[88vh] w-full max-w-[600px] flex-col overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0A0A0D]/95 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_32px_90px_rgba(0,0,0,0.92)] backdrop-blur-2xl"
+              exit={{ opacity: 0, y: 8, scale: 0.98 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-10 flex max-h-[88vh] w-full max-w-[580px] flex-col overflow-hidden rounded-xl border border-[#27272a] bg-[#121212]"
             >
-              <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-4">
+              <div className="flex items-start justify-between gap-3 border-b border-[#27272a] px-6 py-4">
                 <div>
                   <h2 className="font-display text-[17px] font-semibold text-white">
-                    Опубликовать кейс
+                    Добавить проект в витрину
                   </h2>
-                  <p className="text-[12px] text-neutral-500">
-                    Запись сохранится в облачной таблице кейсов с вашим профилем автора
+                  <p className="mt-0.5 text-[12.5px] text-neutral-400">
+                    Проект появится в общем каталоге примеров и в вашем портфолио
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
                   aria-label="Закрыть окно"
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-neutral-400 transition-colors hover:bg-white/[0.1] hover:text-white"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 transition-colors hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -363,20 +555,20 @@ export const CasesView: React.FC<CasesViewProps> = ({
               <form onSubmit={handleSubmit} className="space-y-4 overflow-y-auto px-6 py-5">
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                      Клиент / проект *
+                    <label className="mb-1.5 block text-[12px] font-medium text-neutral-300">
+                      Название проекта *
                     </label>
                     <input
                       type="text"
                       required
                       value={clientName}
                       onChange={(e) => setClientName(e.target.value)}
-                      placeholder="Например: Клиника «НордДент»"
-                      className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                      placeholder="Например: Сайт автосервиса с калькулятором"
+                      className="h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
+                    <label className="mb-1.5 block text-[12px] font-medium text-neutral-300">
                       Город
                     </label>
                     <input
@@ -384,42 +576,42 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
                       placeholder="Москва"
-                      className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                      className="h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
+                    <label className="mb-1.5 block text-[12px] font-medium text-neutral-300">
                       Ниша
                     </label>
                     <input
                       type="text"
                       value={nicheLabel}
                       onChange={(e) => setNicheLabel(e.target.value)}
-                      placeholder="Стоматология, автосервис..."
-                      className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                      placeholder="Авто и детейлинг, Медицина..."
+                      className="h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                      Формат работы
+                    <label className="mb-1.5 block text-[12px] font-medium text-neutral-300">
+                      Что сделано
                     </label>
                     <input
                       type="text"
                       value={format}
                       onChange={(e) => setFormat(e.target.value)}
-                      placeholder="Лендинг + калькулятор заявки"
-                      className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                      placeholder="Лендинг + онлайн-запись в Telegram"
+                      className="h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                      Чек (₽)
+                    <label className="mb-1.5 block text-[12px] font-medium text-neutral-300">
+                      Средний чек (₽)
                     </label>
                     <input
                       type="number"
@@ -427,23 +619,23 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       step={1000}
                       value={checkAmount}
                       onChange={(e) => setCheckAmount(e.target.value)}
-                      className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 font-mono text-[13.5px] text-white focus:border-white/25 focus:outline-none"
+                      className="h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 font-mono text-[13.5px] text-white focus:border-neutral-500 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
+                    <label className="mb-1.5 block text-[12px] font-medium text-neutral-300">
                       Срок запуска
                     </label>
                     <input
                       type="text"
                       value={duration}
                       onChange={(e) => setDuration(e.target.value)}
-                      placeholder="14 дней"
-                      className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 text-[13.5px] text-white focus:border-white/25 focus:outline-none"
+                      placeholder="7 дней"
+                      className="h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white focus:border-neutral-500 focus:outline-none"
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
+                    <label className="mb-1.5 block text-[12px] font-medium text-neutral-300">
                       Ссылка на сайт *
                     </label>
                     <input
@@ -452,28 +644,28 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       value={liveUrl}
                       onChange={(e) => setLiveUrl(e.target.value)}
                       placeholder="https://site.ru"
-                      className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                      className="h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                    Результат / метрика
+                  <label className="mb-1.5 block text-[12px] font-medium text-neutral-300">
+                    Результат проекта
                   </label>
                   <input
                     type="text"
                     value={resultMetric}
                     onChange={(e) => setResultMetric(e.target.value)}
                     placeholder="Например: +32 заявки в первый месяц после запуска"
-                    className="w-full rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                    className="h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                   />
                 </div>
 
-                {/* Optional Preview Image Upload */}
+                {/* Optional 16:9 Preview Upload */}
                 <div>
-                  <label className="mb-1.5 block text-[11.5px] font-medium text-neutral-400">
-                    Превью сайта (скриншот 16:9, опционально)
+                  <label className="mb-1.5 block text-[12px] font-medium text-neutral-300">
+                    Скриншот сайта 16:9 (необязательно)
                   </label>
                   <input
                     ref={fileInputRef}
@@ -486,10 +678,10 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     }}
                   />
                   {previewUrl ? (
-                    <div className="relative overflow-hidden rounded-2xl border border-white/[0.1]">
+                    <div className="relative overflow-hidden rounded-lg border border-[#27272a]">
                       <img
                         src={previewUrl}
-                        alt="Превью кейса"
+                        alt="Предпросмотр проекта"
                         className="aspect-video w-full object-cover"
                       />
                       <button
@@ -499,7 +691,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                           setPreviewUrl(null);
                           setPreviewFile(null);
                         }}
-                        className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/80 text-white hover:bg-black"
+                        className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md bg-black/80 text-white hover:bg-black"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -508,7 +700,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.12] bg-white/[0.02] px-4 py-4 text-[13px] text-neutral-400 transition-colors hover:border-white/[0.24] hover:bg-white/[0.05] hover:text-white"
+                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[#27272a] bg-[#09090b] px-4 py-3.5 text-[13px] text-neutral-400 transition-colors hover:border-neutral-500 hover:text-white"
                     >
                       <ImagePlus className="h-4 w-4" />
                       <span>Загрузить скриншот сайта (до 3 МБ)</span>
@@ -516,23 +708,23 @@ export const CasesView: React.FC<CasesViewProps> = ({
                   )}
                 </div>
 
-                {formError && <p className="text-[12.5px] text-rose-300">{formError}</p>}
+                {formError && <p className="text-[12.5px] text-rose-400">{formError}</p>}
 
-                <div className="flex items-center justify-end gap-2.5 border-t border-white/[0.06] pt-4">
+                <div className="flex items-center justify-end gap-2 border-t border-[#27272a] pt-4">
                   <button
                     type="button"
                     onClick={() => setModalOpen(false)}
-                    className="rounded-xl border border-white/[0.08] bg-white/[0.04] px-4 py-2 text-[13px] font-medium text-neutral-300 transition-colors hover:bg-white/[0.08] hover:text-white"
+                    className="h-9.5 rounded-lg border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-300 transition-colors hover:border-neutral-500 hover:text-white"
                   >
                     Отмена
                   </button>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex items-center gap-2 rounded-xl bg-white px-4.5 py-2 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+                    className="inline-flex h-9.5 items-center gap-2 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
                   >
                     {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{submitting ? 'Публикуем...' : 'Опубликовать кейс'}</span>
+                    <span>{submitting ? 'Сохраняем...' : 'Опубликовать проект'}</span>
                   </button>
                 </div>
               </form>

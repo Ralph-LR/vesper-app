@@ -1,17 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
-  ArrowRight,
   ArrowUpRight,
-  Briefcase,
   Check,
   Copy,
-  FileText,
   Globe,
-  Heart,
   MapPin,
   Phone,
+  Plus,
   RefreshCw,
   RotateCcw,
   Star,
@@ -29,22 +26,21 @@ import {
   searchAndRankBusinesses,
   STATUS_META,
 } from '../data/businesses';
-import { fillScriptTemplate, LIBRARY_SCRIPTS } from '../data/offers';
 import {
-  CompanyLogo,
-  CompanyPhotoCover,
-  MaxLogo,
-  SourceBadges,
+  formatVerifiedDate,
+  generateUniqueOffer,
+  OfferAgentStyle,
+} from '../data/offerGenerator';
+import { fillScriptTemplate } from '../data/offers';
+import {
+  CompanyCompactAvatar,
   TelegramLogo,
   WhatsAppLogo,
 } from './BrandIcons';
-import { CatalogPagination } from './CatalogPagination';
 import {
   formatPhoneDigitsForLink,
-  resolveCompanyTelegramTarget,
+  isDirectTelegramUsername,
 } from '../lib/supabase';
-
-const PAGE_SIZE = 20;
 
 interface VolnaViewProps {
   businesses: Business[];
@@ -62,53 +58,128 @@ interface VolnaViewProps {
   onNotify: (message: string) => void;
 }
 
+const VOLNA_OFFER_STYLES: { id: OfferAgentStyle; label: string }[] = [
+  { id: 'short_question', label: 'Короткий заход' },
+  { id: 'lost_leads', label: 'Через потерю заявок' },
+  { id: 'card_audit', label: 'Аудит карточки' },
+];
+
+function formatNumberSpaced(n: number): string {
+  return n.toLocaleString('ru-RU');
+}
+
+function pluralizeReviews(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  const formatted = formatNumberSpaced(count);
+  if (mod10 === 1 && mod100 !== 11) return `${formatted} отзыв`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${formatted} отзыва`;
+  return `${formatted} отзывов`;
+}
+
+function formatMapSourceLinkLabel(sources: ('yandex' | '2gis')[]): string {
+  const hasYandex = sources.includes('yandex');
+  const has2gis = sources.includes('2gis');
+  if (hasYandex && has2gis) return 'Открыть в Яндекс Картах / 2ГИС';
+  if (has2gis) return 'Открыть в 2ГИС';
+  return 'Открыть в Яндекс Картах';
+}
+
+function formatSourcesLocative(sources: ('yandex' | '2gis')[]): string {
+  const hasYandex = sources.includes('yandex');
+  const has2gis = sources.includes('2gis');
+  if (hasYandex && has2gis) return 'Яндекс Картах и 2ГИС';
+  if (has2gis) return '2ГИС';
+  return 'Яндекс Картах';
+}
+
+function buildCompactGrowthLine(business: Business): string {
+  const parts: string[] = [];
+  const sourcePhrase = formatSourcesLocative(business.sources);
+  if (business.reviewCount > 0) {
+    parts.push(`${pluralizeReviews(business.reviewCount)} на ${sourcePhrase}`);
+  } else {
+    parts.push(`Карточка на ${sourcePhrase}`);
+  }
+
+  if (business.status === 'no_site') {
+    parts.push('сайт не указан');
+  } else if (business.status === 'broken_site') {
+    parts.push('сайт открывается с ошибкой');
+  } else if (business.status === 'weak_site') {
+    parts.push('сайт требует обновления');
+  } else if (business.status === 'running_ads') {
+    parts.push('запущена реклама');
+  } else if (business.currentUrl) {
+    parts.push(business.currentUrl.replace(/^https?:\/\//, ''));
+  }
+
+  return parts.join(' · ');
+}
+
+function formatLocationLine(business: Business): string {
+  const city = business.city.trim();
+  const address = business.address.trim();
+  const location =
+    address && city && address.toLowerCase().includes(city.toLowerCase())
+      ? address
+      : [city, address].filter(Boolean).join(', ');
+  return [location, business.nicheLabel].filter(Boolean).join(' · ');
+}
+
+function getDirectTelegramUrl(business: Business): string | null {
+  const raw = (business.telegramHandle ?? '').trim();
+  if (!raw) return null;
+
+  const cleaned = raw
+    .replace(/^https?:\/\/(www\.)?(t\.me|telegram\.me)\//i, '')
+    .replace(/^@+/, '')
+    .split(/[/?#]/)[0]
+    .trim();
+
+  if (isDirectTelegramUsername(cleaned)) {
+    return `https://t.me/${cleaned}`;
+  }
+
+  const digits = formatPhoneDigitsForLink(raw);
+  if (digits) {
+    return `https://t.me/+${digits}`;
+  }
+
+  return null;
+}
+
+function getWhatsappDigits(business: Business): string {
+  return (
+    formatPhoneDigitsForLink(business.whatsappPhone) ||
+    formatPhoneDigitsForLink(business.phone)
+  );
+}
+
 export const VolnaView: React.FC<VolnaViewProps> = ({
   businesses,
   isLoading = false,
   companiesError = null,
   isRefreshing = false,
   onRefreshCompanies,
-  favorites,
   deals,
   customScripts,
-  communityScripts,
   profile,
-  onAddFavorite,
   onAddToDeals,
   onNotify,
 }) => {
   const [cityQuery, setCityQuery] = useState('');
-  const [onlyNoSite, setOnlyNoSite] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [onlyNoSite, setOnlyNoSite] = useState(true);
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<'left' | 'right'>('right');
-  const [copiedPhone, setCopiedPhone] = useState(false);
-  const [copiedTgPhone, setCopiedTgPhone] = useState(false);
-  const [copiedScript, setCopiedScript] = useState(false);
-  const [selectedScriptId, setSelectedScriptId] = useState('outreach-no-site');
-  const volnaTopRef = useRef<HTMLDivElement | null>(null);
 
-  const scriptOptions = useMemo(() => {
-    const team = LIBRARY_SCRIPTS.filter((s) => s.category === 'outreach').map((s) => ({
-      id: s.id,
-      label: s.title,
-      group: 'VesperX',
-      body: s.body,
-    }));
-    const mine = customScripts.map((s) => ({
-      id: s.id,
-      label: s.title,
-      group: 'Мои',
-      body: s.body,
-    }));
-    const comm = communityScripts.map((s) => ({
-      id: s.id,
-      label: `${s.title} (@${s.authorUsername})`,
-      group: 'Участники',
-      body: s.body,
-    }));
-    return [...team, ...mine, ...comm];
-  }, [customScripts, communityScripts]);
+  const [offerStyle, setOfferStyle] = useState<OfferAgentStyle>('short_question');
+  const [selectedCustomScriptId, setSelectedCustomScriptId] = useState<string | null>(null);
+  const [offerVariant, setOfferVariant] = useState(0);
+  const [offerDraft, setOfferDraft] = useState('');
+  const [copiedOffer, setCopiedOffer] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState(false);
+  const [isSpinningRefresh, setIsSpinningRefresh] = useState(false);
 
   const trimmedCity = cityQuery.trim();
 
@@ -126,76 +197,63 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     });
   }, [businesses, deals, trimmedCity, onlyNoSite]);
 
-  const totalPages = Math.max(1, Math.ceil(queue.length / PAGE_SIZE));
-  const safePage = Math.min(currentPage, totalPages);
-  const pageStart = (safePage - 1) * PAGE_SIZE;
-
-  const pageItems = useMemo(
-    () => queue.slice(pageStart, pageStart + PAGE_SIZE),
-    [queue, pageStart]
-  );
-
-  const current = pageItems[index] ?? null;
+  const current = queue[index] ?? null;
 
   useEffect(() => {
+    setOfferVariant(0);
+    setCopiedOffer(false);
     setCopiedPhone(false);
-    setCopiedTgPhone(false);
-    setCopiedScript(false);
-    if (current) {
-      if (current.status === 'no_site') setSelectedScriptId('outreach-no-site');
-      else if (current.status === 'running_ads') setSelectedScriptId('outreach-ads');
-      else if (current.status === 'broken_site') setSelectedScriptId('outreach-broken');
-    }
   }, [current?.id]);
 
-  const filledScriptText = useMemo(() => {
-    if (!current) return '';
-    const chosen =
-      scriptOptions.find((s) => s.id === selectedScriptId) ?? scriptOptions[0];
-    return chosen ? fillScriptTemplate(chosen.body, current, profile) : '';
-  }, [current, selectedScriptId, scriptOptions, profile]);
+  useEffect(() => {
+    if (!current) {
+      setOfferDraft('');
+      return;
+    }
+    if (selectedCustomScriptId) {
+      const custom = customScripts.find((s) => s.id === selectedCustomScriptId);
+      if (custom) {
+        setOfferDraft(fillScriptTemplate(custom.body, current, profile));
+        setCopiedOffer(false);
+        return;
+      }
+      setSelectedCustomScriptId(null);
+    }
+    setOfferDraft(generateUniqueOffer(current, offerStyle, profile, offerVariant));
+    setCopiedOffer(false);
+  }, [current, offerStyle, offerVariant, selectedCustomScriptId, customScripts, profile]);
 
   const handleCityInputChange = (value: string) => {
     setCityQuery(value);
-    setCurrentPage(1);
     setIndex(0);
     setDirection('right');
   };
 
-  const handleResetCity = () => {
+  const handleResetFilters = () => {
     setCityQuery('');
     setOnlyNoSite(false);
-    setCurrentPage(1);
     setIndex(0);
     setDirection('right');
   };
-
-  const handlePageChange = useCallback((nextPage: number) => {
-    setCurrentPage(nextPage);
-    setIndex(0);
-    setDirection('right');
-    if (typeof window !== 'undefined') {
-      if (volnaTopRef.current) {
-        volnaTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    }
-  }, []);
-
-  const handleFavorite = useCallback(() => {
-    if (!current) return;
-    setDirection('left');
-    onAddFavorite(current.id);
-    onNotify(`«${current.name}» сохранена в избранное`);
-    setIndex((prev) => prev + 1);
-  }, [current, onAddFavorite, onNotify]);
 
   const handleSkip = useCallback(() => {
     if (!current) return;
-    setDirection('right');
+    setDirection('left');
     setIndex((prev) => prev + 1);
   }, [current]);
+
+  const handleTakeToDeals = useCallback(() => {
+    if (!current) return;
+    const styleLabel =
+      VOLNA_OFFER_STYLES.find((s) => s.id === offerStyle)?.label ?? 'Оффер';
+    const notePayload = offerDraft.trim()
+      ? `[${styleLabel}] ${offerDraft.trim()}`
+      : 'Добавлено из потока «Волна».';
+    onAddToDeals(current, notePayload);
+    onNotify(`«${current.name}» добавлена в сделки`);
+    setDirection('right');
+    setIndex((prev) => prev + 1);
+  }, [current, offerStyle, offerDraft, onAddToDeals, onNotify]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -211,18 +269,44 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       }
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        handleFavorite();
+        handleSkip();
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        handleSkip();
+        handleTakeToDeals();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleFavorite, handleSkip]);
+  }, [handleSkip, handleTakeToDeals]);
+
+  const handleRegenerateOffer = () => {
+    setSelectedCustomScriptId(null);
+    setOfferVariant((v) => v + 1);
+    setIsSpinningRefresh(true);
+    window.setTimeout(() => setIsSpinningRefresh(false), 300);
+  };
+
+  const handleCopyOffer = async () => {
+    if (!offerDraft.trim()) return;
+    try {
+      await navigator.clipboard.writeText(offerDraft);
+      setCopiedOffer(true);
+      onNotify('Текст сообщения скопирован');
+      window.setTimeout(() => setCopiedOffer(false), 1600);
+    } catch {
+      onNotify('Не удалось скопировать текст');
+    }
+  };
+
+  const handleSilentCopyOffer = () => {
+    if (!offerDraft.trim()) return;
+    navigator.clipboard?.writeText(offerDraft).catch(() => {
+      // Ignore clipboard permission errors
+    });
+  };
 
   const handleCopyPhone = async () => {
-    if (!current) return;
+    if (!current?.phone) return;
     try {
       await navigator.clipboard.writeText(current.phone);
       setCopiedPhone(true);
@@ -233,160 +317,37 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     }
   };
 
-  const handleCopyScript = async () => {
-    if (!filledScriptText) return;
-    try {
-      await navigator.clipboard.writeText(filledScriptText);
-      setCopiedScript(true);
-      onNotify('Скрипт с автоподстановкой скопирован');
-      window.setTimeout(() => setCopiedScript(false), 1600);
-    } catch {
-      onNotify('Не удалось скопировать скрипт');
-    }
-  };
-
-  const handleQuickSend = async (channel: 'whatsapp' | 'telegram' | 'max') => {
-    if (!current) return;
-
-    if (channel === 'max') {
-      try {
-        await navigator.clipboard.writeText(current.phone);
-      } catch {
-        // ignore
-      }
-      onAddToDeals(current, 'Контакт из «Волны» — переход в MAX.');
-      onNotify('Номер скопирован — вставьте в поиск MAX');
-
-      const a = document.createElement('a');
-      a.href = 'https://web.max.ru';
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      return;
-    }
-
-    const telegramTarget = resolveCompanyTelegramTarget(current);
-    const waDigits = current.whatsappPhone || current.phone.replace(/\D/g, '');
-    if (channel === 'whatsapp' && !waDigits) {
-      onNotify('У компании не указан номер для WhatsApp');
-      return;
-    }
-    if (channel === 'telegram' && telegramTarget.kind === 'none') {
-      onNotify('У компании не указан Telegram или номер телефона');
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(filledScriptText);
-    } catch {
-      // ignore
-    }
-
-    const channelLabel = channel === 'whatsapp' ? 'WhatsApp' : 'Telegram';
-    onAddToDeals(current, `Быстрый скрипт из «Волны» в ${channelLabel}.`);
-
-    const url =
-      channel === 'whatsapp'
-        ? `https://wa.me/${waDigits}?text=${encodeURIComponent(filledScriptText)}`
-        : telegramTarget.url!;
-
-    const a = document.createElement('a');
-    a.href = url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-
-    onNotify(
-      channel === 'whatsapp'
-        ? `Скрипт для «${current.name}» открыт в WhatsApp`
-        : telegramTarget.kind === 'username'
-          ? `Скрипт скопирован и открыт Telegram @${telegramTarget.username}`
-          : `Скрипт скопирован и открыт Telegram (${telegramTarget.formattedPhone})`
-    );
-  };
-
-  const handleCopyTelegramPhone = async (formattedPhone: string) => {
-    try {
-      await navigator.clipboard.writeText(formattedPhone);
-      setCopiedTgPhone(true);
-      onNotify(`Номер ${formattedPhone} скопирован для поиска в Telegram`);
-      window.setTimeout(() => setCopiedTgPhone(false), 1600);
-    } catch {
-      onNotify('Не удалось скопировать номер');
-    }
-  };
-
-  const isFreshLead = current ? !deals[current.id] && current.outreachCount === 0 : false;
+  const telegramUrl = current ? getDirectTelegramUrl(current) : null;
+  const whatsappDigits = current ? getWhatsappDigits(current) : '';
+  const whatsappUrl = whatsappDigits
+    ? `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(offerDraft)}`
+    : null;
+  const hasPhone = Boolean(current?.phone?.trim());
   const activeDeal = current ? deals[current.id] : undefined;
-  const currentTelegramTarget = current
-    ? resolveCompanyTelegramTarget(current)
-    : { kind: 'none' as const };
-  const currentTelegramCopyPhone = useMemo(() => {
-    if (!current) return '';
-    if (currentTelegramTarget.formattedPhone) return currentTelegramTarget.formattedPhone;
-    const digits =
-      formatPhoneDigitsForLink(current.phone) ||
-      formatPhoneDigitsForLink(current.whatsappPhone);
-    return digits ? `+${digits}` : '';
-  }, [current, currentTelegramTarget.formattedPhone]);
 
   return (
-    <div className="relative flex min-h-[calc(100vh-140px)] flex-col items-center justify-between overflow-hidden px-4 pb-24 pt-6 sm:px-6 md:pb-10">
-      {/* Apple AirDrop / Find My Monochrome Frosted-Glass Radar Rings */}
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
-        <div
-          className="animate-vesper-orb absolute left-1/2 top-[48%] h-[560px] w-[560px] rounded-full blur-[150px]"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0.02) 48%, transparent 74%)',
-          }}
-        />
-        <div className="absolute left-1/2 top-[48%] h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.06]" />
-        <div className="absolute left-1/2 top-[48%] h-[620px] w-[620px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.045]" />
-        <div className="absolute left-1/2 top-[48%] h-[840px] w-[840px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.03]" />
-        <div className="absolute left-1/2 top-[48%] h-[1080px] w-[1080px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/[0.02]" />
-        <div
-          className="animate-vesper-radar absolute left-1/2 top-[48%] h-[520px] w-[520px] rounded-full border border-white/[0.12] bg-white/[0.008]"
-          style={{ animationDelay: '0s' }}
-        />
-        <div
-          className="animate-vesper-radar absolute left-1/2 top-[48%] h-[700px] w-[700px] rounded-full border border-white/[0.09]"
-          style={{ animationDelay: '2.5s' }}
-        />
-        <div
-          className="animate-vesper-radar absolute left-1/2 top-[48%] h-[880px] w-[880px] rounded-full border border-white/[0.06]"
-          style={{ animationDelay: '5s' }}
-        />
-      </div>
-
-      {/* Top Bar: Free-Text City Input + «Без сайта» Toggle + Counter */}
-      <div
-        ref={volnaTopRef}
-        className="relative z-10 flex w-full max-w-[680px] scroll-mt-18 flex-col items-center gap-2.5"
-      >
-        <div className="flex w-full flex-col gap-2 sm:flex-row">
-          <div className="flex flex-1 items-center gap-2 rounded-2xl border border-white/[0.1] bg-white/[0.035] p-1.5 pl-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-colors focus-within:border-white/[0.24] focus-within:bg-white/[0.05]">
-            <MapPin className="h-4 w-4 shrink-0 text-neutral-400" />
+    <div className="flex min-h-[calc(100vh-106px)] flex-col items-center justify-center bg-[#09090b] px-3 py-3 sm:px-5">
+      <div className="flex w-full max-w-[740px] flex-col gap-3">
+        {/* Compact Filter Bar */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] flex-1">
+            <MapPin className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
             <input
               type="text"
               value={cityQuery}
               onChange={(e) => handleCityInputChange(e.target.value)}
-              placeholder="Любой город РФ: Москва, Казань, Тюмень..."
-              aria-label="Поиск компаний в Волне по любому городу РФ"
-              className="h-9 min-w-0 flex-1 bg-transparent text-[13.5px] text-white placeholder:text-neutral-500 focus:outline-none"
+              placeholder="Город или ниша: Москва, автосервис, Казань..."
+              aria-label="Фильтр потока Волна по городу или нише"
+              className="h-9 w-full rounded-lg border border-[#27272a] bg-[#121212] pl-8.5 pr-8 text-[13px] text-white placeholder:text-neutral-500 transition-colors focus:border-neutral-500 focus:outline-none"
             />
             {trimmedCity && (
               <button
                 type="button"
-                onClick={handleResetCity}
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-white px-2.5 text-[12px] font-medium text-black transition-colors hover:bg-neutral-200"
+                onClick={() => handleCityInputChange('')}
+                aria-label="Очистить фильтр"
+                className="absolute right-2 top-1/2 flex h-5.5 w-5.5 -translate-y-1/2 items-center justify-center rounded text-neutral-400 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
-                Все
               </button>
             )}
           </div>
@@ -395,491 +356,392 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
             type="button"
             onClick={() => {
               setOnlyNoSite((v) => !v);
-              setCurrentPage(1);
               setIndex(0);
             }}
-            className={`inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-2xl border px-4 text-[12.5px] font-semibold transition-all active:scale-[0.98] whitespace-nowrap ${
+            aria-pressed={onlyNoSite}
+            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-medium whitespace-nowrap transition-colors ${
               onlyNoSite
-                ? 'border-emerald-400/50 bg-emerald-500/18 text-emerald-200'
-                : 'border-white/[0.1] bg-white/[0.035] text-neutral-300 hover:border-white/[0.2] hover:text-white'
+                ? 'border-white/30 bg-white text-black'
+                : 'border-[#27272a] bg-[#121212] text-neutral-400 hover:border-neutral-600 hover:text-neutral-200'
             }`}
           >
             <Globe className="h-3.5 w-3.5" />
-            <span>Без сайта</span>
+            <span>Только без сайта</span>
           </button>
+
+          <div className="ml-auto flex items-center gap-2 text-[12px] text-neutral-400">
+            {isLoading && businesses.length === 0 ? (
+              <span>Загрузка...</span>
+            ) : current ? (
+              <span className="font-mono tabular-nums text-neutral-300">
+                {index + 1} / {queue.length}
+              </span>
+            ) : (
+              <span className="font-mono tabular-nums text-neutral-500">
+                {queue.length}
+              </span>
+            )}
+          </div>
         </div>
 
-        <p className="text-[12.5px] text-neutral-400">
-          {isLoading && businesses.length === 0 ? (
-            'Загружаем актуальные компании из базы Supabase...'
-          ) : current ? (
-            <>
-              Поток «Волна» · {trimmedCity || 'Вся Россия'}
-              {onlyNoSite ? ' · Без сайта' : ''} ·{' '}
-              <span className="font-mono tabular-nums text-white">
-                {pageStart + index + 1} / {queue.length}
-              </span>
-            </>
-          ) : queue.length === 0 ? (
-            `По фильтру «${trimmedCity || 'Без сайта'}» компании не найдены`
-          ) : (
-            `Страница ${safePage} из ${totalPages} просмотрена`
-          )}
-        </p>
-      </div>
-
-      {/* Centered Apple Dark Glass Focus Card */}
-      <div className="relative z-10 my-5 flex w-full max-w-[680px] flex-1 items-center justify-center">
+        {/* Single-Screen Professional Lead Card */}
         <AnimatePresence mode="wait" custom={direction}>
           {isLoading && businesses.length === 0 ? (
             <motion.div
               key="volna-skeleton"
-              initial={{ opacity: 0, scale: 0.97 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.97 }}
-              transition={{ duration: 0.2 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
               aria-busy="true"
               aria-label="Загрузка карточки компании"
-              className="vesper-glass relative w-full overflow-hidden rounded-[28px] !bg-[#0C0C11]/82 p-5 sm:p-7"
+              className="w-full rounded-xl border border-[#27272a] bg-[#121212] p-5"
             >
-              <div className="animate-pulse space-y-5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="h-3.5 w-40 rounded-md bg-white/[0.08]" />
-                  <div className="flex items-center gap-2">
-                    <div className="h-5 w-16 rounded-md bg-white/[0.06]" />
-                    <div className="h-4 w-20 rounded-md bg-white/[0.08]" />
-                  </div>
-                </div>
-
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-start gap-3.5">
-                    <div className="h-13 w-13 shrink-0 rounded-2xl bg-white/[0.08]" />
+              <div className="animate-pulse space-y-4">
+                <div className="flex items-start justify-between gap-4 border-b border-[#27272a] pb-4">
+                  <div className="flex items-start gap-3">
+                    <div className="h-11 w-11 shrink-0 rounded-lg bg-white/[0.06]" />
                     <div className="space-y-2">
-                      <div className="h-3.5 w-44 rounded bg-white/[0.05]" />
-                      <div className="h-6 w-60 max-w-full rounded-md bg-white/[0.1]" />
+                      <div className="h-5 w-52 rounded bg-white/[0.08]" />
+                      <div className="h-3.5 w-72 rounded bg-white/[0.05]" />
                     </div>
                   </div>
                   <div className="space-y-1.5 text-right">
-                    <div className="ml-auto h-4 w-12 rounded bg-white/[0.09]" />
-                    <div className="h-3 w-18 rounded bg-white/[0.05]" />
+                    <div className="ml-auto h-4 w-28 rounded bg-white/[0.07]" />
+                    <div className="ml-auto h-3.5 w-36 rounded bg-white/[0.05]" />
                   </div>
                 </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  <div className="h-6 w-22 rounded-lg bg-white/[0.07]" />
-                  <div className="h-6 w-26 rounded-lg bg-white/[0.06]" />
-                  <div className="h-6 w-24 rounded-lg bg-white/[0.05]" />
-                </div>
-
-                <div className="space-y-2 border-t border-white/[0.08] pt-4">
-                  <div className="h-3.5 w-full rounded bg-white/[0.06]" />
-                  <div className="h-3.5 w-5/6 rounded bg-white/[0.05]" />
-                </div>
-
-                <div className="rounded-2xl border border-white/[0.06] bg-black/40 p-3.5 space-y-2.5">
-                  <div className="h-3.5 w-36 rounded bg-white/[0.06]" />
-                  <div className="h-9 w-full rounded-xl bg-white/[0.06]" />
-                  <div className="h-12 w-full rounded-lg bg-white/[0.04]" />
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="h-10.5 rounded-xl bg-white/[0.07]" />
-                  <div className="h-10.5 rounded-xl bg-white/[0.07]" />
-                  <div className="h-10.5 rounded-xl bg-white/[0.07]" />
+                <div className="h-8 w-full rounded-lg bg-white/[0.05]" />
+                <div className="h-28 w-full rounded-lg bg-white/[0.04]" />
+                <div className="flex gap-2">
+                  <div className="h-9 w-28 rounded-lg bg-white/[0.06]" />
+                  <div className="h-9 w-28 rounded-lg bg-white/[0.06]" />
+                  <div className="h-9 w-40 rounded-lg bg-white/[0.06]" />
                 </div>
               </div>
             </motion.div>
           ) : current ? (
-            <motion.div
+            <motion.article
               key={`${trimmedCity || 'all'}-${onlyNoSite ? 'ns' : 'any'}-${current.id}`}
               custom={direction}
               initial={{
                 opacity: 0,
-                scale: 0.95,
-                x: direction === 'left' ? 36 : -36,
+                x: direction === 'left' ? -24 : 24,
               }}
-              animate={{ opacity: 1, scale: 1, x: 0, rotate: 0 }}
+              animate={{ opacity: 1, x: 0 }}
               exit={{
                 opacity: 0,
-                x: direction === 'left' ? -140 : 140,
-                rotate: direction === 'left' ? -3.5 : 3.5,
-                scale: 0.96,
-                transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] },
+                x: direction === 'left' ? -48 : 48,
+                transition: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
               }}
-              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="vesper-glass relative w-full overflow-hidden rounded-[28px] !bg-[#0C0C11]/82 p-5 sm:p-7"
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              className="w-full overflow-hidden rounded-xl border border-[#27272a] bg-[#121212]"
             >
-              {/* Fresh Lead Highlight Strip + Sources & Check */}
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                {isFreshLead ? (
-                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-neutral-200">
-                    <span className="h-1.5 w-1.5 rounded-full bg-white" />
-                    Свежий лид · 0 обращений
-                  </span>
-                ) : (
-                  <span className="text-[12.5px] font-medium text-neutral-400">
-                    Уже в ваших сделках
-                  </span>
-                )}
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <SourceBadges sources={current.sources} compact />
-                  <span className="font-mono text-xs tabular-nums text-white/60">
-                    {current.estimatedCheck}
-                  </span>
-                </div>
-              </div>
-
-              {/* Company Photo Cover (Yandex Maps / 2GIS or stylish VesperX fallback) */}
-              <CompanyPhotoCover
-                photoUrl={current.photoUrl}
-                photos={current.photos}
-                name={current.name}
-                niche={current.niche}
-                nicheLabel={current.nicheLabel}
-                sources={current.sources}
-                variant="banner"
-                className="mb-4 h-[168px] w-full"
-              />
-
-              {/* Company Header */}
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex min-w-0 items-start gap-3.5">
-                  <CompanyLogo
-                    logoUrl={current.logoUrl}
-                    websiteUrl={current.currentUrl}
-                    niche={current.niche}
-                    nicheLabel={current.nicheLabel}
-                    monogram={current.monogram}
-                    name={current.name}
-                    size="lg"
-                  />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-neutral-400">
-                      <span>
-                        {current.city}
-                        {current.district ? `, ${current.district}` : ''}
-                      </span>
-                      <span aria-hidden="true" className="text-neutral-600">
-                        ·
-                      </span>
-                      <span>{current.nicheLabel}</span>
+              {/* CARD HEADER */}
+              <div className="border-b border-[#27272a] px-5 py-4">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                  {/* Left: 56x56 photo OR 44x44 niche icon + Company Name + City/Address/Niche */}
+                  <div className="flex min-w-0 items-start gap-3">
+                    <CompanyCompactAvatar
+                      photoUrl={current.photoUrl}
+                      photos={current.photos}
+                      name={current.name}
+                      niche={current.niche}
+                      nicheLabel={current.nicheLabel}
+                    />
+                    <div className="min-w-0">
+                      <h1 className="font-display text-[19px] font-bold leading-snug tracking-[-0.02em] text-white sm:text-[21px]">
+                        {current.name}
+                      </h1>
+                      <p className="mt-0.5 text-[12.5px] leading-snug text-neutral-400">
+                        {formatLocationLine(current)}
+                      </p>
                     </div>
-                    <h1 className="mt-1 font-display text-[21px] font-bold tracking-[-0.02em] text-white sm:text-[25px]">
-                      {current.name}
-                    </h1>
+                  </div>
+
+                  {/* Right: Rating & reviews on one line + Map link */}
+                  <div className="flex shrink-0 flex-row items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-1 sm:text-right">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium tabular-nums text-white whitespace-nowrap">
+                      <Star className="h-3.5 w-3.5 fill-amber-400/90 text-amber-400/90" />
+                      <span>{current.rating > 0 ? current.rating.toFixed(1) : '—'}</span>
+                      <span className="text-neutral-600">·</span>
+                      <span className="text-neutral-300">
+                        {pluralizeReviews(current.reviewCount)}
+                      </span>
+                    </span>
+
+                    <a
+                      href={current.yandexMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[12px] font-medium text-neutral-400 whitespace-nowrap transition-colors hover:text-white"
+                    >
+                      <span>{formatMapSourceLinkLabel(current.sources)}</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </a>
                   </div>
                 </div>
 
-                <div className="shrink-0 text-right">
-                  <span className="inline-flex items-center gap-1 font-mono text-[14.5px] font-semibold tabular-nums text-white">
-                    <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                    {current.rating.toFixed(1)}
-                  </span>
-                  <p className="font-mono text-[12px] tabular-nums text-neutral-400">
-                    {current.reviewCount} отзывов
-                  </p>
-                </div>
-              </div>
-
-              {/* Bright Signal Badges */}
-              <div className="mt-4 flex flex-wrap items-center gap-1.5">
-                {current.status === 'no_site' ? (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-[11.5px] font-medium text-emerald-300">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    Без сайта
-                  </span>
-                ) : (
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11.5px] font-medium ${STATUS_META[current.status].textClass}`}
-                  >
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: STATUS_META[current.status].dotColor }}
-                    />
-                    {STATUS_META[current.status].label}
-                  </span>
-                )}
-                {current.rating >= 4.8 && (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/12 px-2.5 py-1 text-[11.5px] font-medium text-amber-200">
-                    <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                    Рейтинг {current.rating.toFixed(1)}
-                  </span>
-                )}
-                {current.telegramHandle && (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/12 px-2.5 py-1 text-[11.5px] font-medium text-sky-300">
-                    <TelegramLogo className="h-3 w-3 text-[#29A9EB]" />
-                    Есть Telegram
-                  </span>
-                )}
-                {current.whatsappPhone && (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] font-medium text-emerald-300">
-                    <WhatsAppLogo className="h-3 w-3 text-[#25D366]" />
-                    Есть WhatsApp
-                  </span>
-                )}
-                {current.hasMax && (
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-white/[0.14] bg-white/[0.06] px-2.5 py-1 text-[11.5px] font-medium text-neutral-100">
-                    <MaxLogo className="h-3 w-3" />
-                    Есть MAX
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-4 space-y-2.5 border-t border-white/[0.08] pt-4">
-                <div>
-                  <p className="text-[11.5px] font-medium text-neutral-400">Точка роста</p>
-                  <p className="mt-1 text-[14px] leading-[1.6] text-neutral-100">
-                    {current.taskSummary}
-                  </p>
-                </div>
-
-                {current.growthBreakdown &&
-                  current.growthBreakdown !== current.taskSummary && (
-                    <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5">
-                      <p className="text-[11px] font-medium text-neutral-400">
-                        Что предложить
-                      </p>
-                      <p className="mt-0.5 text-[13px] leading-[1.55] text-neutral-200">
-                        {current.growthBreakdown}
-                      </p>
-                    </div>
-                  )}
-
-                {current.currentUrl && (
-                  <a
-                    href={current.currentUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 font-mono text-[12px] text-neutral-400 transition-colors hover:text-white"
-                  >
-                    <Globe className="h-3.5 w-3.5 text-neutral-500" />
-                    <span>{current.currentUrl.replace(/^https?:\/\//, '')}</span>
-                    <ArrowUpRight className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
-
-              {/* Quick Script Picker with Auto-Substitution */}
-              <div className="mt-4 rounded-2xl border border-white/[0.08] bg-black/45 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-neutral-400">
-                    <FileText className="h-3.5 w-3.5" />
-                    Скрипт для отправки
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCopyScript}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-neutral-200 transition-colors hover:bg-white/[0.12] hover:text-white"
-                  >
-                    {copiedScript ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-400" />
-                        Скопировано
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" />
-                        Копировать
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <select
-                  value={selectedScriptId}
-                  onChange={(e) => setSelectedScriptId(e.target.value)}
-                  aria-label="Выбор готового скрипта"
-                  className="mt-2 h-9 w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] px-2.5 text-[12.5px] text-white focus:border-white/25 focus:outline-none"
-                >
-                  {scriptOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id} className="bg-[#0B0B0F] text-white">
-                      [{opt.group}] {opt.label}
-                    </option>
-                  ))}
-                </select>
-
-                <p className="mt-2 line-clamp-3 text-[12.5px] leading-relaxed text-neutral-300">
-                  {filledScriptText}
-                </p>
-              </div>
-
-              {/* Outreach Messengers + Phone + Add to Deals */}
-              <div className="mt-4 space-y-3">
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleQuickSend('whatsapp')}
-                    className="inline-flex h-10.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98]"
-                  >
-                    <WhatsAppLogo className="h-4 w-4 text-[#25D366]" />
-                    WhatsApp
-                  </button>
-                  {currentTelegramCopyPhone ? (
-                    <div className="flex h-10.5 min-w-0 items-stretch overflow-hidden rounded-xl border border-white/[0.1] bg-white/[0.05] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2]">
-                      <button
-                        type="button"
-                        onClick={() => handleQuickSend('telegram')}
-                        title={
-                          currentTelegramTarget.kind === 'username'
-                            ? `Открыть Telegram @${currentTelegramTarget.username}`
-                            : `Открыть Telegram (${currentTelegramCopyPhone})`
-                        }
-                        className="inline-flex h-full min-w-0 flex-1 items-center justify-center gap-1.5 px-2 text-[13px] font-medium text-white transition-colors hover:bg-white/[0.1] active:scale-[0.98] whitespace-nowrap"
-                      >
-                        <TelegramLogo className="h-4 w-4 shrink-0 text-[#29A9EB]" />
-                        <span className="truncate">Telegram</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyTelegramPhone(currentTelegramCopyPhone)}
-                        title={`Скопировать ${currentTelegramCopyPhone} для поиска в Telegram`}
-                        aria-label="Скопировать номер телефона для Telegram"
-                        className="inline-flex h-full w-8.5 shrink-0 items-center justify-center border-l border-white/[0.1] text-neutral-400 transition-colors hover:bg-white/[0.1] hover:text-white active:scale-[0.96]"
-                      >
-                        {copiedTgPhone ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    </div>
+                {/* Two calm statuses + single-line Growth Point */}
+                <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                  {current.status === 'no_site' ? (
+                    <span className="rounded border border-[#5a232b] bg-[#211114] px-2 py-0.5 text-[11px] font-medium leading-tight text-[#e5929b]">
+                      Нет сайта
+                    </span>
                   ) : (
+                    <span className="rounded border border-[#27272a] bg-[#18181b] px-2 py-0.5 text-[11px] font-medium leading-tight text-neutral-300">
+                      {STATUS_META[current.status].label}
+                    </span>
+                  )}
+
+                  <span className="rounded border border-[#27272a] bg-[#09090b] px-2 py-0.5 text-[11px] font-medium leading-tight text-neutral-400">
+                    {formatVerifiedDate(current.verifiedAt)}
+                  </span>
+
+                  <span
+                    aria-hidden="true"
+                    className="hidden text-neutral-700 sm:inline"
+                  >
+                    ·
+                  </span>
+
+                  <p className="min-w-0 flex-1 truncate text-[12.5px] text-neutral-300">
+                    <span className="text-neutral-500">Точка роста: </span>
+                    {buildCompactGrowthLine(current)}
+                  </p>
+                </div>
+              </div>
+
+              {/* OFFER GENERATOR BLOCK */}
+              <div className="border-b border-[#27272a] px-5 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {/* 3 compact style tabs */}
+                  <div
+                    role="tablist"
+                    aria-label="Стиль сообщения"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#27272a] bg-[#09090b] p-0.5"
+                  >
+                    {VOLNA_OFFER_STYLES.map((styleOpt) => {
+                      const isActive =
+                        !selectedCustomScriptId && offerStyle === styleOpt.id;
+                      return (
+                        <button
+                          key={styleOpt.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          onClick={() => {
+                            setSelectedCustomScriptId(null);
+                            setOfferStyle(styleOpt.id);
+                            setOfferVariant(0);
+                          }}
+                          className={`rounded-md px-2.5 py-1 text-[12px] font-medium whitespace-nowrap transition-colors ${
+                            isActive
+                              ? 'bg-[#222226] text-white'
+                              : 'text-neutral-400 hover:text-neutral-200'
+                          }`}
+                        >
+                          {styleOpt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Refresh variant + Copy buttons */}
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => handleQuickSend('telegram')}
-                      title={
-                        currentTelegramTarget.kind === 'username'
-                          ? `Открыть Telegram @${currentTelegramTarget.username}`
-                          : 'Открыть Telegram'
-                      }
-                      className="inline-flex h-10.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98]"
+                      onClick={handleRegenerateOffer}
+                      title="Сгенерировать другой вариант"
+                      className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-[#27272a] bg-[#09090b] px-2.5 text-[12px] font-medium text-neutral-300 whitespace-nowrap transition-colors hover:border-neutral-500 hover:text-white active:scale-[0.98]"
                     >
-                      <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
-                      Telegram
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 transition-transform duration-300 ${
+                          isSpinningRefresh ? 'rotate-180' : ''
+                        }`}
+                      />
+                      <span className="hidden sm:inline">Другой вариант</span>
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleQuickSend('max')}
-                    className="inline-flex h-10.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98]"
-                  >
-                    <MaxLogo className="h-4 w-4" />
-                    <span>MAX</span>
-                    {current.hasMax && (
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    )}
-                  </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyOffer}
+                      className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-[#27272a] bg-[#09090b] px-2.5 text-[12px] font-medium text-neutral-200 whitespace-nowrap transition-colors hover:border-neutral-500 hover:text-white active:scale-[0.98]"
+                    >
+                      {copiedOffer ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Скопировано</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5 text-neutral-400" />
+                          <span>Копировать</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12.5px]">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onAddToDeals(current, 'Добавлено из потока «Волна».');
-                        onNotify(`«${current.name}» добавлена в сделки`);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[12px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-                    >
-                      <Briefcase className="h-3.5 w-3.5" />
-                      {activeDeal ? 'В сделках' : 'Добавить в сделки'}
-                    </button>
+                {/* Saved «Мои скрипты» quick switcher */}
+                {customScripts.length > 0 && (
+                  <div className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <span className="shrink-0 text-[11.5px] text-neutral-500">
+                      Мои скрипты:
+                    </span>
+                    {customScripts.map((script) => {
+                      const isActive = selectedCustomScriptId === script.id;
+                      return (
+                        <button
+                          key={script.id}
+                          type="button"
+                          onClick={() => setSelectedCustomScriptId(script.id)}
+                          className={`max-w-[180px] shrink-0 truncate rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors ${
+                            isActive
+                              ? 'border-white/35 bg-[#222226] text-white'
+                              : 'border-[#27272a] bg-[#09090b] text-neutral-400 hover:border-neutral-500 hover:text-neutral-200'
+                          }`}
+                        >
+                          {script.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
+                {/* Editable Offer Textarea (4 lines, clean vertical rhythm) */}
+                <textarea
+                  rows={4}
+                  value={offerDraft}
+                  onChange={(e) => setOfferDraft(e.target.value)}
+                  aria-label="Текст первого сообщения"
+                  className="mt-2.5 w-full resize-none rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-[13px] leading-[1.55] text-neutral-100 transition-colors focus:border-neutral-500 focus:outline-none"
+                />
+              </div>
+
+              {/* CONTACTS BAR (Only active real contacts — no empty stubs, no MAX) */}
+              {(telegramUrl || whatsappUrl || hasPhone) && (
+                <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] px-5 py-3">
+                  {telegramUrl && (
+                    <a
+                      href={telegramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={handleSilentCopyOffer}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#27272a] bg-[#18181b] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-colors hover:border-neutral-500 hover:bg-[#222226]"
+                    >
+                      <TelegramLogo className="h-4 w-4 shrink-0 text-neutral-200" />
+                      <span>Telegram</span>
+                    </a>
+                  )}
+
+                  {whatsappUrl && (
+                    <a
+                      href={whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={handleSilentCopyOffer}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#27272a] bg-[#18181b] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-colors hover:border-neutral-500 hover:bg-[#222226]"
+                    >
+                      <WhatsAppLogo className="h-4 w-4 shrink-0 text-neutral-200" />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
+
+                  {hasPhone && (
                     <button
                       type="button"
                       onClick={handleCopyPhone}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1.5 font-mono text-[12px] text-neutral-200 transition-colors hover:border-white/[0.2] hover:bg-white/[0.08] hover:text-white active:scale-[0.98]"
+                      title="Скопировать номер телефона"
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 font-mono text-[12.5px] tabular-nums text-neutral-200 whitespace-nowrap transition-colors hover:border-neutral-500 hover:text-white active:scale-[0.98]"
                     >
-                      <Phone className="h-3.5 w-3.5 text-neutral-400" />
+                      <Phone className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
                       <span>{current.phone}</span>
                       {copiedPhone ? (
                         <Check className="h-3.5 w-3.5 text-emerald-400" />
                       ) : (
-                        <Copy className="h-3.5 w-3.5 text-neutral-400" />
+                        <Copy className="h-3.5 w-3.5 text-neutral-500" />
                       )}
                     </button>
-                  </div>
-
-                  <a
-                    href={current.yandexMapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-neutral-400 transition-colors hover:text-white"
-                  >
-                    Карты
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </a>
+                  )}
                 </div>
+              )}
+
+              {/* BOTTOM FLOW ACTION BUTTONS: ← Пропустить | + В сделки */}
+              <div className="flex items-center justify-between gap-3 bg-[#0f0f11] px-5 py-3.5">
+                <button
+                  type="button"
+                  onClick={handleSkip}
+                  className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-[#27272a] bg-[#121212] px-4 text-[13.5px] font-medium text-neutral-200 whitespace-nowrap transition-colors hover:border-neutral-500 hover:bg-[#1a1a1d] hover:text-white active:scale-[0.98]"
+                >
+                  <kbd className="inline-flex h-5 items-center rounded border border-[#27272a] bg-[#09090b] px-1.5 font-mono text-[11px] text-neutral-400">
+                    <ArrowLeft className="h-3 w-3" />
+                  </kbd>
+                  <span>Пропустить</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleTakeToDeals}
+                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white px-5 text-[13.5px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200 active:scale-[0.98]"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{activeDeal ? 'Обновить в сделках' : 'В сделки'}</span>
+                </button>
               </div>
-            </motion.div>
+            </motion.article>
           ) : (
             <motion.div
               key="volna-done"
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="w-full rounded-[28px] border border-white/[0.1] bg-[#0B0B0F]/85 p-10 text-center shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              className="w-full rounded-xl border border-[#27272a] bg-[#121212] px-6 py-12 text-center"
             >
-              <h2 className="font-display text-[21px] font-bold text-white">
+              <h2 className="font-display text-[18px] font-bold text-white">
                 {businesses.length === 0
                   ? companiesError
-                    ? 'Ошибка доступа к таблице companies'
-                    : 'В таблице companies пока нет доступных компаний'
+                    ? 'Не удалось загрузить базу компаний'
+                    : 'В базе пока нет компаний'
                   : queue.length === 0
-                    ? `По фильтру «${trimmedCity || 'Без сайта'}» пока нет компаний`
-                    : !trimmedCity
-                      ? `Вы просмотрели все ${queue.length} компаний`
-                      : `По запросу «${trimmedCity}» просмотрены все ${queue.length} компаний`}
+                    ? 'По выбранным фильтрам компаний нет'
+                    : `Вы просмотрели все ${queue.length} компаний`}
               </h2>
-              <p className="mt-2 text-[14px] text-neutral-400">
+              <p className="mt-1.5 text-[13px] text-neutral-400">
                 {businesses.length === 0
                   ? companiesError
-                    ? `Ответ Supabase: ${companiesError}. Проверьте RLS-политику чтения для таблицы companies и обновите базу.`
-                    : 'Запрос к Supabase вернул пустой список. Проверьте права чтения таблицы companies или нажмите «Обновить базу».'
+                    ? `Ответ базы: ${companiesError}`
+                    : 'Обновите базу или добавьте компании.'
                   : queue.length === 0
-                    ? 'Попробуйте ввести другой город РФ или сбросьте фильтры.'
-                    : 'Введите другой город сверху, перезапустите поток или перейдите к сохранённым компаниям в «Профиле».'}
+                    ? 'Измените город, нишу или отключите фильтр «Только без сайта».'
+                    : 'Сбросьте фильтры или запустите поток заново.'}
               </p>
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                 {businesses.length === 0 && onRefreshCompanies && (
                   <button
                     type="button"
                     disabled={isRefreshing}
                     onClick={() => void onRefreshCompanies()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[14px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-60"
+                    className="inline-flex h-9 items-center gap-2 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-60"
                   >
-                    <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-                    {isRefreshing ? 'Обновляем...' : 'Обновить базу'}
-                  </button>
-                )}
-                {queue.length > 0 && safePage < totalPages && (
-                  <button
-                    type="button"
-                    onClick={() => handlePageChange(safePage + 1)}
-                    className="inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-[14px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-                  >
-                    <span>Следующая страница</span>
-                    <ArrowRight className="h-4 w-4" />
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                    <span>{isRefreshing ? 'Обновляем...' : 'Обновить базу'}</span>
                   </button>
                 )}
                 {queue.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setIndex(0)}
-                    className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px] font-semibold transition-colors active:scale-[0.98] ${
-                      safePage < totalPages
-                        ? 'border border-white/[0.12] bg-white/[0.06] text-white hover:bg-white/[0.12]'
-                        : 'bg-white text-black hover:bg-neutral-200'
-                    }`}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200"
                   >
-                    <RotateCcw className="h-4 w-4" />
-                    Повторить страницу
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Пройти заново</span>
                   </button>
                 )}
                 {(trimmedCity || onlyNoSite) && businesses.length > 0 && (
                   <button
                     type="button"
-                    onClick={handleResetCity}
-                    className="inline-flex items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.06] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-white/[0.12] active:scale-[0.98]"
+                    onClick={handleResetFilters}
+                    className="inline-flex h-9 items-center rounded-lg border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:text-white"
                   >
                     Сбросить фильтры
                   </button>
@@ -889,52 +751,6 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
           )}
         </AnimatePresence>
       </div>
-
-      {/* Bottom Controls: ← В избранное / → Пропустить */}
-      <div className="relative z-10 flex w-full max-w-[680px] flex-col gap-3 sm:flex-row">
-        <button
-          type="button"
-          disabled={!current}
-          onClick={handleFavorite}
-          className="group flex h-13 flex-1 items-center justify-center gap-2.5 rounded-2xl bg-white px-6 font-display text-[14.5px] font-semibold text-black transition-all duration-150 hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-40"
-        >
-          <Heart
-            className={`h-4 w-4 ${
-              current && favorites.includes(current.id)
-                ? 'fill-rose-500 text-rose-500'
-                : 'text-black'
-            }`}
-          />
-          <span>В избранное</span>
-          <kbd className="inline-flex h-5 items-center rounded border border-black/15 bg-black/[0.07] px-1.5 font-mono text-[11px] text-black">
-            <ArrowLeft className="h-3 w-3" />
-          </kbd>
-        </button>
-
-        <button
-          type="button"
-          disabled={!current}
-          onClick={handleSkip}
-          className="group flex h-13 flex-1 items-center justify-center gap-2.5 rounded-2xl border border-white/[0.1] bg-white/[0.05] px-6 font-display text-[14.5px] font-semibold text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] backdrop-blur-2xl transition-all duration-150 hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98] disabled:opacity-40"
-        >
-          <span>Пропустить</span>
-          <kbd className="inline-flex h-5 items-center rounded border border-white/[0.12] bg-white/[0.06] px-1.5 font-mono text-[11px] text-neutral-300">
-            <ArrowRight className="h-3 w-3" />
-          </kbd>
-        </button>
-      </div>
-
-      {/* Volna Catalog Pagination (20 per page) */}
-      {!isLoading && queue.length > 0 && (
-        <div className="relative z-10 w-full max-w-[680px]">
-          <CatalogPagination
-            currentPage={safePage}
-            totalItems={queue.length}
-            pageSize={PAGE_SIZE}
-            onPageChange={handlePageChange}
-          />
-        </div>
-      )}
     </div>
   );
 };

@@ -4,6 +4,7 @@ import {
   ArticleTag,
   Business,
   CaseStudy,
+  ChatCompanyCard,
   PlatformUser,
   RealtimeChatMessage,
   SiteStatus,
@@ -578,6 +579,13 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
         : undefined
   );
 
+  const rawVerifiedAt =
+    row.verified_at ?? row.parsed_at ?? row.updated_at ?? row.created_at;
+  const verifiedAt =
+    typeof rawVerifiedAt === 'string' && rawVerifiedAt.trim()
+      ? rawVerifiedAt.trim()
+      : undefined;
+
   return {
     id,
     name,
@@ -614,6 +622,7 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     yandexMapsUrl:
       safeHref(String(row.map_url ?? row.yandex_maps_url ?? row.maps_url ?? '')) ??
       `https://yandex.ru/maps/?text=${encodeURIComponent(`${city} ${name}`)}`,
+    verifiedAt,
     auroraColors: ['#FFFFFF', '#A3A3A3'],
   };
 }
@@ -799,10 +808,15 @@ export interface EncodedMessageMedia {
   audioUrl?: string;
   audioDuration?: number;
   attachments?: SupportAttachment[];
+  companyCard?: ChatCompanyCard;
 }
 
 export function encodeMessagePayload(payload: EncodedMessageMedia): string {
-  if (!payload.audioUrl && (!payload.attachments || payload.attachments.length === 0)) {
+  if (
+    !payload.audioUrl &&
+    !payload.companyCard &&
+    (!payload.attachments || payload.attachments.length === 0)
+  ) {
     return payload.text;
   }
   return `${VESPER_MEDIA_PREFIX}${JSON.stringify(payload)}`;
@@ -812,6 +826,20 @@ export function decodeMessagePayload(raw: string): EncodedMessageMedia {
   if (raw.startsWith(VESPER_MEDIA_PREFIX)) {
     try {
       const parsed = JSON.parse(raw.slice(VESPER_MEDIA_PREFIX.length)) as EncodedMessageMedia;
+      const rawCard = parsed.companyCard;
+      const validCard: ChatCompanyCard | undefined =
+        rawCard && typeof rawCard === 'object' && typeof rawCard.id === 'string' && typeof rawCard.name === 'string'
+          ? {
+              id: rawCard.id,
+              name: rawCard.name,
+              city: typeof rawCard.city === 'string' ? rawCard.city : 'Россия',
+              nicheLabel: typeof rawCard.nicheLabel === 'string' ? rawCard.nicheLabel : 'Локальный бизнес',
+              rating: Number.isFinite(Number(rawCard.rating)) ? Number(rawCard.rating) : 0,
+              reviewCount: Number.isFinite(Number(rawCard.reviewCount)) ? Number(rawCard.reviewCount) : 0,
+              status: VALID_STATUSES.has(rawCard.status) ? rawCard.status : 'no_site',
+            }
+          : undefined;
+
       return {
         text: typeof parsed.text === 'string' ? parsed.text : '',
         audioUrl: safeMediaUrl(parsed.audioUrl),
@@ -823,6 +851,7 @@ export function decodeMessagePayload(raw: string): EncodedMessageMedia {
               dataUrl: safeMediaUrl(att.dataUrl),
             }))
           : undefined,
+        companyCard: validCard,
       };
     } catch {
       return { text: raw };
@@ -890,7 +919,7 @@ export function mapMessageRow(
     senderId,
     senderUsername: sender?.username ?? `user_${senderId.slice(0, 6)}`,
     senderName: sender?.name ?? 'Участник',
-    senderRole: sender?.role ?? 'Участник Vesper',
+    senderRole: sender?.role ?? 'Участник VesperX',
     senderCity: sender?.city ?? 'Россия',
     senderLevel: sender?.level ?? 1,
     senderAvatarUrl: sender?.avatarUrl,
@@ -898,10 +927,96 @@ export function mapMessageRow(
     content: decoded.text,
     createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
     attachments: attachments.length > 0 ? attachments : undefined,
+    companyCard: decoded.companyCard,
     audioUrl,
     audioDuration:
       audioDuration !== undefined && Number.isFinite(audioDuration)
         ? audioDuration
         : undefined,
   };
+}
+
+function sanitizePostgrestPattern(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[%_(),*]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export async function searchProfilesInSupabase(
+  query: string,
+  excludeUserId?: string,
+  limit = 20
+): Promise<PlatformUser[]> {
+  const clean = sanitizePostgrestPattern(query);
+  if (!clean) return [];
+
+  const pattern = `%${clean}%`;
+  const filterAttempts = [
+    `full_name.ilike.${pattern},username.ilike.${pattern},role.ilike.${pattern},city.ilike.${pattern}`,
+    `name.ilike.${pattern},username.ilike.${pattern},specialization.ilike.${pattern},city.ilike.${pattern}`,
+    `name.ilike.${pattern},username.ilike.${pattern},role.ilike.${pattern},city.ilike.${pattern}`,
+    `full_name.ilike.${pattern},username.ilike.${pattern},city.ilike.${pattern}`,
+    `name.ilike.${pattern},username.ilike.${pattern}`,
+    `username.ilike.${pattern}`,
+  ];
+
+  for (const orFilter of filterAttempts) {
+    try {
+      let builder = supabase.from('profiles').select('*').or(orFilter).limit(limit);
+      if (excludeUserId) {
+        builder = builder.neq('id', excludeUserId);
+      }
+      const { data, error } = await builder;
+      if (!error && Array.isArray(data)) {
+        return data.map((row) => mapProfileRow(row as Record<string, unknown>));
+      }
+      if (error && !isSchemaColumnError(error)) {
+        return [];
+      }
+    } catch {
+      return [];
+    }
+  }
+
+  return [];
+}
+
+export async function searchCompaniesInSupabase(
+  query: string,
+  limit = 16
+): Promise<Business[]> {
+  const clean = sanitizePostgrestPattern(query);
+  if (!clean) return [];
+
+  const pattern = `%${clean}%`;
+  const filterAttempts = [
+    `name.ilike.${pattern},city.ilike.${pattern},category.ilike.${pattern}`,
+    `name.ilike.${pattern},city.ilike.${pattern},niche_label.ilike.${pattern}`,
+    `name.ilike.${pattern},city.ilike.${pattern},niche.ilike.${pattern}`,
+    `name.ilike.${pattern},city.ilike.${pattern}`,
+    `name.ilike.${pattern}`,
+  ];
+
+  for (const orFilter of filterAttempts) {
+    try {
+      const { data, error } = await supabase
+        .from('companies')
+        .select('*')
+        .or(orFilter)
+        .limit(limit);
+      if (!error && Array.isArray(data)) {
+        return data.map((row) => mapCompanyRow(row as Record<string, unknown>));
+      }
+      if (error && !isSchemaColumnError(error)) {
+        return [];
+      }
+    } catch {
+      return [];
+    }
+  }
+
+  return [];
 }

@@ -46,9 +46,11 @@ export default function App() {
     return 'search';
   });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [chatTarget, setChatTarget] = useState<ChatTarget>({ type: 'support' });
+  const [chatTarget, setChatTarget] = useState<ChatTarget>({ type: 'general' });
   const [chatInitialDraft, setChatInitialDraft] = useState<string>('');
   const [profileModalUsername, setProfileModalUsername] = useState<string | null>(null);
+  const [profileModalUserOverride, setProfileModalUserOverride] = useState<PlatformUser | null>(null);
+  const [searchFocusCompany, setSearchFocusCompany] = useState<{ id: string; name?: string } | null>(null);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const [founderCardOpen, setFounderCardOpen] = useState(false);
@@ -201,11 +203,29 @@ export default function App() {
   );
 
   const handleOpenUserProfile = useCallback(
-    (username: string) => {
-      const normalized = username.replace(/^@/, '').toLowerCase();
+    (usernameOrUser: string | PlatformUser) => {
+      if (typeof usernameOrUser !== 'string') {
+        const myUsername = store.profile.username.replace(/^@/, '').toLowerCase();
+        if (
+          usernameOrUser.id === store.profile.id ||
+          usernameOrUser.username.replace(/^@/, '').toLowerCase() === myUsername
+        ) {
+          setProfileModalUsername(null);
+          setProfileModalUserOverride(null);
+          setActiveTab('profile');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        setProfileModalUserOverride(usernameOrUser);
+        setProfileModalUsername(usernameOrUser.username);
+        return;
+      }
+
+      const normalized = usernameOrUser.replace(/^@/, '').toLowerCase();
       const myUsername = store.profile.username.replace(/^@/, '').toLowerCase();
       if (normalized === myUsername) {
         setProfileModalUsername(null);
+        setProfileModalUserOverride(null);
         setActiveTab('profile');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
@@ -214,20 +234,35 @@ export default function App() {
         (u) => u.username.toLowerCase() === normalized
       );
       if (found) {
+        setProfileModalUserOverride(null);
         setProfileModalUsername(found.username);
       } else {
         notify(`Профиль @${normalized} не найден`);
       }
     },
-    [store.profile.username, store.platformUsers, notify]
+    [store.profile.id, store.profile.username, store.platformUsers, notify]
   );
 
   const handleMessageUser = useCallback((username: string, prefill?: string) => {
     const normalized = username.replace(/^@/, '').toLowerCase();
     setProfileModalUsername(null);
+    setProfileModalUserOverride(null);
     setChatTarget({ type: 'dm', username: normalized });
     setChatInitialDraft(prefill ?? '');
     setActiveTab('chats');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleOpenSupportChat = useCallback(() => {
+    setChatTarget({ type: 'support' });
+    setChatInitialDraft('');
+    setActiveTab('chats');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleOpenCompanyInSearch = useCallback((businessId: string, companyName?: string) => {
+    setSearchFocusCompany({ id: businessId, name: companyName });
+    setActiveTab('search');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -262,12 +297,18 @@ export default function App() {
 
   const activeModalUser = useMemo(() => {
     if (!profileModalUsername) return null;
-    return (
-      store.platformUsers.find(
-        (u) => u.username.toLowerCase() === profileModalUsername.toLowerCase()
-      ) ?? null
+    const fromStore = store.platformUsers.find(
+      (u) => u.username.toLowerCase() === profileModalUsername.toLowerCase()
     );
-  }, [profileModalUsername, store.platformUsers]);
+    if (fromStore) return fromStore;
+    if (
+      profileModalUserOverride &&
+      profileModalUserOverride.username.toLowerCase() === profileModalUsername.toLowerCase()
+    ) {
+      return profileModalUserOverride;
+    }
+    return null;
+  }, [profileModalUsername, profileModalUserOverride, store.platformUsers]);
 
   const visibleCases = useMemo(
     () => store.allCases.filter((c) => !c.isHidden),
@@ -374,7 +415,7 @@ export default function App() {
   }
 
   return (
-    <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#050507] text-[#F5F5F7]">
+    <div className="relative flex min-h-screen flex-col overflow-x-clip bg-[#0a0a0a] text-[#F5F5F7]">
       {globalOverlays}
 
       {/* Luxury Fullscreen VesperX PRO Activation Ceremony */}
@@ -387,57 +428,20 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Multi-layered Apple Pro Display / macOS Dark Liquid Glass Ambient Background */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
-      >
-        <div
-          className="absolute left-1/2 top-[-140px] h-[540px] w-[1120px] -translate-x-1/2 rounded-full blur-[120px]"
-          style={{
-            background:
-              'radial-gradient(ellipse at center, rgba(255,255,255,0.065) 0%, rgba(226,232,240,0.024) 44%, transparent 72%)',
-          }}
-        />
-        <div
-          className="absolute -left-40 top-[14%] h-[520px] w-[520px] rounded-full blur-[140px]"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(220,230,245,0.042) 0%, rgba(255,255,255,0.014) 48%, transparent 74%)',
-          }}
-        />
-        <div
-          className="absolute -right-32 top-[42%] h-[560px] w-[560px] rounded-full blur-[150px]"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(255,255,255,0.036) 0%, rgba(214,224,240,0.014) 50%, transparent 76%)',
-          }}
-        />
-        <div
-          className="absolute bottom-[-160px] left-[22%] h-[420px] w-[760px] rounded-full blur-[140px]"
-          style={{
-            background:
-              'radial-gradient(ellipse at center, rgba(235,240,248,0.032) 0%, transparent 70%)',
-          }}
-        />
-        <div
-          className="absolute inset-x-0 top-14 h-px opacity-60"
-          style={{
-            background:
-              'linear-gradient(90deg, transparent 8%, rgba(255,255,255,0.12) 50%, transparent 92%)',
-          }}
-        />
-      </div>
-
       <TopBar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         profile={store.profile}
         isAdmin={store.isAdmin}
         level={store.rankInfo.level}
+        activeDealsCount={activeDealsCount}
+        deals={store.deals}
+        companiesCount={store.companies.length}
         news={VESPER_NEWS}
+        readNotificationIds={store.readNewsIds}
         unreadNewsCount={unreadNewsCount}
         onMarkNewsRead={store.markAllNewsRead}
+        onOpenSupportChat={handleOpenSupportChat}
         onOpenWelcome={() => setWelcomeOpen(true)}
         onOpenFounderCard={() => setFounderCardOpen(true)}
       />
@@ -454,6 +458,8 @@ export default function App() {
             {activeTab === 'search' && (
               <SearchWorkspaceView
                 businesses={store.companies}
+                initialFocusCompany={searchFocusCompany}
+                onConsumeFocusCompany={() => setSearchFocusCompany(null)}
                 isLoading={store.dataLoading}
                 companiesError={store.companiesError}
                 isRefreshing={store.refreshingCompanies}
@@ -494,10 +500,13 @@ export default function App() {
 
             {activeTab === 'scripts' && (
               <ScriptsView
+                customScripts={store.customScripts}
                 communityScripts={store.communityScripts}
                 onSaveToMyScripts={store.addCustomScript}
+                onDeleteCustomScript={store.deleteCustomScript}
                 onPublishCommunityScript={store.publishCommunityScript}
                 onOpenUserProfile={handleOpenUserProfile}
+                onOpenSearch={() => handleSelectTab('search')}
                 onNotify={notify}
               />
             )}
@@ -526,7 +535,9 @@ export default function App() {
                 initialTarget={chatTarget}
                 initialDraft={chatInitialDraft}
                 onConsumeInitialDraft={() => setChatInitialDraft('')}
+                businesses={store.companies}
                 platformUsers={store.platformUsers}
+                groups={store.groups}
                 friendUsernames={store.friendUsernames}
                 pinnedRoomIds={store.pinnedRoomIds}
                 supportMessages={store.supportMessages}
@@ -535,9 +546,11 @@ export default function App() {
                 onAppendSupportMessage={store.appendSupportMessage}
                 onClearSupportMessages={store.clearSupportMessages}
                 onSendRoomMessage={store.sendRoomMessage}
+                onCreateGroupChat={store.createGroupChat}
                 onTogglePinRoom={store.togglePinRoom}
                 onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
                 onOpenUserProfile={handleOpenUserProfile}
+                onOpenCompanyInSearch={handleOpenCompanyInSearch}
                 onNotify={notify}
               />
             )}
