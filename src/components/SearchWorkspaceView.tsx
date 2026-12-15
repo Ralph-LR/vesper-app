@@ -3,23 +3,31 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
   Briefcase,
+  Car,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
   ExternalLink,
   Globe,
+  Hammer,
   Heart,
+  HeartPulse,
   LayoutGrid,
   MapPin,
   MessageSquare,
   Phone,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Scissors,
   Search,
+  SlidersHorizontal,
   Star,
   UserCheck,
   UserPlus,
+  UtensilsCrossed,
   X,
 } from 'lucide-react';
 import {
@@ -121,6 +129,32 @@ function getDirectPhoneDigits(business: Business): string {
   return formatPhoneDigitsForLink(business.phone);
 }
 
+function hasDirectMessengerInDb(business: Business): boolean {
+  return Boolean(getDirectTelegramUrl(business) || getDirectWhatsappUrl(business));
+}
+
+const NICHE_ICONS: Record<
+  NicheFilterId,
+  React.ComponentType<{ className?: string }>
+> = {
+  all: LayoutGrid,
+  auto: Car,
+  repair: Hammer,
+  medical: HeartPulse,
+  beauty: Scissors,
+  food: UtensilsCrossed,
+  b2b: Briefcase,
+};
+
+type OpenFilterMenu = 'niche' | 'city' | 'filters' | null;
+
+const DROPDOWN_MOTION = {
+  initial: { opacity: 0, y: 6, scale: 0.98 },
+  animate: { opacity: 1, y: 0, scale: 1 },
+  exit: { opacity: 0, y: 4, scale: 0.98 },
+  transition: { duration: 0.15, ease: [0.16, 1, 0.3, 1] as const },
+};
+
 function formatFullAddress(business: Business): string {
   const city = business.city.trim();
   const address = business.address.trim();
@@ -204,6 +238,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const [selectedCity, setSelectedCity] = useState<string>('Все города');
   const [selectedNiche, setSelectedNiche] = useState<NicheFilterId>('all');
   const [onlyNoSite, setOnlyNoSite] = useState<boolean>(true);
+  const [onlyWithMessengers, setOnlyWithMessengers] = useState<boolean>(false);
+  const [minRating45, setMinRating45] = useState<boolean>(false);
+  const [openMenu, setOpenMenu] = useState<OpenFilterMenu>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [selectedId, setSelectedId] = useState<string>('');
 
@@ -213,6 +250,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     if (match) {
       setSelectedCity('Все города');
       setSelectedNiche('all');
+      setOnlyWithMessengers(false);
+      setMinRating45(false);
       if (match.status !== 'no_site') {
         setOnlyNoSite(false);
       }
@@ -222,6 +261,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     } else if (initialFocusCompany.name) {
       setSelectedCity('Все города');
       setSelectedNiche('all');
+      setOnlyWithMessengers(false);
+      setMinRating45(false);
       setOnlyNoSite(false);
       setQuery(initialFocusCompany.name);
       setCurrentPage(1);
@@ -237,9 +278,30 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const [copiedPhone, setCopiedPhone] = useState<boolean>(false);
   const [isSpinningRefresh, setIsSpinningRefresh] = useState<boolean>(false);
 
+  const filterBarRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const detailScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (filterBarRef.current && !filterBarRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenu]);
 
   const trimmedQuery = query.trim();
   const isAtMentionQuery = trimmedQuery.startsWith('@');
@@ -249,16 +311,29 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     [platformUsers, trimmedQuery]
   );
 
-  // Base list without niche filter so dropdown displays live counts per niche
-  const baseResultsWithoutNiche = useMemo(() => {
+  // Ranked list filtered by popover toggles (used for accurate city & niche counters)
+  const baseResultsWithToggles = useMemo(() => {
     if (isAtMentionQuery) return [];
     const ranked = searchAndRankBusinesses(businesses, trimmedQuery);
     return ranked.filter((biz) => {
       if (onlyNoSite && biz.status !== 'no_site') return false;
-      if (!matchesCityFilter(biz, selectedCity)) return false;
+      if (onlyWithMessengers && !hasDirectMessengerInDb(biz)) return false;
+      if (minRating45 && biz.rating < 4.5) return false;
       return true;
     });
-  }, [businesses, trimmedQuery, isAtMentionQuery, onlyNoSite, selectedCity]);
+  }, [
+    businesses,
+    trimmedQuery,
+    isAtMentionQuery,
+    onlyNoSite,
+    onlyWithMessengers,
+    minRating45,
+  ]);
+
+  const baseResultsWithoutNiche = useMemo(
+    () => baseResultsWithToggles.filter((biz) => matchesCityFilter(biz, selectedCity)),
+    [baseResultsWithToggles, selectedCity]
+  );
 
   const nicheCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -285,7 +360,14 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   useEffect(() => {
     setCurrentPage(1);
     listScrollRef.current?.scrollTo({ top: 0 });
-  }, [trimmedQuery, selectedCity, selectedNiche, onlyNoSite]);
+  }, [
+    trimmedQuery,
+    selectedCity,
+    selectedNiche,
+    onlyNoSite,
+    onlyWithMessengers,
+    minRating45,
+  ]);
 
   const paginatedResults = useMemo(() => {
     const start = (safePage - 1) * PAGE_SIZE;
@@ -341,17 +423,37 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const activePopoverFiltersCount =
+    (onlyNoSite ? 1 : 0) + (onlyWithMessengers ? 1 : 0) + (minRating45 ? 1 : 0);
+
   const hasActiveFilters =
     Boolean(trimmedQuery) ||
     selectedCity !== 'Все города' ||
     selectedNiche !== 'all' ||
-    !onlyNoSite;
+    !onlyNoSite ||
+    onlyWithMessengers ||
+    minRating45;
 
   const handleResetFilters = () => {
     setQuery('');
     setSelectedCity('Все города');
     setSelectedNiche('all');
+    setOnlyNoSite(true);
+    setOnlyWithMessengers(false);
+    setMinRating45(false);
+    setOpenMenu(null);
+    setCurrentPage(1);
+    setSelectedId('');
+  };
+
+  const handleClearAllFilters = () => {
+    setQuery('');
+    setSelectedCity('Все города');
+    setSelectedNiche('all');
     setOnlyNoSite(false);
+    setOnlyWithMessengers(false);
+    setMinRating45(false);
+    setOpenMenu(null);
     setCurrentPage(1);
     setSelectedId('');
   };
@@ -441,25 +543,32 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     : '';
   const selectedMapUrl = selectedBusiness?.yandexMapsUrl?.trim() || null;
 
-  const listAnimationKey = `${selectedCity}-${selectedNiche}-${onlyNoSite ? 'ns' : 'all'}-${safePage}`;
+  const listAnimationKey = `${selectedCity}-${selectedNiche}-${onlyNoSite ? 'ns' : 'all'}-${onlyWithMessengers ? 'm' : 'a'}-${minRating45 ? '45' : '0'}-${safePage}`;
+  const selectedNicheOption =
+    CATALOG_NICHES.find((n) => n.id === selectedNiche) ?? CATALOG_NICHES[0];
+  const ActiveNicheIcon = NICHE_ICONS[selectedNicheOption.id];
 
   return (
     <div className="mx-auto flex w-full max-w-[1440px] flex-col px-3 pb-20 pt-3 sm:px-5 md:pb-4 lg:px-6">
-      {/* 1. SINGLE-ROW TRANSLUCENT COMPACT FILTER BAR (Linear / Raycast / Apple Dark Mode) */}
-      <section aria-label="Фильтры каталога" className="pb-3.5">
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-zinc-900/70 p-2 backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_14px_36px_rgba(0,0,0,0.42)] lg:flex-nowrap">
-          {/* 1) Search input */}
+      {/* 1. MONOLITHIC SINGLE-ROW GLASS CAPSULE FILTER BAR (Raycast / Linear) */}
+      <section aria-label="Фильтры каталога" className="relative z-30 pb-3.5">
+        <div
+          ref={filterBarRef}
+          className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-[#111113]/90 p-1.5 backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07),0_16px_42px_rgba(0,0,0,0.48)] lg:flex-nowrap"
+        >
+          {/* 1) Search input (transparent background, flex-1, ⌘K hint) */}
           <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
             <input
               ref={searchInputRef}
               type="text"
               value={query}
+              onFocus={() => setOpenMenu(null)}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Поиск по названию, сфере или @username..."
-              className="h-10 w-full rounded-xl border border-white/[0.06] bg-[#0b0b0d]/85 pl-10 pr-14 text-[13.5px] text-white placeholder:text-neutral-500 transition-all duration-200 focus:border-white/25 focus:bg-[#0e0e11] focus:outline-none"
+              placeholder="Поиск по названию, адресу или нише..."
+              className="h-9.5 w-full rounded-xl bg-transparent pl-9.5 pr-14 text-[13.5px] text-white placeholder:text-neutral-500 transition-colors focus:outline-none"
             />
-            <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
+            <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
               {query ? (
                 <button
                   type="button"
@@ -477,116 +586,301 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             </div>
           </div>
 
-          {/* 2) Niche dropdown selector «Все ниши ▾» */}
-          <div className="relative shrink-0">
-            <LayoutGrid className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-            <select
-              aria-label="Фильтр по нише"
-              value={selectedNiche}
-              onChange={(e) => setSelectedNiche(e.target.value as NicheFilterId)}
-              className="h-10 max-w-[230px] cursor-pointer appearance-none rounded-xl border border-white/[0.08] bg-[#111114] pl-9 pr-8 text-[13px] font-medium text-neutral-100 transition-all duration-200 hover:border-white/20 hover:bg-[#16161a] focus:border-white/30 focus:outline-none"
-            >
-              {CATALOG_NICHES.map((niche) => (
-                <option key={niche.id} value={niche.id} className="bg-[#121215] text-white">
-                  {niche.label} ({nicheCounts[niche.id] ?? 0})
-                </option>
-              ))}
-            </select>
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 16 16"
-              fill="none"
-              className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400"
-            >
-              <path
-                d="M4.5 6.5L8 10L11.5 6.5"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
+          <span
+            aria-hidden="true"
+            className="hidden h-5 w-px shrink-0 bg-white/10 lg:block"
+          />
 
-          {/* 3) City dropdown selector «Все города ▾» */}
+          {/* 2) Custom dark dropdown «Все ниши ▾» */}
           <div className="relative shrink-0">
-            <MapPin className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-            <select
-              aria-label="Фильтр по городу"
-              value={selectedCity}
-              onChange={(e) => setSelectedCity(e.target.value)}
-              className="h-10 cursor-pointer appearance-none rounded-xl border border-white/[0.08] bg-[#111114] pl-9 pr-8 text-[13px] font-medium text-neutral-100 transition-all duration-200 hover:border-white/20 hover:bg-[#16161a] focus:border-white/30 focus:outline-none"
-            >
-              {CATALOG_CITIES.map((city) => (
-                <option key={city} value={city} className="bg-[#121215] text-white">
-                  {city}
-                </option>
-              ))}
-            </select>
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 16 16"
-              fill="none"
-              className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400"
-            >
-              <path
-                d="M4.5 6.5L8 10L11.5 6.5"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
-
-          {/* 4) Toggle «Без сайта» + Found leads counter */}
-          <div className="flex shrink-0 items-center gap-2.5 pl-0.5">
             <button
               type="button"
-              role="switch"
-              aria-checked={onlyNoSite}
-              onClick={() => setOnlyNoSite((v) => !v)}
-              className={`inline-flex h-10 items-center gap-2.5 rounded-xl border px-3 text-[13px] font-medium whitespace-nowrap transition-all duration-200 ${
-                onlyNoSite
-                  ? 'border-white/20 bg-white/[0.09] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)]'
-                  : 'border-white/[0.08] bg-[#111114] text-neutral-400 hover:border-white/15 hover:text-neutral-200'
+              aria-haspopup="listbox"
+              aria-expanded={openMenu === 'niche'}
+              onClick={() =>
+                setOpenMenu((prev) => (prev === 'niche' ? null : 'niche'))
+              }
+              className={`inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-[13px] font-medium whitespace-nowrap transition-all duration-150 ${
+                openMenu === 'niche' || selectedNiche !== 'all'
+                  ? 'border-white/20 bg-white/[0.08] text-white'
+                  : 'border-white/[0.07] bg-white/[0.03] text-neutral-200 hover:border-white/15 hover:bg-white/[0.06] hover:text-white'
               }`}
             >
-              <span
-                aria-hidden="true"
-                className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors duration-200 ${
-                  onlyNoSite ? 'bg-white' : 'bg-white/15'
+              <ActiveNicheIcon className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
+              <span className="max-w-[165px] truncate">{selectedNicheOption.label}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform duration-150 ${
+                  openMenu === 'niche' ? 'rotate-180 text-white' : ''
                 }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 rounded-full transition-transform duration-200 ${
-                    onlyNoSite
-                      ? 'translate-x-4 bg-black'
-                      : 'translate-x-0.5 bg-neutral-400'
-                  }`}
-                />
-              </span>
-              <span>Без сайта</span>
+              />
             </button>
 
-            <div className="hidden items-center gap-2 border-l border-white/10 pl-2.5 sm:flex">
-              {!isLoading && !isAtMentionQuery && (
-                <span className="font-mono text-[12px] tabular-nums text-neutral-400 whitespace-nowrap">
-                  {pluralizeLeads(results.length)}
+            <AnimatePresence>
+              {openMenu === 'niche' && (
+                <motion.div
+                  {...DROPDOWN_MOTION}
+                  role="listbox"
+                  aria-label="Выбор ниши"
+                  className="absolute left-0 top-[calc(100%+8px)] z-50 w-72 overflow-hidden rounded-xl border border-white/10 bg-[#161618] p-1.5 shadow-2xl shadow-black/80"
+                >
+                  {CATALOG_NICHES.map((niche) => {
+                    const Icon = NICHE_ICONS[niche.id];
+                    const isSelected = selectedNiche === niche.id;
+                    const count = nicheCounts[niche.id] ?? 0;
+
+                    return (
+                      <button
+                        key={niche.id}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setSelectedNiche(niche.id);
+                          setOpenMenu(null);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${
+                          isSelected
+                            ? 'bg-white/[0.1] font-medium text-white'
+                            : 'text-neutral-300 hover:bg-white/[0.05] hover:text-white'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <Icon
+                            className={`h-4 w-4 shrink-0 ${
+                              isSelected ? 'text-white' : 'text-neutral-400'
+                            }`}
+                          />
+                          <span className="truncate">{niche.label}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          <span className="font-mono text-[11.5px] tabular-nums text-neutral-500">
+                            {count}
+                          </span>
+                          {isSelected && <Check className="h-3.5 w-3.5 text-white" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* 3) Custom dark dropdown «Все города ▾» */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={openMenu === 'city'}
+              onClick={() =>
+                setOpenMenu((prev) => (prev === 'city' ? null : 'city'))
+              }
+              className={`inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-[13px] font-medium whitespace-nowrap transition-all duration-150 ${
+                openMenu === 'city' || selectedCity !== 'Все города'
+                  ? 'border-white/20 bg-white/[0.08] text-white'
+                  : 'border-white/[0.07] bg-white/[0.03] text-neutral-200 hover:border-white/15 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
+              <span className="max-w-[140px] truncate">{selectedCity}</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform duration-150 ${
+                  openMenu === 'city' ? 'rotate-180 text-white' : ''
+                }`}
+              />
+            </button>
+
+            <AnimatePresence>
+              {openMenu === 'city' && (
+                <motion.div
+                  {...DROPDOWN_MOTION}
+                  role="listbox"
+                  aria-label="Выбор города"
+                  className="absolute left-0 top-[calc(100%+8px)] z-50 w-56 overflow-hidden rounded-xl border border-white/10 bg-[#161618] p-1.5 shadow-2xl shadow-black/80"
+                >
+                  {CATALOG_CITIES.map((city) => {
+                    const isSelected = selectedCity === city;
+                    return (
+                      <button
+                        key={city}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        onClick={() => {
+                          setSelectedCity(city);
+                          setOpenMenu(null);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${
+                          isSelected
+                            ? 'bg-white/[0.1] font-medium text-white'
+                            : 'text-neutral-300 hover:bg-white/[0.05] hover:text-white'
+                        }`}
+                      >
+                        <span className="truncate">{city}</span>
+                        {isSelected && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-white" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* 4) Custom dark popover «Фильтры ▾» with active count badge */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={openMenu === 'filters'}
+              onClick={() =>
+                setOpenMenu((prev) => (prev === 'filters' ? null : 'filters'))
+              }
+              className={`inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-[13px] font-medium whitespace-nowrap transition-all duration-150 ${
+                openMenu === 'filters' || activePopoverFiltersCount > 0
+                  ? 'border-white/20 bg-white/[0.08] text-white'
+                  : 'border-white/[0.07] bg-white/[0.03] text-neutral-200 hover:border-white/15 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
+              <span>Фильтры</span>
+              {activePopoverFiltersCount > 0 && (
+                <span className="inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-md bg-white px-1 font-mono text-[11px] font-semibold leading-none tabular-nums text-black">
+                  {activePopoverFiltersCount}
                 </span>
               )}
-              {onRefreshCompanies && (
-                <button
-                  type="button"
-                  disabled={isRefreshing}
-                  onClick={() => void onRefreshCompanies()}
-                  title="Обновить список компаний"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-[#111114] text-neutral-400 transition-all duration-200 hover:border-white/20 hover:text-white active:scale-[0.96] disabled:opacity-50"
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform duration-150 ${
+                  openMenu === 'filters' ? 'rotate-180 text-white' : ''
+                }`}
+              />
+            </button>
+
+            <AnimatePresence>
+              {openMenu === 'filters' && (
+                <motion.div
+                  {...DROPDOWN_MOTION}
+                  role="dialog"
+                  aria-label="Дополнительные фильтры"
+                  className="absolute right-0 top-[calc(100%+8px)] z-50 w-72 overflow-hidden rounded-xl border border-white/10 bg-[#161618] p-2 shadow-2xl shadow-black/80"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-                </button>
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={onlyNoSite}
+                      onClick={() => setOnlyNoSite((v) => !v)}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.05] hover:text-white"
+                    >
+                      <span>Только без сайта</span>
+                      <span
+                        className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                          onlyNoSite
+                            ? 'border-white bg-white text-black'
+                            : 'border-white/20 bg-transparent text-transparent'
+                        }`}
+                      >
+                        <Check className="h-3 w-3" strokeWidth={2.5} />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={onlyWithMessengers}
+                      onClick={() => setOnlyWithMessengers((v) => !v)}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.05] hover:text-white"
+                    >
+                      <span>Есть Telegram или WhatsApp</span>
+                      <span
+                        className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                          onlyWithMessengers
+                            ? 'border-white bg-white text-black'
+                            : 'border-white/20 bg-transparent text-transparent'
+                        }`}
+                      >
+                        <Check className="h-3 w-3" strokeWidth={2.5} />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={minRating45}
+                      onClick={() => setMinRating45((v) => !v)}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.05] hover:text-white"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>Рейтинг от 4.5</span>
+                        <Star className="h-3 w-3 fill-amber-400/90 text-amber-400/90" />
+                      </span>
+                      <span
+                        className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                          minRating45
+                            ? 'border-white bg-white text-black'
+                            : 'border-white/20 bg-transparent text-transparent'
+                        }`}
+                      >
+                        <Check className="h-3 w-3" strokeWidth={2.5} />
+                      </span>
+                    </button>
+                  </div>
+
+                  {activePopoverFiltersCount > 0 && (
+                    <div className="mt-1.5 border-t border-white/[0.08] pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOnlyNoSite(false);
+                          setOnlyWithMessengers(false);
+                          setMinRating45(false);
+                        }}
+                        className="w-full rounded-lg px-2.5 py-1.5 text-left text-[12px] font-medium text-neutral-400 transition-colors hover:bg-white/[0.05] hover:text-white"
+                      >
+                        Снять все ограничения
+                      </button>
+                    </div>
+                  )}
+                </motion.div>
               )}
-            </div>
+            </AnimatePresence>
+          </div>
+
+          {/* 5) Right: Found companies counter + Reset / Refresh controls */}
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 border-l border-white/10 pl-2.5 pr-0.5">
+            {!isLoading && !isAtMentionQuery && (
+              <span className="px-1 font-mono text-[12px] tabular-nums text-neutral-400 whitespace-nowrap">
+                {pluralizeLeads(results.length)}
+              </span>
+            )}
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                title="Сбросить фильтры"
+                aria-label="Сбросить фильтры"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-neutral-400 transition-all duration-150 hover:border-white/20 hover:text-white active:scale-[0.96]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {onRefreshCompanies && (
+              <button
+                type="button"
+                disabled={isRefreshing}
+                onClick={() => void onRefreshCompanies()}
+                title="Обновить список компаний"
+                aria-label="Обновить список компаний"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-neutral-400 transition-all duration-150 hover:border-white/20 hover:text-white active:scale-[0.96] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                />
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -751,12 +1045,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             По заданным фильтрам компании не найдены
           </p>
           <p className="mt-1.5 max-w-md text-[13px] text-neutral-400">
-            Попробуйте выбрать другой город, нишу или отключить переключатель «Без сайта».
+            Попробуйте выбрать другой город, нишу или ослабить ограничения в меню «Фильтры».
           </p>
-          {hasActiveFilters && (
+          {(hasActiveFilters || onlyNoSite) && (
             <button
               type="button"
-              onClick={handleResetFilters}
+              onClick={handleClearAllFilters}
               className="mt-5 inline-flex h-9.5 items-center rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-all duration-200 hover:bg-neutral-200 active:scale-[0.98]"
             >
               Сбросить все фильтры
@@ -950,20 +1244,20 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           nicheLabel={selectedBusiness.nicheLabel}
                           size="md"
                         />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h2 className="font-display text-[20px] font-bold leading-snug tracking-[-0.02em] text-white sm:text-[22px]">
-                              {selectedBusiness.name}
-                            </h2>
+                        <div className="min-w-0 flex-1">
+                          <h2 className="line-clamp-2 break-words font-display text-[20px] font-bold leading-snug tracking-[-0.02em] text-white sm:text-[22px]">
+                            {selectedBusiness.name}
+                          </h2>
+                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                            <p className="text-[13px] text-neutral-300">
+                              {selectedBusiness.nicheLabel}
+                            </p>
                             {selectedBusiness.status === 'no_site' && (
-                              <span className="rounded-md border border-[#5a232b] bg-[#211114] px-2 py-0.5 text-[11px] font-medium text-[#e5929b]">
+                              <span className="rounded-md border border-[#5a232b] bg-[#211114] px-2 py-0.5 text-[11px] font-medium leading-none text-[#e5929b]">
                                 Нет сайта
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 text-[13px] text-neutral-300">
-                            {selectedBusiness.nicheLabel}
-                          </p>
                           <p className="mt-1 flex items-start gap-1.5 text-[12.5px] text-neutral-400">
                             <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-500" />
                             <span>{formatFullAddress(selectedBusiness)}</span>

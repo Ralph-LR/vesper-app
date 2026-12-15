@@ -22,6 +22,7 @@ export const CATALOG_CITIES = [
   'Новосибирск',
   'Краснодар',
   'Нижний Новгород',
+  'Самара',
 ] as const;
 
 export type CatalogCityFilter = (typeof CATALOG_CITIES)[number];
@@ -57,7 +58,7 @@ export const CATALOG_NICHES: NicheFilterOption[] = [
   },
   {
     id: 'medical',
-    label: 'Медицина и стоматология',
+    label: 'Медицина и клиники',
     pattern:
       /(стоматолог|медицин|клиник|медцентр|врач|здоров|ветеринар|ветклиник|лаборатор|анализ|остеопат|психолог|реабилитац|аптек|dental|clinic|med)/i,
   },
