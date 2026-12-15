@@ -1,28 +1,24 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
   ArrowRight,
-  Briefcase,
-  Check,
   CheckCircle2,
   Loader2,
   Lock,
   Mail,
-  MapPin,
   User,
 } from 'lucide-react';
-import { isValidUsername, normalizeUsername } from '../lib/supabase';
-import {
-  DiscordLogo,
-  GitHubLogo,
-  GoogleLogo,
-  MaxLogo,
-  TelegramLogo,
-  WhatsAppLogo,
-} from './BrandIcons';
+import type { TelegramAuthUser } from '../hooks/useVesperStore';
+import { GoogleLogo, TelegramLogo } from './BrandIcons';
 import { VesperLogo } from './VesperLogo';
 import { LegalDocType, LegalModal } from './LegalModal';
+
+declare global {
+  interface Window {
+    onTelegramAuth?: (user: TelegramAuthUser) => Promise<void> | void;
+  }
+}
 
 type OAuthProviderOption = 'google' | 'github' | 'discord';
 
@@ -32,12 +28,13 @@ interface AuthViewProps {
     email: string;
     password: string;
     name: string;
-    username: string;
-    city: string;
-    specialization: string;
   }) => Promise<{ error?: string; needsEmailConfirmation?: boolean }>;
+  onSignInTelegram: (user: TelegramAuthUser) => Promise<{ error?: string }>;
   onSignInOAuth: (provider: OAuthProviderOption) => Promise<{ error?: string }>;
 }
+
+const TELEGRAM_BOT_USERNAME = 'vesperx_auth_bot';
+const TELEGRAM_WIDGET_SCRIPT_SRC = 'https://telegram.org/js/telegram-widget.js?22';
 
 const PARTICLES = [
   { left: '8%', top: '26%', size: 2, dur: '7.5s', delay: '0s' },
@@ -53,22 +50,34 @@ const PARTICLES = [
 export const AuthView: React.FC<AuthViewProps> = ({
   onSignInEmail,
   onSignUpEmail,
+  onSignInTelegram,
   onSignInOAuth,
 }) => {
   const [mode, setMode] = useState<'login' | 'register'>('register');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [username, setUsername] = useState('');
-  const [city, setCity] = useState('');
-  const [specialization, setSpecialization] = useState('');
-  const [pdnAccepted, setPdnAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<string | null>(null);
+  const [telegramLoading, setTelegramLoading] = useState(false);
+  const [telegramWidgetReady, setTelegramWidgetReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [legalDoc, setLegalDoc] = useState<LegalDocType>(null);
+
+  const telegramContainerRef = useRef<HTMLDivElement | null>(null);
+  const signInTelegramRef = useRef(onSignInTelegram);
   const oauthTimeoutRef = useRef<number | null>(null);
+
+  const isVesperDomain = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const host = window.location.hostname.toLowerCase();
+    return host === 'vesperx.ru' || host.endsWith('.vesperx.ru');
+  }, []);
+
+  useEffect(() => {
+    signInTelegramRef.current = onSignInTelegram;
+  }, [onSignInTelegram]);
 
   const clearOAuthTimer = useCallback(() => {
     if (oauthTimeoutRef.current !== null) {
@@ -117,24 +126,122 @@ export const AuthView: React.FC<AuthViewProps> = ({
     };
   }, [resetAuthLoading, clearOAuthTimer]);
 
-  const handleUsernameChange = (raw: string) => {
-    setUsername(normalizeUsername(raw));
+  // Register global window.onTelegramAuth handler for Telegram Login Widget
+  useEffect(() => {
+    window.onTelegramAuth = async function onTelegramAuth(user: TelegramAuthUser) {
+      setError(null);
+      setInfoNotice(null);
+
+      if (!user || !user.id || !user.hash || !user.auth_date) {
+        setError('Telegram не передал данные профиля. Попробуйте войти ещё раз.');
+        return;
+      }
+
+      setTelegramLoading(true);
+      try {
+        const res = await signInTelegramRef.current(user);
+        if (res.error) {
+          setError(res.error);
+        }
+      } catch {
+        setError('Не удалось выполнить вход через Telegram. Попробуйте ещё раз.');
+      } finally {
+        setTelegramLoading(false);
+      }
+    };
+
+    return () => {
+      delete window.onTelegramAuth;
+    };
+  }, []);
+
+  // Mount official Telegram Login Widget script ONLY on vesperx.ru domains
+  useEffect(() => {
+    if (!isVesperDomain) return;
+    const container = telegramContainerRef.current;
+    if (!container) return;
+
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
+    }
+    setTelegramWidgetReady(false);
+
+    const observer = new MutationObserver(() => {
+      const iframe = container.querySelector('iframe');
+      if (iframe) {
+        const markReady = () => setTelegramWidgetReady(true);
+        iframe.addEventListener('load', markReady, { once: true });
+        if (iframe.offsetHeight > 0) {
+          markReady();
+        }
+      }
+    });
+    observer.observe(container, { childList: true, subtree: true });
+
+    const script = document.createElement('script');
+    script.src = TELEGRAM_WIDGET_SCRIPT_SRC;
+    script.async = true;
+    script.setAttribute('data-telegram-login', TELEGRAM_BOT_USERNAME);
+    script.setAttribute('data-size', 'large');
+    script.setAttribute('data-radius', '8');
+    script.setAttribute('data-onauth', 'onTelegramAuth(user)');
+    script.setAttribute('data-request-access', 'write');
+    container.appendChild(script);
+
+    return () => {
+      observer.disconnect();
+      while (container.firstChild) {
+        container.removeChild(container.firstChild);
+      }
+    };
+  }, [isVesperDomain]);
+
+  const handleTelegramButtonClick = () => {
+    setError(null);
+    if (!isVesperDomain) {
+      setInfoNotice('Авторизация через Telegram доступна на основном домене vesperx.ru');
+      return;
+    }
+    setInfoNotice(
+      'Виджет входа Telegram загружается. Если кнопка не появляется, проверьте доступ к telegram.org или войдите через Google / Email.'
+    );
   };
 
-  const ensureConsent = (): boolean => {
-    if (!pdnAccepted) {
-      setError('Для входа и регистрации необходимо согласие на обработку персональных данных (152-ФЗ).');
-      return false;
+  const handleGoogleOAuth = async () => {
+    setError(null);
+    setInfoNotice(null);
+
+    clearOAuthTimer();
+    setOauthLoading('google');
+
+    // Failsafe timer: clear spinner if browser redirect is cancelled or interrupted
+    oauthTimeoutRef.current = window.setTimeout(() => {
+      oauthTimeoutRef.current = null;
+      setOauthLoading(null);
+      setSubmitting(false);
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem('vesperx_oauth_pending');
+      }
+    }, 6000);
+
+    try {
+      const res = await onSignInOAuth('google');
+      if (res.error) {
+        clearOAuthTimer();
+        setError(res.error);
+        setOauthLoading(null);
+      }
+    } catch {
+      clearOAuthTimer();
+      setError('Не удалось открыть страницу авторизации Google. Попробуйте ещё раз.');
+      setOauthLoading(null);
     }
-    return true;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setInfoNotice(null);
-
-    if (!ensureConsent()) return;
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
@@ -151,28 +258,12 @@ export const AuthView: React.FC<AuthViewProps> = ({
         setError('Укажите ваше имя.');
         return;
       }
-      const cleanUsername = normalizeUsername(username);
-      if (!isValidUsername(cleanUsername)) {
-        setError('Никнейм @username должен содержать от 3 до 24 латинских символов, цифр или _.');
-        return;
-      }
-      if (city.trim().length < 2) {
-        setError('Укажите ваш город.');
-        return;
-      }
-      if (specialization.trim().length < 2) {
-        setError('Укажите вашу специализацию (например: Веб-дизайнер и разработчик).');
-        return;
-      }
 
       setSubmitting(true);
       const res = await onSignUpEmail({
         email: trimmedEmail,
         password,
         name: name.trim(),
-        username: cleanUsername,
-        city: city.trim(),
-        specialization: specialization.trim(),
       });
       setSubmitting(false);
 
@@ -195,44 +286,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
   };
 
-  const handleOAuth = async (provider: OAuthProviderOption) => {
-    setError(null);
-    setInfoNotice(null);
-    if (!ensureConsent()) return;
-
-    clearOAuthTimer();
-    setOauthLoading(provider);
-
-    // Failsafe timer: clear spinner if browser redirect is cancelled or interrupted
-    oauthTimeoutRef.current = window.setTimeout(() => {
-      oauthTimeoutRef.current = null;
-      setOauthLoading(null);
-      setSubmitting(false);
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.removeItem('vesperx_oauth_pending');
-      }
-    }, 6000);
-
-    try {
-      const res = await onSignInOAuth(provider);
-      if (res.error) {
-        clearOAuthTimer();
-        setError(res.error);
-        setOauthLoading(null);
-      }
-    } catch {
-      clearOAuthTimer();
-      setError('Не удалось открыть страницу авторизации. Попробуйте ещё раз.');
-      setOauthLoading(null);
-    }
-  };
-
-  const handleTelegramClick = () => {
-    setError(null);
-    setInfoNotice(
-      'Вход через Telegram станет доступен сразу после запуска на основном домене vesperx.ru'
-    );
-  };
+  const isAnyAuthBusy = submitting || telegramLoading || oauthLoading !== null;
 
   return (
     <div className="relative flex min-h-screen flex-col justify-between overflow-x-clip bg-[#030305] text-[#F5F5F7]">
@@ -288,14 +342,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
-          <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium text-neutral-200">
-            Early Access
-          </span>
-          <span className="hidden whitespace-nowrap text-[12.5px] text-neutral-400 md:inline">
-            100% бесплатно на старте
-          </span>
-        </div>
+        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium text-neutral-200">
+          Early Access
+        </span>
       </header>
 
       {/* Main Two-Column Hero + Auth Split */}
@@ -326,7 +375,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
           </p>
 
           {/* Quiet Unboxed Feature Strip */}
-          <div className="mt-5 grid w-full max-w-[620px] grid-cols-1 gap-3.5 border-t border-white/[0.08] pt-4 sm:mt-7 sm:grid-cols-3 sm:gap-4 sm:pt-6">
+          <div className="mt-5 grid w-full max-w-[620px] grid-cols-1 gap-3.5 border-t border-white/[0.08] pt-4 sm:mt-7 sm:grid-cols-3 sm:gap-5 sm:pt-6">
             <div>
               <p className="font-display text-[14.5px] font-semibold text-white">
                 0 ₽ Early Access
@@ -337,22 +386,11 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </div>
             <div>
               <p className="font-display text-[14.5px] font-semibold text-white">
-                Быстрые мессенджеры
+                Прямой контакт с ЛПР
               </p>
-              <div className="mt-1.5 flex items-center gap-2.5 text-[12.5px] text-neutral-400">
-                <span className="inline-flex items-center gap-1">
-                  <TelegramLogo className="h-3.5 w-3.5 text-[#29A9EB]" />
-                  TG
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <WhatsAppLogo className="h-3.5 w-3.5 text-[#25D366]" />
-                  WA
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <MaxLogo className="h-3.5 w-3.5" />
-                  MAX
-                </span>
-              </div>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-neutral-400">
+                Переход в мессенджеры и чаты в один клик прямо из карточки компании
+              </p>
             </div>
             <div>
               <p className="font-display text-[14.5px] font-semibold text-white">
@@ -404,65 +442,62 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </button>
           </div>
 
-          {/* OAuth Quick Sign-in: Google (4-color SVG), GitHub, Telegram, Discord */}
-          <div className="mt-4 grid grid-cols-2 gap-2">
+          {/* Quick Auth Buttons: Telegram + Google (visible on both Register & Login tabs) */}
+          <div className="mt-4 space-y-2.5">
+            {/* Telegram Button / Official Widget (widget loads only on vesperx.ru) */}
+            <div className="relative flex min-h-[46px] w-full items-center justify-center overflow-hidden rounded-xl border border-white/[0.1] bg-black/55 px-3 py-1 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-colors hover:border-[#29A9EB]/40 hover:bg-white/[0.05]">
+              {(!isVesperDomain || !telegramWidgetReady) && !telegramLoading && (
+                <button
+                  type="button"
+                  disabled={isAnyAuthBusy}
+                  onClick={handleTelegramButtonClick}
+                  className="inline-flex h-9.5 w-full items-center justify-center gap-2.5 text-[13.5px] font-medium text-white transition-colors disabled:opacity-50"
+                >
+                  <TelegramLogo className="h-4.5 w-4.5 text-[#29A9EB]" />
+                  <span>Продолжить через Telegram</span>
+                </button>
+              )}
+
+              {isVesperDomain && (
+                <div
+                  ref={telegramContainerRef}
+                  className={`flex items-center justify-center transition-opacity duration-200 ${
+                    telegramWidgetReady && !telegramLoading
+                      ? 'relative z-10 min-h-[40px] opacity-100'
+                      : 'pointer-events-none absolute opacity-0'
+                  }`}
+                />
+              )}
+
+              {telegramLoading && (
+                <div className="relative z-20 inline-flex h-9.5 w-full items-center justify-center gap-2 text-[13.5px] font-medium text-neutral-200">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#29A9EB]" />
+                  <span>Входим через Telegram...</span>
+                </div>
+              )}
+            </div>
+
+            {/* Google OAuth Button (Supabase) */}
             <button
               type="button"
-              disabled={oauthLoading !== null || submitting}
-              onClick={() => handleOAuth('google')}
-              className="inline-flex h-10.5 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98] disabled:opacity-50"
+              disabled={isAnyAuthBusy}
+              onClick={handleGoogleOAuth}
+              className="inline-flex h-[46px] w-full items-center justify-center gap-2.5 rounded-xl border border-white/[0.1] bg-black/55 px-4 text-[13.5px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-all hover:border-white/[0.22] hover:bg-white/[0.06] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {oauthLoading === 'google' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <GoogleLogo className="h-4 w-4" />
+                <GoogleLogo className="h-4.5 w-4.5" />
               )}
-              <span>Google</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={oauthLoading !== null || submitting}
-              onClick={() => handleOAuth('github')}
-              className="inline-flex h-10.5 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98] disabled:opacity-50"
-            >
-              {oauthLoading === 'github' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <GitHubLogo className="h-4 w-4" />
-              )}
-              <span>GitHub</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={oauthLoading !== null || submitting}
-              onClick={handleTelegramClick}
-              className="inline-flex h-10.5 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98] disabled:opacity-50"
-            >
-              <TelegramLogo className="h-4 w-4 text-[#29A9EB]" />
-              <span>Telegram</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={oauthLoading !== null || submitting}
-              onClick={() => handleOAuth('discord')}
-              className="inline-flex h-10.5 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 text-[13px] font-medium text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all hover:border-white/[0.2] hover:bg-white/[0.1] active:scale-[0.98] disabled:opacity-50"
-            >
-              {oauthLoading === 'discord' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <DiscordLogo className="h-4 w-4 text-[#5865F2]" />
-              )}
-              <span>Discord</span>
+              <span>Продолжить через Google</span>
             </button>
           </div>
 
+          {/* Horizontal Divider */}
           <div className="my-4 flex items-center gap-3">
-            <div className="h-px flex-1 bg-white/[0.07]" />
-            <span className="text-[11.5px] text-neutral-500">или через Email</span>
-            <div className="h-px flex-1 bg-white/[0.07]" />
+            <div className="h-px flex-1 bg-white/[0.08]" />
+            <span className="text-[11.5px] font-medium text-neutral-500">или через Email</span>
+            <div className="h-px flex-1 bg-white/[0.08]" />
           </div>
 
           {infoNotice && (
@@ -479,94 +514,33 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-3">
+          <form onSubmit={handleSubmit} className="space-y-3.5">
             {mode === 'register' && (
-              <>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11.5px] font-medium text-neutral-400">
-                      Имя
-                    </label>
-                    <div className="relative">
-                      <User className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
-                      <input
-                        type="text"
-                        required
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="Иван Петров"
-                        className="w-full rounded-xl border border-white/[0.08] bg-black/55 py-2.5 pl-9 pr-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-[11.5px] font-medium text-neutral-400">
-                      @username (латиницей)
-                    </label>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[13px] text-neutral-500">
-                        @
-                      </span>
-                      <input
-                        type="text"
-                        required
-                        value={username}
-                        onChange={(e) => handleUsernameChange(e.target.value)}
-                        placeholder="ivan_web"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        className="w-full rounded-xl border border-white/[0.08] bg-black/55 py-2.5 pl-7.5 pr-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
-                      />
-                    </div>
-                  </div>
+              <div>
+                <label className="mb-1.5 block text-[12px] font-medium text-neutral-400">
+                  Имя
+                </label>
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
+                  <input
+                    type="text"
+                    required
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Как к вам обращаться"
+                    className="w-full rounded-xl border border-white/[0.08] bg-black/55 py-2.5 pl-10 pr-3.5 text-[14px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                  />
                 </div>
-
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[11.5px] font-medium text-neutral-400">
-                      Город
-                    </label>
-                    <div className="relative">
-                      <MapPin className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
-                      <input
-                        type="text"
-                        required
-                        value={city}
-                        onChange={(e) => setCity(e.target.value)}
-                        placeholder="Москва"
-                        className="w-full rounded-xl border border-white/[0.08] bg-black/55 py-2.5 pl-9 pr-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-[11.5px] font-medium text-neutral-400">
-                      Специализация
-                    </label>
-                    <div className="relative">
-                      <Briefcase className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
-                      <input
-                        type="text"
-                        required
-                        value={specialization}
-                        onChange={(e) => setSpecialization(e.target.value)}
-                        placeholder="Веб-разработчик"
-                        className="w-full rounded-xl border border-white/[0.08] bg-black/55 py-2.5 pl-9 pr-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </>
+              </div>
             )}
 
             <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-neutral-400">
+              <label className="mb-1.5 block text-[12px] font-medium text-neutral-400">
                 Email
               </label>
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
                 <input
                   type="email"
                   required
@@ -574,17 +548,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@studio.ru"
-                  className="w-full rounded-xl border border-white/[0.08] bg-black/55 py-2.5 pl-9 pr-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.08] bg-black/55 py-2.5 pl-10 pr-3.5 text-[14px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
                 />
               </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-neutral-400">
+              <label className="mb-1.5 block text-[12px] font-medium text-neutral-400">
                 Пароль
               </label>
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
                 <input
                   type="password"
                   required
@@ -593,56 +567,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Минимум 6 символов"
-                  className="w-full rounded-xl border border-white/[0.08] bg-black/55 py-2.5 pl-9 pr-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
+                  className="w-full rounded-xl border border-white/[0.08] bg-black/55 py-2.5 pl-10 pr-3.5 text-[14px] text-white placeholder:text-neutral-600 focus:border-white/25 focus:outline-none"
                 />
               </div>
             </div>
 
-            {/* 152-FZ Personal Data Consent Checkbox */}
-            <label className="flex cursor-pointer items-start gap-2.5 pt-1 text-[12px] leading-snug text-neutral-400 select-none">
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={pdnAccepted}
-                onClick={() => setPdnAccepted((v) => !v)}
-                className={`mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                  pdnAccepted
-                    ? 'border-white bg-white text-black'
-                    : 'border-white/[0.2] bg-black/50 text-transparent'
-                }`}
-              >
-                <Check className="h-3 w-3 stroke-[3]" />
-              </button>
-              <span>
-                Согласен на обработку персональных данных (152-ФЗ), принимаю{' '}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setLegalDoc('privacy');
-                  }}
-                  className="text-neutral-200 underline underline-offset-2 hover:text-white"
-                >
-                  Политику конфиденциальности
-                </button>{' '}
-                и{' '}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setLegalDoc('terms');
-                  }}
-                  className="text-neutral-200 underline underline-offset-2 hover:text-white"
-                >
-                  Соглашение
-                </button>
-              </span>
-            </label>
-
             <button
               type="submit"
-              disabled={submitting || oauthLoading !== null || !pdnAccepted}
-              className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-[13.5px] font-semibold text-black shadow-[0_6px_24px_rgba(255,255,255,0.14)] transition-all hover:bg-neutral-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={isAnyAuthBusy}
+              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-[14px] font-semibold text-black shadow-[0_6px_24px_rgba(255,255,255,0.14)] transition-all hover:bg-neutral-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {submitting ? (
                 <>
@@ -656,28 +589,64 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </>
               )}
             </button>
+
+            <p className="pt-1 text-center text-[11.5px] leading-relaxed text-neutral-500">
+              Нажимая «{mode === 'login' ? 'Войти в кабинет' : 'Создать аккаунт'}», вы принимаете{' '}
+              <button
+                type="button"
+                onClick={() => setLegalDoc('terms')}
+                className="text-neutral-300 underline decoration-white/30 underline-offset-2 transition-colors hover:text-white hover:decoration-white/70"
+              >
+                Пользовательское соглашение
+              </button>{' '}
+              и даёте согласие на{' '}
+              <button
+                type="button"
+                onClick={() => setLegalDoc('pdn')}
+                className="text-neutral-300 underline decoration-white/30 underline-offset-2 transition-colors hover:text-white hover:decoration-white/70"
+              >
+                обработку данных
+              </button>{' '}
+              согласно{' '}
+              <button
+                type="button"
+                onClick={() => setLegalDoc('privacy')}
+                className="text-neutral-300 underline decoration-white/30 underline-offset-2 transition-colors hover:text-white hover:decoration-white/70"
+              >
+                Политике конфиденциальности (152-ФЗ)
+              </button>
+            </p>
           </form>
         </motion.section>
       </main>
 
       {/* Quiet Legal Footer Strip */}
-      <footer className="relative z-10 mx-auto flex w-full max-w-[1320px] flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] px-5 py-4 text-[12px] text-neutral-500 sm:px-8">
-        <span>© 2026 VesperX · Early Access · Создано Ralph</span>
-        <div className="flex flex-wrap items-center gap-4">
-          <button
-            type="button"
-            onClick={() => setLegalDoc('privacy')}
-            className="transition-colors hover:text-neutral-200"
-          >
-            Политика конфиденциальности (152-ФЗ)
-          </button>
-          <button
-            type="button"
-            onClick={() => setLegalDoc('terms')}
-            className="transition-colors hover:text-neutral-200"
-          >
-            Пользовательское соглашение
-          </button>
+      <footer className="relative z-10 w-full border-t border-white/[0.08]">
+        <div className="mx-auto flex w-full max-w-[1320px] flex-col items-start justify-between gap-3 px-4 py-4 text-[12px] text-neutral-500 sm:flex-row sm:items-center sm:px-8">
+          <span className="whitespace-nowrap">© 2026 VesperX · Ralph</span>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <button
+              type="button"
+              onClick={() => setLegalDoc('privacy')}
+              className="whitespace-nowrap transition-colors hover:text-neutral-200"
+            >
+              Политика конфиденциальности
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalDoc('terms')}
+              className="whitespace-nowrap transition-colors hover:text-neutral-200"
+            >
+              Пользовательское соглашение
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalDoc('pdn')}
+              className="whitespace-nowrap transition-colors hover:text-neutral-200"
+            >
+              Обработка данных (152-ФЗ)
+            </button>
+          </div>
         </div>
       </footer>
 

@@ -1,9 +1,11 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { createClient } from '@supabase/supabase-js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,9 +32,288 @@ function createGeminiClient(apiKey: string) {
   });
 }
 
+interface VerifiedTelegramUser {
+  id: number;
+  first_name: string;
+  last_name?: string;
+  username?: string;
+  photo_url?: string;
+  auth_date: number;
+}
+
+const TELEGRAM_WIDGET_ALLOWED_FIELDS = [
+  'auth_date',
+  'first_name',
+  'id',
+  'last_name',
+  'photo_url',
+  'username',
+] as const;
+
+const TELEGRAM_AUTH_MAX_AGE_SECONDS = 86400; // 24 hours replay protection
+
+function sanitizeHttpsPhotoUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+function normalizeServerUsername(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '')
+    .slice(0, 24);
+}
+
+function verifyTelegramWidgetAuth(
+  body: unknown,
+  botToken: string
+): { user?: VerifiedTelegramUser; error?: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { error: 'Некорректные данные авторизации Telegram.' };
+  }
+
+  const payload = body as Record<string, unknown>;
+  const rawHash = typeof payload.hash === 'string' ? payload.hash.trim() : '';
+  if (!/^[0-9a-f]{64}$/i.test(rawHash)) {
+    return { error: 'Отсутствует или повреждена подпись Telegram.' };
+  }
+
+  const rawId = payload.id;
+  const parsedId =
+    typeof rawId === 'number'
+      ? rawId
+      : typeof rawId === 'string' && /^\d{1,20}$/.test(rawId.trim())
+        ? Number(rawId.trim())
+        : NaN;
+  if (!Number.isSafeInteger(parsedId) || parsedId <= 0) {
+    return { error: 'Некорректный идентификатор пользователя Telegram.' };
+  }
+
+  const rawAuthDate = payload.auth_date;
+  const parsedAuthDate =
+    typeof rawAuthDate === 'number'
+      ? rawAuthDate
+      : typeof rawAuthDate === 'string' && /^\d{9,12}$/.test(rawAuthDate.trim())
+        ? Number(rawAuthDate.trim())
+        : NaN;
+  if (!Number.isSafeInteger(parsedAuthDate) || parsedAuthDate <= 0) {
+    return { error: 'Некорректная метка времени Telegram.' };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSec - parsedAuthDate) > TELEGRAM_AUTH_MAX_AGE_SECONDS) {
+    return { error: 'Сессия входа Telegram устарела. Нажмите кнопку входа ещё раз.' };
+  }
+
+  // Build official Telegram data_check_string strictly from allowlisted fields
+  const checkPairs: string[] = [];
+  for (const key of TELEGRAM_WIDGET_ALLOWED_FIELDS) {
+    const val = payload[key];
+    if (val !== undefined && val !== null && val !== '') {
+      checkPairs.push(`${key}=${String(val)}`);
+    }
+  }
+  const dataCheckString = checkPairs.join('\n');
+
+  const secretKey = crypto.createHash('sha256').update(botToken).digest();
+  const computedHex = crypto
+    .createHmac('sha256', secretKey)
+    .update(dataCheckString)
+    .digest('hex');
+
+  const expectedBuf = Buffer.from(computedHex, 'hex');
+  const receivedBuf = Buffer.from(rawHash.toLowerCase(), 'hex');
+  if (
+    expectedBuf.length !== receivedBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, receivedBuf)
+  ) {
+    return { error: 'Недействительная подпись Telegram. Попробуйте войти снова.' };
+  }
+
+  const firstName =
+    typeof payload.first_name === 'string' ? payload.first_name.trim().slice(0, 128) : '';
+  const lastName =
+    typeof payload.last_name === 'string' ? payload.last_name.trim().slice(0, 128) : undefined;
+  const username =
+    typeof payload.username === 'string' ? payload.username.trim().slice(0, 64) : undefined;
+  const photoUrl = sanitizeHttpsPhotoUrl(payload.photo_url) || undefined;
+
+  return {
+    user: {
+      id: parsedId,
+      first_name: firstName || 'Пользователь',
+      last_name: lastName || undefined,
+      username: username || undefined,
+      photo_url: photoUrl,
+      auth_date: parsedAuthDate,
+    },
+  };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '8mb' }));
+
+  // 0. Telegram Login Widget Auth Endpoint (HMAC-SHA256 verified + Supabase session)
+  app.post('/api/auth/telegram', async (req, res) => {
+    const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+    const supabaseUrl = (
+      process.env.SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL ||
+      'https://fimhgsxdwphvkhusogww.supabase.co'
+    ).trim();
+
+    if (!botToken) {
+      res.status(503).json({
+        error:
+          'Серверная проверка Telegram ещё не настроена: добавьте TELEGRAM_BOT_TOKEN в переменные окружения.',
+      });
+      return;
+    }
+
+    const verification = verifyTelegramWidgetAuth(req.body, botToken);
+    if (!verification.user) {
+      res.status(401).json({
+        error: verification.error || 'Не удалось проверить подпись Telegram.',
+      });
+      return;
+    }
+
+    if (!serviceRoleKey) {
+      res.status(503).json({
+        error:
+          'Для создания сессии через Telegram добавьте SUPABASE_SERVICE_ROLE_KEY в переменные окружения сервера.',
+      });
+      return;
+    }
+
+    const tgUser = verification.user;
+    const syntheticEmail = `tg_${tgUser.id}@telegram.vesperx.ru`;
+    const displayName =
+      [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ').trim() ||
+      (tgUser.username ? `@${tgUser.username}` : 'Участник VesperX');
+    const cleanTgUsername = tgUser.username ? normalizeServerUsername(tgUser.username) : '';
+    const candidateUsername =
+      cleanTgUsername.length >= 3 ? cleanTgUsername : `tg_${tgUser.id}`;
+    const telegramUrl = cleanTgUsername ? `https://t.me/${cleanTgUsername}` : '';
+
+    try {
+      const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      });
+
+      let linkRes = await supabaseAdmin.auth.admin.generateLink({
+        type: 'magiclink',
+        email: syntheticEmail,
+      });
+
+      if (linkRes.error || !linkRes.data?.properties?.hashed_token) {
+        const createRes = await supabaseAdmin.auth.admin.createUser({
+          email: syntheticEmail,
+          email_confirm: true,
+          user_metadata: {
+            name: displayName,
+            full_name: displayName,
+            username: candidateUsername,
+            avatar_url: tgUser.photo_url || '',
+            city: 'Россия',
+            specialization: 'Специалист',
+            role: 'Специалист',
+            telegram_id: tgUser.id,
+            telegram_username: cleanTgUsername,
+            telegram_url: telegramUrl,
+          },
+        });
+
+        if (
+          createRes.error &&
+          !createRes.error.message.toLowerCase().includes('already')
+        ) {
+          res.status(500).json({
+            error: 'Не удалось создать профиль Telegram. Попробуйте позже.',
+          });
+          return;
+        }
+
+        const createdUserId = createRes.data?.user?.id;
+        if (createdUserId) {
+          const { data: taken } = await supabaseAdmin
+            .from('profiles')
+            .select('id')
+            .eq('username', candidateUsername)
+            .maybeSingle();
+
+          const uniqueUsername =
+            taken && taken.id !== createdUserId ? `tg_${tgUser.id}` : candidateUsername;
+
+          await supabaseAdmin.from('profiles').upsert(
+            {
+              id: createdUserId,
+              username: uniqueUsername,
+              name: displayName,
+              city: 'Россия',
+              specialization: 'Специалист',
+              avatar_url: tgUser.photo_url || null,
+              telegram_url: telegramUrl || null,
+              level: 1,
+            },
+            { onConflict: 'id' }
+          );
+        }
+
+        linkRes = await supabaseAdmin.auth.admin.generateLink({
+          type: 'magiclink',
+          email: syntheticEmail,
+        });
+      }
+
+      const tokenHash = linkRes.data?.properties?.hashed_token;
+      if (linkRes.error || !tokenHash) {
+        res.status(500).json({
+          error: 'Не удалось выпустить сессию входа. Попробуйте ещё раз.',
+        });
+        return;
+      }
+
+      const verifyRes = await supabaseAdmin.auth.verifyOtp({
+        token_hash: tokenHash,
+        type: 'magiclink',
+      });
+
+      if (verifyRes.data?.session) {
+        res.json({
+          session: {
+            access_token: verifyRes.data.session.access_token,
+            refresh_token: verifyRes.data.session.refresh_token,
+          },
+        });
+        return;
+      }
+
+      res.json({
+        token_hash: tokenHash,
+        type: 'magiclink',
+      });
+    } catch {
+      res.status(500).json({
+        error: 'Ошибка сервера при входе через Telegram. Попробуйте позже.',
+      });
+    }
+  });
 
   // 1. AI Deal Assistant Offer Refiner
   app.post('/api/ai/offer', async (req, res) => {

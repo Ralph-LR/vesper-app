@@ -39,6 +39,16 @@ import {
   uploadMediaOrFallback,
 } from '../lib/supabase';
 
+export interface TelegramAuthUser {
+  id: number;
+  first_name: string;
+  last_name?: string;
+  username?: string;
+  photo_url?: string;
+  auth_date: number;
+  hash: string;
+}
+
 interface LocalWorkspaceState {
   favorites: string[];
   deals: Record<string, DealRecord>;
@@ -989,21 +999,41 @@ export function useVesperStore() {
       email: string;
       password: string;
       name: string;
-      username: string;
-      city: string;
-      specialization: string;
+      username?: string;
+      city?: string;
+      specialization?: string;
     }) => {
-      const cleanUsername = normalizeUsername(params.username);
+      const explicitUsername = params.username ? normalizeUsername(params.username) : '';
+      let cleanUsername = explicitUsername;
 
-      const { data: taken } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('username', cleanUsername)
-        .maybeSingle();
+      if (explicitUsername) {
+        const { data: taken } = await supabase
+          .from('profiles')
+          .select('id')
+          .eq('username', explicitUsername)
+          .maybeSingle();
 
-      if (taken) {
-        return { error: `Никнейм @${cleanUsername} уже занят — выберите другой.` };
+        if (taken) {
+          return { error: `Никнейм @${explicitUsername} уже занят — выберите другой.` };
+        }
+      } else {
+        const emailPrefix = normalizeUsername(params.email.split('@')[0] ?? '');
+        const baseCandidate =
+          emailPrefix.length >= 3 ? emailPrefix.slice(0, 18) : `${emailPrefix || 'user'}_vx`;
+
+        const { data: taken } = await supabase
+          .from('profiles')
+          .select('id')
+          .eq('username', baseCandidate)
+          .maybeSingle();
+
+        cleanUsername = taken
+          ? `${baseCandidate.slice(0, 18)}_${Math.random().toString(36).slice(2, 6)}`
+          : baseCandidate;
       }
+
+      const resolvedCity = params.city?.trim() || 'Россия';
+      const resolvedSpecialization = params.specialization?.trim() || 'Специалист';
 
       const { data, error } = await supabase.auth.signUp({
         email: params.email,
@@ -1014,9 +1044,9 @@ export function useVesperStore() {
             name: params.name,
             full_name: params.name,
             username: cleanUsername,
-            city: params.city,
-            specialization: params.specialization,
-            role: params.specialization,
+            city: resolvedCity,
+            specialization: resolvedSpecialization,
+            role: resolvedSpecialization,
           },
         },
       });
@@ -1029,17 +1059,37 @@ export function useVesperStore() {
       }
 
       if (data.user) {
-        const profileRes = await upsertProfileResilient({
+        let profileRes = await upsertProfileResilient({
           id: data.user.id,
           username: cleanUsername,
           name: params.name,
-          city: params.city,
-          specialization: params.specialization,
+          city: resolvedCity,
+          specialization: resolvedSpecialization,
           badges: [],
           accountRole:
             params.email.trim().toLowerCase() === ADMIN_EMAIL ? 'admin' : 'member',
           level: 1,
         });
+
+        if (
+          !explicitUsername &&
+          profileRes.error &&
+          profileRes.error.includes('уже занят')
+        ) {
+          const fallbackUnique = `${cleanUsername.slice(0, 18)}_${data.user.id.slice(0, 4)}`;
+          profileRes = await upsertProfileResilient({
+            id: data.user.id,
+            username: fallbackUnique,
+            name: params.name,
+            city: resolvedCity,
+            specialization: resolvedSpecialization,
+            badges: [],
+            accountRole:
+              params.email.trim().toLowerCase() === ADMIN_EMAIL ? 'admin' : 'member',
+            level: 1,
+          });
+        }
+
         if (profileRes.error && data.session) {
           return { error: profileRes.error };
         }
@@ -1050,6 +1100,69 @@ export function useVesperStore() {
       }
       setShowLoginSplash(true);
       return {};
+    },
+    []
+  );
+
+  const signInWithTelegram = useCallback(
+    async (user: TelegramAuthUser): Promise<{ error?: string }> => {
+      try {
+        const response = await fetch('/api/auth/telegram', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(user),
+        });
+
+        const payload = (await response.json().catch(() => ({}))) as {
+          error?: string;
+          session?: { access_token?: string; refresh_token?: string };
+          token_hash?: string;
+        };
+
+        if (!response.ok) {
+          return {
+            error:
+              payload.error ||
+              'Не удалось выполнить вход через Telegram. Попробуйте ещё раз.',
+          };
+        }
+
+        if (payload.session?.access_token && payload.session?.refresh_token) {
+          const { error: sessionErr } = await supabase.auth.setSession({
+            access_token: payload.session.access_token,
+            refresh_token: payload.session.refresh_token,
+          });
+          if (sessionErr) {
+            return {
+              error: 'Не удалось сохранить сессию входа. Попробуйте ещё раз.',
+            };
+          }
+          setShowLoginSplash(true);
+          return {};
+        }
+
+        if (payload.token_hash) {
+          const { error: otpErr } = await supabase.auth.verifyOtp({
+            token_hash: payload.token_hash,
+            type: 'magiclink',
+          });
+          if (otpErr) {
+            return {
+              error: 'Не удалось подтвердить сессию Telegram. Попробуйте ещё раз.',
+            };
+          }
+          setShowLoginSplash(true);
+          return {};
+        }
+
+        return {
+          error: 'Сервер не вернул данные сессии. Попробуйте ещё раз.',
+        };
+      } catch {
+        return {
+          error: 'Не удалось связаться с сервером авторизации. Проверьте подключение и попробуйте снова.',
+        };
+      }
     },
     []
   );
@@ -2434,6 +2547,7 @@ export function useVesperStore() {
     rankInfo,
     signInWithEmail,
     signUpWithEmail,
+    signInWithTelegram,
     signInWithOAuth,
     signOut,
     refreshCloudData: () => refreshCloudData(session),

@@ -336,6 +336,7 @@ export default function App() {
       <AuthView
         onSignInEmail={store.signInWithEmail}
         onSignUpEmail={store.signUpWithEmail}
+        onSignInTelegram={store.signInWithTelegram}
         onSignInOAuth={store.signInWithOAuth}
       />
     );
