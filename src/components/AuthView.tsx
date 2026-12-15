@@ -65,7 +65,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<string | null>(null);
   const [telegramLoading, setTelegramLoading] = useState(false);
-  const [telegramWidgetLoaded, setTelegramWidgetLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [legalDoc, setLegalDoc] = useState<LegalDocType>(null);
@@ -83,8 +82,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
   const isVesperDomain = useMemo(() => {
     if (typeof window === 'undefined') return false;
-    const host = window.location.hostname.toLowerCase();
-    return host === 'vesperx.ru' || host.endsWith('.vesperx.ru');
+    return window.location.hostname.toLowerCase().includes('vesperx.ru');
   }, []);
 
   useEffect(() => {
@@ -177,7 +175,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
     };
   }, []);
 
-  // Mount official Telegram Login Widget script as an invisible overlay ONLY on vesperx.ru domains
+  // Mount official Telegram Login Widget script as an interactive transparent overlay ONLY on vesperx.ru
   useEffect(() => {
     if (!isVesperDomain) return;
     const container = telegramContainerRef.current;
@@ -186,19 +184,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
     while (container.firstChild) {
       container.removeChild(container.firstChild);
     }
-    setTelegramWidgetLoaded(false);
-
-    const observer = new MutationObserver(() => {
-      const iframe = container.querySelector('iframe');
-      if (iframe) {
-        const markReady = () => setTelegramWidgetLoaded(true);
-        iframe.addEventListener('load', markReady, { once: true });
-        if (iframe.offsetHeight > 0) {
-          markReady();
-        }
-      }
-    });
-    observer.observe(container, { childList: true, subtree: true });
 
     const script = document.createElement('script');
     script.src = TELEGRAM_WIDGET_SCRIPT_SRC;
@@ -211,7 +196,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
     container.appendChild(script);
 
     return () => {
-      observer.disconnect();
       while (container.firstChild) {
         container.removeChild(container.firstChild);
       }
@@ -219,14 +203,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
   }, [isVesperDomain]);
 
   const handleTelegramFallbackClick = () => {
+    if (isVesperDomain || isAnyAuthBusy) return;
     setError(null);
-    if (!isVesperDomain) {
-      setInfoNotice('Авторизация через Telegram доступна на основном домене vesperx.ru');
-      return;
-    }
-    setInfoNotice(
-      'Виджет входа Telegram загружается. Подождите секунду или воспользуйтесь входом через Google / Email.'
-    );
+    setInfoNotice('Авторизация через Telegram доступна на основном домене vesperx.ru');
   };
 
   const handleGoogleOAuth = async () => {
@@ -525,13 +504,29 @@ export const AuthView: React.FC<AuthViewProps> = ({
               <span>Продолжить через Google</span>
             </button>
 
-            {/* 2. Telegram Auth Button (Official Widget mounted as opacity-0 overlay on vesperx.ru) */}
-            <div className="group relative h-[44px] w-full overflow-hidden rounded-[8px] border border-[#262626] bg-[#141414] transition-all hover:border-[#3A3A3A] hover:bg-[#1C1C1E]">
-              <button
-                type="button"
-                disabled={isAnyAuthBusy}
-                onClick={handleTelegramFallbackClick}
-                className="inline-flex h-full w-full items-center justify-center gap-2.5 px-4 text-[13.5px] font-medium text-white transition-colors active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+            {/* 2. Telegram Auth Button (Official Widget iframe stretched over pointer-events-none visual button on vesperx.ru) */}
+            <div
+              role={!isVesperDomain ? 'button' : undefined}
+              tabIndex={!isVesperDomain ? 0 : undefined}
+              onClick={!isVesperDomain ? handleTelegramFallbackClick : undefined}
+              onKeyDown={
+                !isVesperDomain
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleTelegramFallbackClick();
+                      }
+                    }
+                  : undefined
+              }
+              className={`group relative h-[44px] w-full overflow-hidden rounded-[8px] border border-[#262626] bg-[#141414] transition-all hover:border-[#3A3A3A] hover:bg-[#1C1C1E] ${
+                isAnyAuthBusy ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+              }`}
+            >
+              {/* Visual dark button underneath — strictly pointer-events-none so clicks pass straight to Telegram iframe */}
+              <div
+                aria-hidden={isVesperDomain}
+                className="pointer-events-none flex h-full w-full select-none items-center justify-center gap-2.5 px-4 text-[13.5px] font-medium text-white"
               >
                 {telegramLoading ? (
                   <>
@@ -544,18 +539,15 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     <span>Продолжить через Telegram</span>
                   </>
                 )}
-              </button>
+              </div>
 
               {isVesperDomain && (
                 <div
                   ref={telegramContainerRef}
                   aria-label="Продолжить через Telegram"
-                  className={`absolute inset-0 z-10 flex items-center justify-center overflow-hidden opacity-0 ${
-                    telegramWidgetLoaded && !isAnyAuthBusy
-                      ? 'pointer-events-auto cursor-pointer'
-                      : 'pointer-events-none'
+                  className={`absolute inset-0 z-10 h-full w-full cursor-pointer overflow-hidden [&_iframe]:!absolute [&_iframe]:!inset-0 [&_iframe]:!z-10 [&_iframe]:!h-full [&_iframe]:!w-full [&_iframe]:!origin-left [&_iframe]:!scale-x-[2.5] [&_iframe]:!scale-y-[1.35] [&_iframe]:!cursor-pointer [&_iframe]:!opacity-[0.01] ${
+                    isAnyAuthBusy ? 'pointer-events-none' : 'pointer-events-auto'
                   }`}
-                  style={{ transform: 'scale(2.4, 1.3)' }}
                 />
               )}
             </div>
