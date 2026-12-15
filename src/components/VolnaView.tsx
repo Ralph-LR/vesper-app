@@ -5,7 +5,6 @@ import {
   ArrowUpRight,
   Check,
   Copy,
-  Globe,
   MapPin,
   Phone,
   Plus,
@@ -63,6 +62,48 @@ const VOLNA_OFFER_STYLES: { id: OfferAgentStyle; label: string }[] = [
   { id: 'lost_leads', label: 'Через потерю заявок' },
   { id: 'card_audit', label: 'Аудит карточки' },
 ];
+
+const CARD_DECK_VARIANTS = {
+  enter: {
+    opacity: 0,
+    scale: 0.96,
+    y: 14,
+  },
+  center: {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    x: 0,
+    rotate: 0,
+    transition: {
+      duration: 0.24,
+      ease: [0.16, 1, 0.3, 1] as const,
+    },
+  },
+  exit: (dir: 'left' | 'right') =>
+    dir === 'left'
+      ? {
+          opacity: 0,
+          x: -165,
+          rotate: -3,
+          transition: {
+            duration: 0.24,
+            ease: [0.4, 0, 0.2, 1] as const,
+          },
+        }
+      : {
+          opacity: 0,
+          x: 165,
+          rotate: 3,
+          borderColor: 'rgba(255,255,255,0.6)',
+          boxShadow:
+            '0 0 0 1px rgba(255,255,255,0.5), 0 0 46px rgba(255,255,255,0.22)',
+          transition: {
+            duration: 0.28,
+            ease: [0.16, 1, 0.3, 1] as const,
+          },
+        },
+};
 
 function formatNumberSpaced(n: number): string {
   return n.toLocaleString('ru-RU');
@@ -172,6 +213,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
   const [onlyNoSite, setOnlyNoSite] = useState(true);
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState<'left' | 'right'>('right');
+  const [dealFlashId, setDealFlashId] = useState<string | null>(null);
 
   const [offerStyle, setOfferStyle] = useState<OfferAgentStyle>('short_question');
   const [selectedCustomScriptId, setSelectedCustomScriptId] = useState<string | null>(null);
@@ -198,6 +240,8 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
   }, [businesses, deals, trimmedCity, onlyNoSite]);
 
   const current = queue[index] ?? null;
+  const nextCard1 = queue[index + 1] ?? null;
+  const nextCard2 = queue[index + 2] ?? null;
 
   useEffect(() => {
     setOfferVariant(0);
@@ -251,8 +295,10 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
       : 'Добавлено из потока «Волна».';
     onAddToDeals(current, notePayload);
     onNotify(`«${current.name}» добавлена в сделки`);
+    setDealFlashId(current.id);
     setDirection('right');
     setIndex((prev) => prev + 1);
+    window.setTimeout(() => setDealFlashId(null), 260);
   }, [current, offerStyle, offerDraft, onAddToDeals, onNotify]);
 
   useEffect(() => {
@@ -326,10 +372,10 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
   const activeDeal = current ? deals[current.id] : undefined;
 
   return (
-    <div className="flex min-h-[calc(100vh-106px)] flex-col items-center justify-center bg-[#09090b] px-3 py-3 sm:px-5">
-      <div className="flex w-full max-w-[740px] flex-col gap-3">
-        {/* Compact Filter Bar */}
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-h-[calc(100vh-106px)] flex-col items-center justify-center overflow-x-clip px-3 py-3 sm:px-5">
+      <div className="flex w-full max-w-2xl flex-col gap-3.5">
+        {/* Sleek Translucent Filter Bar matching «Поиск» */}
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-zinc-900/70 p-2 backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_14px_36px_rgba(0,0,0,0.4)]">
           <div className="relative min-w-[200px] flex-1">
             <MapPin className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
             <input
@@ -338,14 +384,14 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
               onChange={(e) => handleCityInputChange(e.target.value)}
               placeholder="Город или ниша: Москва, автосервис, Казань..."
               aria-label="Фильтр потока Волна по городу или нише"
-              className="h-9 w-full rounded-lg border border-[#27272a] bg-[#121212] pl-8.5 pr-8 text-[13px] text-white placeholder:text-neutral-500 transition-colors focus:border-neutral-500 focus:outline-none"
+              className="h-9.5 w-full rounded-xl border border-white/[0.06] bg-[#0b0b0d]/85 pl-9 pr-8 text-[13px] text-white placeholder:text-neutral-500 transition-all duration-200 focus:border-white/25 focus:outline-none"
             />
             {trimmedCity && (
               <button
                 type="button"
                 onClick={() => handleCityInputChange('')}
                 aria-label="Очистить фильтр"
-                className="absolute right-2 top-1/2 flex h-5.5 w-5.5 -translate-y-1/2 items-center justify-center rounded text-neutral-400 transition-colors hover:bg-white/10 hover:text-white"
+                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -354,22 +400,34 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
 
           <button
             type="button"
+            role="switch"
+            aria-checked={onlyNoSite}
             onClick={() => {
               setOnlyNoSite((v) => !v);
               setIndex(0);
             }}
-            aria-pressed={onlyNoSite}
-            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-medium whitespace-nowrap transition-colors ${
+            className={`inline-flex h-9.5 shrink-0 items-center gap-2.5 rounded-xl border px-3 text-[12.5px] font-medium whitespace-nowrap transition-all duration-200 ${
               onlyNoSite
-                ? 'border-white/30 bg-white text-black'
-                : 'border-[#27272a] bg-[#121212] text-neutral-400 hover:border-neutral-600 hover:text-neutral-200'
+                ? 'border-white/20 bg-white/[0.09] text-white'
+                : 'border-white/[0.08] bg-[#111114] text-neutral-400 hover:border-white/15 hover:text-neutral-200'
             }`}
           >
-            <Globe className="h-3.5 w-3.5" />
-            <span>Только без сайта</span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-4 w-7.5 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                onlyNoSite ? 'bg-white' : 'bg-white/15'
+              }`}
+            >
+              <span
+                className={`inline-block h-3 w-3 rounded-full transition-transform duration-200 ${
+                  onlyNoSite ? 'translate-x-4 bg-black' : 'translate-x-0.5 bg-neutral-400'
+                }`}
+              />
+            </span>
+            <span>Без сайта</span>
           </button>
 
-          <div className="ml-auto flex items-center gap-2 text-[12px] text-neutral-400">
+          <div className="ml-auto flex items-center gap-2 border-l border-white/10 pl-2.5 pr-1 text-[12px] text-neutral-400">
             {isLoading && businesses.length === 0 ? (
               <span>Загрузка...</span>
             ) : current ? (
@@ -384,372 +442,391 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
           </div>
         </div>
 
-        {/* Single-Screen Professional Lead Card */}
-        <AnimatePresence mode="wait" custom={direction}>
-          {isLoading && businesses.length === 0 ? (
-            <motion.div
-              key="volna-skeleton"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              aria-busy="true"
-              aria-label="Загрузка карточки компании"
-              className="w-full rounded-xl border border-[#27272a] bg-[#121212] p-5"
-            >
-              <div className="animate-pulse space-y-4">
-                <div className="flex items-start justify-between gap-4 border-b border-[#27272a] pb-4">
-                  <div className="flex items-start gap-3">
-                    <div className="h-11 w-11 shrink-0 rounded-lg bg-white/[0.06]" />
-                    <div className="space-y-2">
-                      <div className="h-5 w-52 rounded bg-white/[0.08]" />
-                      <div className="h-3.5 w-72 rounded bg-white/[0.05]" />
-                    </div>
-                  </div>
-                  <div className="space-y-1.5 text-right">
-                    <div className="ml-auto h-4 w-28 rounded bg-white/[0.07]" />
-                    <div className="ml-auto h-3.5 w-36 rounded bg-white/[0.05]" />
-                  </div>
-                </div>
-                <div className="h-8 w-full rounded-lg bg-white/[0.05]" />
-                <div className="h-28 w-full rounded-lg bg-white/[0.04]" />
-                <div className="flex gap-2">
-                  <div className="h-9 w-28 rounded-lg bg-white/[0.06]" />
-                  <div className="h-9 w-28 rounded-lg bg-white/[0.06]" />
-                  <div className="h-9 w-40 rounded-lg bg-white/[0.06]" />
-                </div>
-              </div>
-            </motion.div>
-          ) : current ? (
-            <motion.article
-              key={`${trimmedCity || 'all'}-${onlyNoSite ? 'ns' : 'any'}-${current.id}`}
-              custom={direction}
-              initial={{
-                opacity: 0,
-                x: direction === 'left' ? -24 : 24,
-              }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{
-                opacity: 0,
-                x: direction === 'left' ? -48 : 48,
-                transition: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
-              }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="w-full overflow-hidden rounded-xl border border-[#27272a] bg-[#121212]"
-            >
-              {/* CARD HEADER */}
-              <div className="border-b border-[#27272a] px-5 py-4">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                  {/* Left: 56x56 photo OR 44x44 niche icon + Company Name + City/Address/Niche */}
-                  <div className="flex min-w-0 items-start gap-3">
-                    <CompanyCompactAvatar
-                      photoUrl={current.photoUrl}
-                      photos={current.photos}
-                      name={current.name}
-                      niche={current.niche}
-                      nicheLabel={current.nicheLabel}
-                    />
-                    <div className="min-w-0">
-                      <h1 className="font-display text-[19px] font-bold leading-snug tracking-[-0.02em] text-white sm:text-[21px]">
-                        {current.name}
-                      </h1>
-                      <p className="mt-0.5 text-[12.5px] leading-snug text-neutral-400">
-                        {formatLocationLine(current)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Right: Rating & reviews on one line + Map link */}
-                  <div className="flex shrink-0 flex-row items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-1 sm:text-right">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium tabular-nums text-white whitespace-nowrap">
-                      <Star className="h-3.5 w-3.5 fill-amber-400/90 text-amber-400/90" />
-                      <span>{current.rating > 0 ? current.rating.toFixed(1) : '—'}</span>
-                      <span className="text-neutral-600">·</span>
-                      <span className="text-neutral-300">
-                        {pluralizeReviews(current.reviewCount)}
-                      </span>
-                    </span>
-
-                    <a
-                      href={current.yandexMapsUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[12px] font-medium text-neutral-400 whitespace-nowrap transition-colors hover:text-white"
-                    >
-                      <span>{formatMapSourceLinkLabel(current.sources)}</span>
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
-                </div>
-
-                {/* Two calm statuses + single-line Growth Point */}
-                <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                  {current.status === 'no_site' ? (
-                    <span className="rounded border border-[#5a232b] bg-[#211114] px-2 py-0.5 text-[11px] font-medium leading-tight text-[#e5929b]">
-                      Нет сайта
-                    </span>
-                  ) : (
-                    <span className="rounded border border-[#27272a] bg-[#18181b] px-2 py-0.5 text-[11px] font-medium leading-tight text-neutral-300">
-                      {STATUS_META[current.status].label}
-                    </span>
-                  )}
-
-                  <span className="rounded border border-[#27272a] bg-[#09090b] px-2 py-0.5 text-[11px] font-medium leading-tight text-neutral-400">
-                    {formatVerifiedDate(current.verifiedAt)}
-                  </span>
-
-                  <span
-                    aria-hidden="true"
-                    className="hidden text-neutral-700 sm:inline"
-                  >
-                    ·
-                  </span>
-
-                  <p className="min-w-0 flex-1 truncate text-[12.5px] text-neutral-300">
-                    <span className="text-neutral-500">Точка роста: </span>
-                    {buildCompactGrowthLine(current)}
-                  </p>
-                </div>
-              </div>
-
-              {/* OFFER GENERATOR BLOCK */}
-              <div className="border-b border-[#27272a] px-5 py-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  {/* 3 compact style tabs */}
-                  <div
-                    role="tablist"
-                    aria-label="Стиль сообщения"
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#27272a] bg-[#09090b] p-0.5"
-                  >
-                    {VOLNA_OFFER_STYLES.map((styleOpt) => {
-                      const isActive =
-                        !selectedCustomScriptId && offerStyle === styleOpt.id;
-                      return (
-                        <button
-                          key={styleOpt.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          onClick={() => {
-                            setSelectedCustomScriptId(null);
-                            setOfferStyle(styleOpt.id);
-                            setOfferVariant(0);
-                          }}
-                          className={`rounded-md px-2.5 py-1 text-[12px] font-medium whitespace-nowrap transition-colors ${
-                            isActive
-                              ? 'bg-[#222226] text-white'
-                              : 'text-neutral-400 hover:text-neutral-200'
-                          }`}
-                        >
-                          {styleOpt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Refresh variant + Copy buttons */}
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={handleRegenerateOffer}
-                      title="Сгенерировать другой вариант"
-                      className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-[#27272a] bg-[#09090b] px-2.5 text-[12px] font-medium text-neutral-300 whitespace-nowrap transition-colors hover:border-neutral-500 hover:text-white active:scale-[0.98]"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 transition-transform duration-300 ${
-                          isSpinningRefresh ? 'rotate-180' : ''
-                        }`}
-                      />
-                      <span className="hidden sm:inline">Другой вариант</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleCopyOffer}
-                      className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-[#27272a] bg-[#09090b] px-2.5 text-[12px] font-medium text-neutral-200 whitespace-nowrap transition-colors hover:border-neutral-500 hover:text-white active:scale-[0.98]"
-                    >
-                      {copiedOffer ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                          <span>Скопировано</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5 text-neutral-400" />
-                          <span>Копировать</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Saved «Мои скрипты» quick switcher */}
-                {customScripts.length > 0 && (
-                  <div className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                    <span className="shrink-0 text-[11.5px] text-neutral-500">
-                      Мои скрипты:
-                    </span>
-                    {customScripts.map((script) => {
-                      const isActive = selectedCustomScriptId === script.id;
-                      return (
-                        <button
-                          key={script.id}
-                          type="button"
-                          onClick={() => setSelectedCustomScriptId(script.id)}
-                          className={`max-w-[180px] shrink-0 truncate rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors ${
-                            isActive
-                              ? 'border-white/35 bg-[#222226] text-white'
-                              : 'border-[#27272a] bg-[#09090b] text-neutral-400 hover:border-neutral-500 hover:text-neutral-200'
-                          }`}
-                        >
-                          {script.title}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Editable Offer Textarea (4 lines, clean vertical rhythm) */}
-                <textarea
-                  rows={4}
-                  value={offerDraft}
-                  onChange={(e) => setOfferDraft(e.target.value)}
-                  aria-label="Текст первого сообщения"
-                  className="mt-2.5 w-full resize-none rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-[13px] leading-[1.55] text-neutral-100 transition-colors focus:border-neutral-500 focus:outline-none"
-                />
-              </div>
-
-              {/* CONTACTS BAR (Only active real contacts — no empty stubs, no MAX) */}
-              {(telegramUrl || whatsappUrl || hasPhone) && (
-                <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] px-5 py-3">
-                  {telegramUrl && (
-                    <a
-                      href={telegramUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={handleSilentCopyOffer}
-                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#27272a] bg-[#18181b] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-colors hover:border-neutral-500 hover:bg-[#222226]"
-                    >
-                      <TelegramLogo className="h-4 w-4 shrink-0 text-neutral-200" />
-                      <span>Telegram</span>
-                    </a>
-                  )}
-
-                  {whatsappUrl && (
-                    <a
-                      href={whatsappUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={handleSilentCopyOffer}
-                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#27272a] bg-[#18181b] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-colors hover:border-neutral-500 hover:bg-[#222226]"
-                    >
-                      <WhatsAppLogo className="h-4 w-4 shrink-0 text-neutral-200" />
-                      <span>WhatsApp</span>
-                    </a>
-                  )}
-
-                  {hasPhone && (
-                    <button
-                      type="button"
-                      onClick={handleCopyPhone}
-                      title="Скопировать номер телефона"
-                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 font-mono text-[12.5px] tabular-nums text-neutral-200 whitespace-nowrap transition-colors hover:border-neutral-500 hover:text-white active:scale-[0.98]"
-                    >
-                      <Phone className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                      <span>{current.phone}</span>
-                      {copiedPhone ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5 text-neutral-500" />
-                      )}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* BOTTOM FLOW ACTION BUTTONS: ← Пропустить | + В сделки */}
-              <div className="flex items-center justify-between gap-3 bg-[#0f0f11] px-5 py-3.5">
-                <button
-                  type="button"
-                  onClick={handleSkip}
-                  className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-[#27272a] bg-[#121212] px-4 text-[13.5px] font-medium text-neutral-200 whitespace-nowrap transition-colors hover:border-neutral-500 hover:bg-[#1a1a1d] hover:text-white active:scale-[0.98]"
-                >
-                  <kbd className="inline-flex h-5 items-center rounded border border-[#27272a] bg-[#09090b] px-1.5 font-mono text-[11px] text-neutral-400">
-                    <ArrowLeft className="h-3 w-3" />
-                  </kbd>
-                  <span>Пропустить</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleTakeToDeals}
-                  className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white px-5 text-[13.5px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200 active:scale-[0.98]"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{activeDeal ? 'Обновить в сделках' : 'В сделки'}</span>
-                </button>
-              </div>
-            </motion.article>
-          ) : (
-            <motion.div
-              key="volna-done"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="w-full rounded-xl border border-[#27272a] bg-[#121212] px-6 py-12 text-center"
-            >
-              <h2 className="font-display text-[18px] font-bold text-white">
-                {businesses.length === 0
-                  ? companiesError
-                    ? 'Не удалось загрузить базу компаний'
-                    : 'В базе пока нет компаний'
-                  : queue.length === 0
-                    ? 'По выбранным фильтрам компаний нет'
-                    : `Вы просмотрели все ${queue.length} компаний`}
-              </h2>
-              <p className="mt-1.5 text-[13px] text-neutral-400">
-                {businesses.length === 0
-                  ? companiesError
-                    ? `Ответ базы: ${companiesError}`
-                    : 'Обновите базу или добавьте компании.'
-                  : queue.length === 0
-                    ? 'Измените город, нишу или отключите фильтр «Только без сайта».'
-                    : 'Сбросьте фильтры или запустите поток заново.'}
-              </p>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                {businesses.length === 0 && onRefreshCompanies && (
-                  <button
-                    type="button"
-                    disabled={isRefreshing}
-                    onClick={() => void onRefreshCompanies()}
-                    className="inline-flex h-9 items-center gap-2 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-60"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-                    <span>{isRefreshing ? 'Обновляем...' : 'Обновить базу'}</span>
-                  </button>
-                )}
-                {queue.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setIndex(0)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Пройти заново</span>
-                  </button>
-                )}
-                {(trimmedCity || onlyNoSite) && businesses.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleResetFilters}
-                    className="inline-flex h-9 items-center rounded-lg border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:text-white"
-                  >
-                    Сбросить фильтры
-                  </button>
-                )}
-              </div>
-            </motion.div>
+        {/* CARD STACK DECK (Tinder / Apple Wallet depth + directional swipe animations) */}
+        <div className="relative pb-7">
+          {/* Background stacked card #2 (deepest layer) */}
+          {current && nextCard2 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-7 top-0 z-0 translate-y-6 scale-[0.92] rounded-2xl border border-white/[0.05] bg-[#0e0e11] opacity-40 shadow-[0_18px_40px_rgba(0,0,0,0.5)] transition-all duration-300"
+            />
           )}
-        </AnimatePresence>
+
+          {/* Background stacked card #1 (next upcoming lead softly peeking underneath) */}
+          {current && nextCard1 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-7 top-0 z-10 flex translate-y-3 scale-[0.96] flex-col justify-end rounded-2xl border border-white/[0.08] bg-[#121216] px-5 pb-2 opacity-70 shadow-[0_20px_50px_rgba(0,0,0,0.55)] transition-all duration-300"
+            >
+              <div className="flex items-center justify-between gap-3 text-[11px] text-neutral-500">
+                <span className="truncate">
+                  Далее: {nextCard1.name} · {nextCard1.city}
+                </span>
+                <span className="shrink-0 font-mono tabular-nums">
+                  {nextCard1.rating > 0 ? `★ ${nextCard1.rating.toFixed(1)}` : ''}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Foreground Active Lead Card */}
+          <AnimatePresence mode="popLayout" custom={direction}>
+            {isLoading && businesses.length === 0 ? (
+              <motion.div
+                key="volna-skeleton"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                aria-busy="true"
+                aria-label="Загрузка карточки компании"
+                className="relative z-20 w-full rounded-2xl border border-white/[0.08] bg-[#111113] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.6)]"
+              >
+                <div className="animate-pulse space-y-4">
+                  <div className="flex items-start justify-between gap-4 border-b border-white/[0.07] pb-4">
+                    <div className="flex items-start gap-3">
+                      <div className="h-12 w-12 shrink-0 rounded-xl bg-white/[0.06]" />
+                      <div className="space-y-2">
+                        <div className="h-5 w-52 rounded bg-white/[0.08]" />
+                        <div className="h-3.5 w-72 rounded bg-white/[0.05]" />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5 text-right">
+                      <div className="ml-auto h-4 w-28 rounded bg-white/[0.07]" />
+                      <div className="ml-auto h-3.5 w-36 rounded bg-white/[0.05]" />
+                    </div>
+                  </div>
+                  <div className="h-9 w-full rounded-xl bg-white/[0.05]" />
+                  <div className="h-28 w-full rounded-xl bg-white/[0.04]" />
+                  <div className="flex gap-2">
+                    <div className="h-9 w-28 rounded-xl bg-white/[0.06]" />
+                    <div className="h-9 w-28 rounded-xl bg-white/[0.06]" />
+                    <div className="h-9 w-40 rounded-xl bg-white/[0.06]" />
+                  </div>
+                </div>
+              </motion.div>
+            ) : current ? (
+              <motion.article
+                key={`${trimmedCity || 'all'}-${onlyNoSite ? 'ns' : 'any'}-${current.id}`}
+                custom={direction}
+                variants={CARD_DECK_VARIANTS}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                className={`relative z-20 w-full overflow-hidden rounded-2xl border bg-[#111113] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_26px_64px_rgba(0,0,0,0.68)] transition-colors ${
+                  dealFlashId === current.id
+                    ? 'border-white/55 ring-1 ring-white/40'
+                    : 'border-white/[0.1]'
+                }`}
+              >
+                {/* CARD HEADER */}
+                <div className="border-b border-white/[0.07] px-5 py-4">
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                    <div className="flex min-w-0 items-start gap-3.5">
+                      <CompanyCompactAvatar
+                        photoUrl={current.photoUrl}
+                        photos={current.photos}
+                        name={current.name}
+                        niche={current.niche}
+                        nicheLabel={current.nicheLabel}
+                        size="md"
+                      />
+                      <div className="min-w-0">
+                        <h1 className="font-display text-[19px] font-bold leading-snug tracking-[-0.02em] text-white sm:text-[21px]">
+                          {current.name}
+                        </h1>
+                        <p className="mt-0.5 text-[12.5px] leading-snug text-neutral-400">
+                          {formatLocationLine(current)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 flex-row items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-1 sm:text-right">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[13px] font-medium tabular-nums text-white whitespace-nowrap">
+                        <Star className="h-3.5 w-3.5 fill-amber-400/90 text-amber-400/90" />
+                        <span>{current.rating > 0 ? current.rating.toFixed(1) : '—'}</span>
+                        <span className="text-neutral-600">·</span>
+                        <span className="text-neutral-300">
+                          {pluralizeReviews(current.reviewCount)}
+                        </span>
+                      </span>
+
+                      <a
+                        href={current.yandexMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[12px] font-medium text-neutral-400 whitespace-nowrap transition-colors hover:text-white"
+                      >
+                        <span>{formatMapSourceLinkLabel(current.sources)}</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  </div>
+
+                  {/* Calm statuses + single-line Growth Point */}
+                  <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                    {current.status === 'no_site' ? (
+                      <span className="rounded-md border border-[#5a232b] bg-[#211114] px-2 py-0.5 text-[11px] font-medium leading-tight text-[#e5929b]">
+                        Нет сайта
+                      </span>
+                    ) : (
+                      <span className="rounded-md border border-white/[0.08] bg-[#18181d] px-2 py-0.5 text-[11px] font-medium leading-tight text-neutral-300">
+                        {STATUS_META[current.status].label}
+                      </span>
+                    )}
+
+                    <span className="text-[11.5px] text-neutral-400">
+                      {formatVerifiedDate(current.verifiedAt)}
+                    </span>
+
+                    <span aria-hidden="true" className="hidden text-neutral-700 sm:inline">
+                      ·
+                    </span>
+
+                    <p className="min-w-0 flex-1 truncate text-[12.5px] text-neutral-300">
+                      <span className="text-neutral-500">Точка роста: </span>
+                      {buildCompactGrowthLine(current)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* OFFER GENERATOR BLOCK */}
+                <div className="border-b border-white/[0.07] px-5 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div
+                      role="tablist"
+                      aria-label="Стиль сообщения"
+                      className="inline-flex items-center gap-1 rounded-xl border border-white/[0.07] bg-[#0b0b0d] p-0.5"
+                    >
+                      {VOLNA_OFFER_STYLES.map((styleOpt) => {
+                        const isActive =
+                          !selectedCustomScriptId && offerStyle === styleOpt.id;
+                        return (
+                          <button
+                            key={styleOpt.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            onClick={() => {
+                              setSelectedCustomScriptId(null);
+                              setOfferStyle(styleOpt.id);
+                              setOfferVariant(0);
+                            }}
+                            className={`rounded-lg px-2.5 py-1 text-[12px] font-medium whitespace-nowrap transition-all duration-200 ${
+                              isActive
+                                ? 'bg-[#1f1f24] text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]'
+                                : 'text-neutral-400 hover:text-neutral-200'
+                            }`}
+                          >
+                            {styleOpt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleRegenerateOffer}
+                        title="Сгенерировать другой вариант"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b0b0d] px-2.5 text-[12px] font-medium text-neutral-300 whitespace-nowrap transition-all duration-200 hover:border-white/20 hover:text-white active:scale-[0.97]"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 transition-transform duration-300 ${
+                            isSpinningRefresh ? 'rotate-180' : ''
+                          }`}
+                        />
+                        <span className="hidden sm:inline">Другой вариант</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyOffer}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b0b0d] px-2.5 text-[12px] font-medium text-neutral-200 whitespace-nowrap transition-all duration-200 hover:border-white/20 hover:text-white active:scale-[0.97]"
+                      >
+                        {copiedOffer ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            <span>Скопировано</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5 text-neutral-400" />
+                            <span>Копировать</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Saved «Мои скрипты» quick switcher */}
+                  {customScripts.length > 0 && (
+                    <div className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                      <span className="shrink-0 text-[11.5px] text-neutral-500">
+                        Мои скрипты:
+                      </span>
+                      {customScripts.map((script) => {
+                        const isActive = selectedCustomScriptId === script.id;
+                        return (
+                          <button
+                            key={script.id}
+                            type="button"
+                            onClick={() => setSelectedCustomScriptId(script.id)}
+                            className={`max-w-[180px] shrink-0 truncate rounded-lg border px-2 py-0.5 text-[11.5px] font-medium transition-colors ${
+                              isActive
+                                ? 'border-white/30 bg-[#1f1f24] text-white'
+                                : 'border-white/[0.08] bg-[#0b0b0d] text-neutral-400 hover:border-white/20 hover:text-neutral-200'
+                            }`}
+                          >
+                            {script.title}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <textarea
+                    rows={4}
+                    value={offerDraft}
+                    onChange={(e) => setOfferDraft(e.target.value)}
+                    aria-label="Текст первого сообщения"
+                    className="mt-2.5 w-full resize-none rounded-xl border border-white/[0.07] bg-[#0b0b0d] px-3.5 py-2.5 text-[13px] leading-[1.55] text-neutral-100 transition-colors focus:border-white/25 focus:outline-none"
+                  />
+                </div>
+
+                {/* CONTACTS BAR (Only active real contacts — no empty stubs, no MAX) */}
+                {(telegramUrl || whatsappUrl || hasPhone) && (
+                  <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] px-5 py-3">
+                    {telegramUrl && (
+                      <a
+                        href={telegramUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={handleSilentCopyOffer}
+                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.1] bg-[#18181d] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/25 hover:bg-[#202027]"
+                      >
+                        <TelegramLogo className="h-4 w-4 shrink-0 text-neutral-200" />
+                        <span>Telegram</span>
+                      </a>
+                    )}
+
+                    {whatsappUrl && (
+                      <a
+                        href={whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={handleSilentCopyOffer}
+                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.1] bg-[#18181d] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/25 hover:bg-[#202027]"
+                      >
+                        <WhatsAppLogo className="h-4 w-4 shrink-0 text-neutral-200" />
+                        <span>WhatsApp</span>
+                      </a>
+                    )}
+
+                    {hasPhone && (
+                      <button
+                        type="button"
+                        onClick={handleCopyPhone}
+                        title="Скопировать номер телефона"
+                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#0b0b0d] px-3.5 font-mono text-[12.5px] tabular-nums text-neutral-200 whitespace-nowrap transition-all duration-200 hover:border-white/20 hover:text-white active:scale-[0.98]"
+                      >
+                        <Phone className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                        <span>{current.phone}</span>
+                        {copiedPhone ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5 text-neutral-500" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* BOTTOM FLOW ACTION BUTTONS: ← Пропустить | + В сделки */}
+                <div className="flex items-center justify-between gap-3 bg-[#0d0d10] px-5 py-3.5">
+                  <button
+                    type="button"
+                    onClick={handleSkip}
+                    className="inline-flex h-10.5 flex-1 items-center justify-center gap-2 rounded-xl border border-white/[0.09] bg-[#151519] px-4 text-[13.5px] font-medium text-neutral-200 whitespace-nowrap transition-all duration-200 hover:border-white/25 hover:bg-[#1c1c22] hover:text-white active:scale-[0.98]"
+                  >
+                    <kbd className="inline-flex h-5 items-center rounded-md border border-white/10 bg-[#0b0b0d] px-1.5 font-mono text-[11px] text-neutral-400">
+                      <ArrowLeft className="h-3 w-3" />
+                    </kbd>
+                    <span>Пропустить</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleTakeToDeals}
+                    className="inline-flex h-10.5 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-5 text-[13.5px] font-semibold text-black whitespace-nowrap shadow-[0_8px_24px_rgba(255,255,255,0.14)] transition-all duration-200 hover:-translate-y-[1px] hover:bg-neutral-100 active:scale-[0.98]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>{activeDeal ? 'Обновить в сделках' : 'В сделки'}</span>
+                  </button>
+                </div>
+              </motion.article>
+            ) : (
+              <motion.div
+                key="volna-done"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2 }}
+                className="relative z-20 w-full rounded-2xl border border-white/[0.08] bg-[#111113] px-6 py-12 text-center shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.5)]"
+              >
+                <h2 className="font-display text-[18px] font-bold text-white">
+                  {businesses.length === 0
+                    ? companiesError
+                      ? 'Не удалось загрузить базу компаний'
+                      : 'В базе пока нет компаний'
+                    : queue.length === 0
+                      ? 'По выбранным фильтрам компаний нет'
+                      : `Вы просмотрели все ${queue.length} компаний`}
+                </h2>
+                <p className="mt-1.5 text-[13px] text-neutral-400">
+                  {businesses.length === 0
+                    ? companiesError
+                      ? `Ответ базы: ${companiesError}`
+                      : 'Обновите базу или добавьте компании.'
+                    : queue.length === 0
+                      ? 'Измените город, нишу или отключите переключатель «Без сайта».'
+                      : 'Сбросьте фильтры или запустите поток заново.'}
+                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  {businesses.length === 0 && onRefreshCompanies && (
+                    <button
+                      type="button"
+                      disabled={isRefreshing}
+                      onClick={() => void onRefreshCompanies()}
+                      className="inline-flex h-9.5 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-all duration-200 hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                      <span>{isRefreshing ? 'Обновляем...' : 'Обновить базу'}</span>
+                    </button>
+                  )}
+                  {queue.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setIndex(0)}
+                      className="inline-flex h-9.5 items-center gap-1.5 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-all duration-200 hover:bg-neutral-200 active:scale-[0.98]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Пройти заново</span>
+                    </button>
+                  )}
+                  {(trimmedCity || onlyNoSite) && businesses.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="inline-flex h-9.5 items-center rounded-xl border border-white/[0.1] bg-[#0b0b0d] px-4 text-[13px] font-medium text-neutral-200 transition-colors hover:border-white/25 hover:text-white"
+                    >
+                      Сбросить фильтры
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
       </div>
     </div>
   );

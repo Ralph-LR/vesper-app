@@ -507,6 +507,7 @@ interface CompanyCompactAvatarProps {
   name: string;
   niche?: string;
   nicheLabel?: string;
+  size?: 'sm' | 'md';
 }
 
 export const CompanyCompactAvatar: React.FC<CompanyCompactAvatarProps> = ({
@@ -515,6 +516,7 @@ export const CompanyCompactAvatar: React.FC<CompanyCompactAvatarProps> = ({
   name,
   niche,
   nicheLabel,
+  size = 'md',
 }) => {
   const candidates = useMemo(() => {
     const out: string[] = [];
@@ -538,14 +540,19 @@ export const CompanyCompactAvatar: React.FC<CompanyCompactAvatarProps> = ({
   }, [candidatesKey]);
 
   const activePhotoUrl = candidates[photoIndex] ?? '';
-  const { Icon } = useMemo(
+  const { Icon, containerClass, iconClass } = useMemo(
     () => resolveNicheIconTheme(niche, nicheLabel, name),
     [niche, nicheLabel, name]
   );
 
+  const photoBoxClass = size === 'sm' ? 'h-11 w-11 rounded-xl' : 'h-14 w-14 rounded-xl';
+  const iconBoxClass = size === 'sm' ? 'h-11 w-11 rounded-xl' : 'h-12 w-12 rounded-xl';
+
   if (activePhotoUrl) {
     return (
-      <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-[#27272a] bg-[#09090b]">
+      <div
+        className={`relative shrink-0 overflow-hidden border border-white/[0.1] bg-[#0b0b0d] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] ${photoBoxClass}`}
+      >
         {!imgLoaded && (
           <div aria-hidden="true" className="absolute inset-0 animate-pulse bg-[#18181b]" />
         )}
@@ -570,9 +577,9 @@ export const CompanyCompactAvatar: React.FC<CompanyCompactAvatarProps> = ({
   return (
     <div
       aria-hidden="true"
-      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-300"
+      className={`flex shrink-0 items-center justify-center border border-white/[0.09] bg-gradient-to-br ${containerClass} shadow-[inset_0_1px_0_0_rgba(255,255,255,0.09)] ${iconBoxClass}`}
     >
-      <Icon className="h-5 w-5" strokeWidth={1.75} />
+      <Icon className={`h-5 w-5 ${iconClass}`} strokeWidth={1.75} />
     </div>
   );
 };
