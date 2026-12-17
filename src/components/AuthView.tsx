@@ -424,7 +424,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 0 ₽ Early Access
               </p>
               <p className="mt-1 text-[12.5px] leading-relaxed text-neutral-400">
-                Поиск, «Волна», Канбан, калькулятор КП и оформление профиля открыты без замков
+                Поиск лидов, CRM-канбан, калькулятор КП и оформление профиля открыты без замков
               </p>
             </div>
             <div>
@@ -440,7 +440,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 Realtime-комьюнити
               </p>
               <p className="mt-1 text-[12.5px] leading-relaxed text-neutral-400">
-                Группы, личка с голосовыми, статьи с шаблонами и реальные кейсы участников
+                Общий чат комьюнити, документы с шаблонами и реальные кейсы участников
               </p>
             </div>
           </div>
@@ -489,7 +489,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
           {/* Symmetrical Quick Auth Buttons: 1) Google, 2) Telegram (with transparent widget overlay on vesperx.ru) */}
           <div className="mt-4 space-y-2.5">
-            {/* 1. Google OAuth Button (Supabase) */}
+            {/* 1. Google OAuth Button */}
             <button
               type="button"
               disabled={isAnyAuthBusy}

@@ -8,7 +8,6 @@ import { AuthView } from './components/AuthView';
 import { TopBar } from './components/TopBar';
 import { MobileTabBar } from './components/MobileTabBar';
 import { SearchWorkspaceView } from './components/SearchWorkspaceView';
-import { VolnaView } from './components/VolnaView';
 import { ScriptsView } from './components/ScriptsView';
 import { CasesView } from './components/CasesView';
 import { ArticlesView } from './components/ArticlesView';
@@ -261,12 +260,6 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleOpenCompanyInSearch = useCallback((businessId: string, companyName?: string) => {
-    setSearchFocusCompany({ id: businessId, name: companyName });
-    setActiveTab('search');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
   const handleProposeCollaboration = useCallback(
     (user: PlatformUser) => {
       const firstName = user.name.split(' ')[0] || user.name;
@@ -288,9 +281,9 @@ export default function App() {
   const handleRefreshCompanies = useCallback(async () => {
     const res = await store.refreshCompanies();
     if (res.error) {
-      notify(`Ошибка Supabase: ${res.error}`);
+      notify(`Ошибка загрузки: ${res.error}`);
     } else if (res.count === 0) {
-      notify('База проверена — таблица companies пока пуста');
+      notify('База проверена — компаний пока нет');
     } else {
       notify(`Загружено компаний: ${res.count}`);
     }
@@ -482,24 +475,9 @@ export default function App() {
                 onAddToDeals={handleAddToDeals}
                 onSubmitCrowdLead={store.submitCrowdLead}
                 onReportCompanyWebsite={store.reportCompanyWebsite}
-                onNotify={notify}
-              />
-            )}
-
-            {activeTab === 'volna' && (
-              <VolnaView
-                businesses={store.companies}
-                isLoading={store.dataLoading}
-                companiesError={store.companiesError}
-                isRefreshing={store.refreshingCompanies}
-                onRefreshCompanies={handleRefreshCompanies}
-                favorites={store.favorites}
-                deals={store.deals}
-                customScripts={store.customScripts}
-                communityScripts={store.communityScripts}
-                profile={store.profile}
-                onAddFavorite={store.addFavorite}
-                onAddToDeals={handleAddToDeals}
+                contactQuota={store.contactQuota}
+                onConsumeContactReveal={store.consumeContactReveal}
+                onAutoCollectFilter={store.autoCollectForFilter}
                 onNotify={notify}
               />
             )}
@@ -541,24 +519,10 @@ export default function App() {
                 initialTarget={chatTarget}
                 initialDraft={chatInitialDraft}
                 onConsumeInitialDraft={() => setChatInitialDraft('')}
-                businesses={store.companies}
                 platformUsers={store.platformUsers}
-                groups={store.groups}
-                friendUsernames={store.friendUsernames}
-                pinnedRoomIds={store.pinnedRoomIds}
-                supportMessages={store.supportMessages}
                 roomMessages={store.roomMessages}
                 profile={store.profile}
-                onAppendSupportMessage={store.appendSupportMessage}
-                onClearSupportMessages={store.clearSupportMessages}
                 onSendRoomMessage={store.sendRoomMessage}
-                onCreateGroupChat={store.createGroupChat}
-                onLeaveGroupChat={store.leaveGroupChat}
-                onDeleteGroupChat={store.deleteGroupChat}
-                onTogglePinRoom={store.togglePinRoom}
-                onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
-                onOpenUserProfile={handleOpenUserProfile}
-                onOpenCompanyInSearch={handleOpenCompanyInSearch}
                 onNotify={notify}
               />
             )}
@@ -573,7 +537,6 @@ export default function App() {
                 platformUsers={store.platformUsers}
                 favorites={store.favorites}
                 deals={store.deals}
-                customScripts={store.customScripts}
                 onToggleFavorite={store.toggleFavorite}
                 onAddBusinessToDeals={(biz) => handleAddToDeals(biz)}
                 onCreateManualDeal={store.createManualDeal}
@@ -582,14 +545,15 @@ export default function App() {
                 onUpdateDealReminder={store.updateDealReminder}
                 onCompleteDealVerified={store.completeDealVerified}
                 onRemoveDeal={store.removeDeal}
-                onAddCustomScript={store.addCustomScript}
-                onDeleteCustomScript={store.deleteCustomScript}
                 onUpdateProfile={store.updateProfile}
+                onRefreshProfiles={store.refreshProfiles}
                 onAdminUpdateUser={store.adminUpdateUser}
                 onAdminCreateCompany={store.adminCreateCompany}
                 onAdminUpdateCompany={store.adminUpdateCompany}
                 onAdminDeleteCompany={store.adminDeleteCompany}
                 onBulkInsertCompanies={store.bulkInsertCompanies}
+                siteReports={store.siteReports}
+                onModerateSiteReport={store.adminModerateSiteReport}
                 onAdminToggleCaseHidden={store.adminToggleCaseHidden}
                 onPublishCase={store.publishCase}
                 onOpenPublicCard={handleOpenPublicCard}
@@ -604,6 +568,7 @@ export default function App() {
                   platformUsers={store.platformUsers}
                   businesses={store.companies}
                   cases={store.allCases}
+                  siteReports={store.siteReports}
                   activeDealsCount={activeDealsCount}
                   defaultCity={store.profile.city}
                   onAdminUpdateUser={store.adminUpdateUser}
@@ -611,8 +576,10 @@ export default function App() {
                   onAdminUpdateCompany={store.adminUpdateCompany}
                   onAdminDeleteCompany={store.adminDeleteCompany}
                   onBulkInsertCompanies={store.bulkInsertCompanies}
+                  onModerateSiteReport={store.adminModerateSiteReport}
                   onAdminToggleCaseHidden={store.adminToggleCaseHidden}
                   onPublishCase={store.publishCase}
+                  onRefreshProfiles={store.refreshProfiles}
                   onNotify={notify}
                 />
               </section>

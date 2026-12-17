@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Flag,
   FolderCheck,
   Globe,
   Loader2,
@@ -17,6 +18,7 @@ import {
   Pencil,
   Plus,
   Radio,
+  RefreshCw,
   Search,
   Send,
   Shield,
@@ -31,6 +33,7 @@ import {
   Business,
   CaseStudy,
   PlatformUser,
+  SiteReport,
   SiteStatus,
 } from '../types';
 import { STATUS_META } from '../data/businesses';
@@ -44,6 +47,7 @@ interface AdminPanelTabProps {
   platformUsers: PlatformUser[];
   businesses: Business[];
   cases: CaseStudy[];
+  siteReports?: SiteReport[];
   activeDealsCount: number;
   defaultCity?: string;
   onAdminUpdateUser: (
@@ -82,6 +86,10 @@ interface AdminPanelTabProps {
     items: AutoFlowLeadInput[]
   ) => Promise<{ insertedCount: number; duplicateCount: number; error?: string }>;
   onAdminToggleCaseHidden: (caseId: string, hidden: boolean) => Promise<{ error?: string }>;
+  onModerateSiteReport?: (
+    reportId: string,
+    action: 'approve' | 'reject'
+  ) => Promise<{ error?: string }>;
   onPublishCase: (params: {
     clientName: string;
     city: string;
@@ -93,6 +101,7 @@ interface AdminPanelTabProps {
     liveUrl: string;
     previewFile?: File | null;
   }) => Promise<{ error?: string }>;
+  onRefreshProfiles?: () => Promise<{ count: number; error?: string }>;
   onNotify: (message: string) => void;
 }
 
@@ -131,6 +140,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   platformUsers,
   businesses,
   cases,
+  siteReports = [],
   activeDealsCount,
   defaultCity = 'Москва',
   onAdminUpdateUser,
@@ -139,14 +149,42 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   onAdminDeleteCompany,
   onBulkInsertCompanies,
   onAdminToggleCaseHidden,
+  onModerateSiteReport,
   onPublishCase,
+  onRefreshProfiles,
   onNotify,
 }) => {
-  const [subTab, setSubTab] = useState<'companies' | 'autoflow' | 'cases' | 'members'>('companies');
+  const [subTab, setSubTab] = useState<'companies' | 'autoflow' | 'reports' | 'cases' | 'members'>('companies');
+  const [busyReportId, setBusyReportId] = useState<string | null>(null);
+  const [refreshingUsers, setRefreshingUsers] = useState(false);
+
+  const pendingReportsCount = useMemo(
+    () => siteReports.filter((r) => r.status === 'pending').length,
+    [siteReports]
+  );
 
   // Members state
   const [userQuery, setUserQuery] = useState('');
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!onRefreshProfiles) return;
+    if (subTab === 'members' || subTab === 'companies') {
+      void onRefreshProfiles();
+    }
+  }, [subTab, onRefreshProfiles]);
+
+  const handleManualRefreshUsers = async () => {
+    if (!onRefreshProfiles || refreshingUsers) return;
+    setRefreshingUsers(true);
+    const res = await onRefreshProfiles();
+    setRefreshingUsers(false);
+    if (res.error) {
+      onNotify(res.error);
+    } else {
+      onNotify(`Список участников обновлён: ${res.count}`);
+    }
+  };
 
   // Companies state
   const [companyQuery, setCompanyQuery] = useState('');
@@ -331,7 +369,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     setNewMapUrl('');
     setNewLogoUrl('');
     setNewWebsiteStatus('no_site');
-    onNotify('Компания добавлена в Supabase');
+    onNotify('Компания добавлена в базу платформы');
   };
 
   const startEditCompany = (company: Business) => {
@@ -437,7 +475,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
-            <p className="text-[12px] text-neutral-400">Компаний в Supabase</p>
+            <p className="text-[12px] text-neutral-400">Компаний в базе</p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {businesses.length}
             </p>
@@ -494,7 +532,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
             </h2>
           </div>
           <p className="mt-0.5 text-[12.5px] text-neutral-400">
-            Управление базой компаний, кейсами и участниками в реальном времени через Supabase.
+            Управление базой компаний, кейсами и участниками в реальном времени.
           </p>
         </div>
 
@@ -534,6 +572,34 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
               }`}
             />
             Автопоток 24/7
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('reports')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+              subTab === 'reports'
+                ? 'bg-white text-black'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            <Flag
+              className={`h-3.5 w-3.5 ${
+                subTab === 'reports' ? 'text-amber-700' : 'text-amber-400'
+              }`}
+            />
+            Модерация репортов
+            {pendingReportsCount > 0 && (
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-bold tabular-nums ${
+                  subTab === 'reports'
+                    ? 'bg-black/15 text-black'
+                    : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                {pendingReportsCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -600,7 +666,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 Быстро добавить компанию
               </h3>
               <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                Запись сразу попадёт в таблицу <span className="font-mono text-neutral-300">companies</span> в Supabase и появится в поиске и «Волне».
+                Запись сразу попадёт в облачную базу и появится в разделе «Поиск».
               </p>
             </div>
 
@@ -1012,8 +1078,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 Добавить новый кейс
               </h3>
               <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                Кейс сразу появится в разделе «Кейсы» и сохранится в таблице{' '}
-                <span className="font-mono text-neutral-300">cases</span> в Supabase.
+                Кейс сразу появится в разделе «Кейсы» и сохранится в облаке.
               </p>
             </div>
 
@@ -1240,19 +1305,166 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         </div>
       )}
 
+      {/* SUB-TAB: МОДЕРАЦИЯ РЕПОРТОВ (public.site_reports) */}
+      {subTab === 'reports' && (
+        <div className="space-y-3.5">
+          <div className="vesper-glass flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3.5">
+            <div>
+              <h3 className="font-display text-[15px] font-semibold text-white">
+                Репорты о найденных сайтах ({siteReports.length})
+              </h3>
+              <p className="mt-0.5 text-[12px] text-neutral-400">
+                Соцсети и справочники фильтруются автоматически. При 2 независимых репортах сайт подтверждается автоматически; здесь доступны ручное подтверждение и отклонение.
+              </p>
+            </div>
+            <span className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 font-mono text-[11.5px] font-medium text-amber-300">
+              Ожидают: {pendingReportsCount}
+            </span>
+          </div>
+
+          {siteReports.length === 0 ? (
+            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13.5px] text-neutral-400">
+              Репортов о найденных сайтах пока нет.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {siteReports.map((report) => {
+                const isBusy = busyReportId === report.id;
+                const cleanUrl = report.reportedUrl.startsWith('http')
+                  ? report.reportedUrl
+                  : `https://${report.reportedUrl}`;
+                const statusBadge =
+                  report.status === 'approved'
+                    ? { label: 'Подтверждён', cls: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300' }
+                    : report.status === 'rejected'
+                      ? { label: 'Отклонён', cls: 'border-rose-400/30 bg-rose-500/15 text-rose-300' }
+                      : { label: 'Ожидает', cls: 'border-amber-400/30 bg-amber-500/15 text-amber-300' };
+
+                return (
+                  <div
+                    key={report.id}
+                    className="vesper-glass flex flex-col justify-between gap-3 rounded-2xl px-4 py-3.5 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-display text-[14.5px] font-semibold text-white">
+                          {report.companyName ?? `Компания #${report.companyId.slice(0, 8)}`}
+                        </p>
+                        {report.companyCity && (
+                          <span className="text-[12px] text-neutral-400">
+                            · {report.companyCity}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium ${statusBadge.cls}`}
+                        >
+                          {statusBadge.label}
+                        </span>
+                      </div>
+
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-neutral-400">
+                        <a
+                          href={cleanUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-mono text-sky-300 hover:underline"
+                        >
+                          <Globe className="h-3.5 w-3.5" />
+                          <span>{report.reportedUrl}</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                        {report.reporterUsername && (
+                          <>
+                            <span className="text-neutral-600">·</span>
+                            <span className="font-mono text-neutral-300">
+                              от @{report.reporterUsername}
+                            </span>
+                          </>
+                        )}
+                        <span className="text-neutral-600">·</span>
+                        <span>
+                          {new Date(report.createdAt).toLocaleDateString('ru-RU', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    </div>
+
+                    {report.status === 'pending' && onModerateSiteReport && (
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setBusyReportId(report.id);
+                            const res = await onModerateSiteReport(report.id, 'approve');
+                            setBusyReportId(null);
+                            if (res.error) onNotify(res.error);
+                            else onNotify('Сайт подтверждён, компания скрыта из «Без сайта»');
+                          }}
+                          className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-white px-3 text-[12px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" />
+                          )}
+                          <span>Подтвердить</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setBusyReportId(report.id);
+                            const res = await onModerateSiteReport(report.id, 'reject');
+                            setBusyReportId(null);
+                            if (res.error) onNotify(res.error);
+                            else onNotify('Репорт отклонён');
+                          }}
+                          className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 text-[12px] font-medium text-neutral-300 transition-colors hover:border-rose-500/35 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>Отклонить</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* SUB-TAB 3: УЧАСТНИКИ */}
       {subTab === 'members' && (
         <div className="space-y-3.5">
-          {/* Search Input */}
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
-            <input
-              type="text"
-              value={userQuery}
-              onChange={(e) => setUserQuery(e.target.value)}
-              placeholder="Поиск участника по имени или @username..."
-              className="h-11 w-full rounded-2xl border border-white/[0.1] bg-black/55 pl-10 pr-4 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-            />
+          {/* Search Input + Live Refresh */}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
+              <input
+                type="text"
+                value={userQuery}
+                onChange={(e) => setUserQuery(e.target.value)}
+                placeholder="Поиск участника по имени, @username или городу..."
+                className="h-11 w-full rounded-2xl border border-white/[0.1] bg-black/55 pl-10 pr-4 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+              />
+            </div>
+            {onRefreshProfiles && (
+              <button
+                type="button"
+                disabled={refreshingUsers}
+                onClick={() => void handleManualRefreshUsers()}
+                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-black/55 px-4 text-[13px] font-medium text-neutral-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshingUsers ? 'animate-spin' : ''}`} />
+                <span>Обновить список</span>
+              </button>
+            )}
           </div>
 
           {filteredUsers.length === 0 ? (

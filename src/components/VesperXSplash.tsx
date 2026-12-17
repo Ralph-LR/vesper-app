@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight, Briefcase, Check, Crown, Radio, Sparkles } from 'lucide-react';
+import { ArrowRight, Briefcase, Check, Compass, Crown, Sparkles } from 'lucide-react';
 import { VesperLogo } from './VesperLogo';
 import { VesperProBadge } from './VesperProBadge';
 
@@ -75,9 +75,9 @@ interface VesperXProCeremonyProps {
 
 const PRO_PRIVILEGES = [
   {
-    icon: Radio,
-    title: 'Приоритетный доступ к радару «Волна»',
-    subtitle: 'Мгновенный поток свежих компаний без задержек и ограничений',
+    icon: Compass,
+    title: 'Приоритетный доступ к поиску лидов',
+    subtitle: 'Мгновенный доступ к свежим компаниям без сайта и расширенным фильтрам',
   },
   {
     icon: Briefcase,

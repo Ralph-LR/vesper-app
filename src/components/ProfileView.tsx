@@ -10,10 +10,8 @@ import {
   Check,
   CheckCircle2,
   Code2,
-  Copy,
   Crown,
   Download,
-  FileText,
   FolderCheck,
   Heart,
   IdCard,
@@ -38,11 +36,11 @@ import {
   AutoFlowLeadInput,
   Business,
   CaseStudy,
-  CustomScript,
   DealRecord,
   DealStage,
   PlatformUser,
   ProfileTab,
+  SiteReport,
   SiteStatus,
   UserProfile,
 } from '../types';
@@ -55,7 +53,11 @@ import {
   XP_PER_VERIFIED_SITE,
 } from '../utils/vesperHelpers';
 import { STATUS_META } from '../data/businesses';
-import { isValidUsername, normalizeUsername, readFileAsDataUrl } from '../lib/supabase';
+import {
+  isValidUsername,
+  normalizeUsername,
+  uploadProfileMediaToAvatars,
+} from '../lib/supabase';
 import { CompanyLogo } from './BrandIcons';
 import {
   ProfileAnalyticsTab,
@@ -74,7 +76,6 @@ interface ProfileViewProps {
   platformUsers: PlatformUser[];
   favorites: string[];
   deals: Record<string, DealRecord>;
-  customScripts: CustomScript[];
   onToggleFavorite: (businessId: string) => void;
   onAddBusinessToDeals: (business: Business) => void;
   onCreateManualDeal: (params: {
@@ -99,9 +100,8 @@ interface ProfileViewProps {
     note?: string;
   }) => void;
   onRemoveDeal: (businessId: string) => void;
-  onAddCustomScript: (title: string, category: 'outreach' | 'objection', body: string) => void;
-  onDeleteCustomScript: (id: string) => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void | Promise<{ error?: string }>;
+  onRefreshProfiles?: () => Promise<{ count: number; error?: string }>;
   onAdminUpdateUser: (
     targetUserId: string,
     patch: {
@@ -138,6 +138,11 @@ interface ProfileViewProps {
     items: AutoFlowLeadInput[]
   ) => Promise<{ insertedCount: number; duplicateCount: number; error?: string }>;
   onAdminToggleCaseHidden: (caseId: string, hidden: boolean) => Promise<{ error?: string }>;
+  siteReports?: SiteReport[];
+  onModerateSiteReport?: (
+    reportId: string,
+    action: 'approve' | 'reject'
+  ) => Promise<{ error?: string }>;
   onPublishCase: (params: {
     clientName: string;
     city: string;
@@ -173,7 +178,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   platformUsers,
   favorites,
   deals,
-  customScripts,
   onToggleFavorite,
   onAddBusinessToDeals,
   onCreateManualDeal,
@@ -182,15 +186,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onUpdateDealReminder,
   onCompleteDealVerified,
   onRemoveDeal,
-  onAddCustomScript,
-  onDeleteCustomScript,
   onUpdateProfile,
+  onRefreshProfiles,
   onAdminUpdateUser,
   onAdminCreateCompany,
   onAdminUpdateCompany,
   onAdminDeleteCompany,
   onBulkInsertCompanies,
   onAdminToggleCaseHidden,
+  siteReports = [],
+  onModerateSiteReport,
   onPublishCase,
   onOpenPublicCard,
   onSignOut,
@@ -233,11 +238,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [pfNote, setPfNote] = useState('');
   const [pfError, setPfError] = useState<string | null>(null);
 
-  const [newScriptTitle, setNewScriptTitle] = useState('');
-  const [newScriptCategory, setNewScriptCategory] = useState<'outreach' | 'objection'>('outreach');
-  const [newScriptBody, setNewScriptBody] = useState('');
-  const [copiedScriptId, setCopiedScriptId] = useState<string | null>(null);
-
   // Settings + Live Preview state
   const [formName, setFormName] = useState(profile.name);
   const [formUsername, setFormUsername] = useState(profile.username);
@@ -248,6 +248,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [formBio, setFormBio] = useState(profile.bio ?? '');
   const [formAvatar, setFormAvatar] = useState(profile.avatarUrl);
   const [formBanner, setFormBanner] = useState(profile.bannerUrl ?? '');
+  const [uploadingMedia, setUploadingMedia] = useState<'avatar' | 'banner' | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -409,18 +410,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }, 450);
   };
 
-  const handleCreateScript = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newScriptTitle.trim() || !newScriptBody.trim()) {
-      onNotify('Заполните название и текст скрипта');
-      return;
-    }
-    onAddCustomScript(newScriptTitle, newScriptCategory, newScriptBody);
-    setNewScriptTitle('');
-    setNewScriptBody('');
-    onNotify('Скрипт сохранён');
-  };
-
   const handleUploadMediaFile = async (
     file: File | undefined,
     kind: 'avatar' | 'banner'
@@ -434,17 +423,37 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       onNotify('Файл больше 4 МБ — выберите изображение или GIF полегче');
       return;
     }
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      if (kind === 'avatar') {
-        setFormAvatar(dataUrl);
-        onNotify('Аватар загружен — нажмите «Сохранить» для применения');
+
+    setUploadingMedia(kind);
+    setSettingsError(null);
+    const res = await uploadProfileMediaToAvatars(file, profile.id, kind, MAX_MEDIA_BYTES);
+    if (res.error || !res.publicUrl) {
+      setUploadingMedia(null);
+      const msg = res.error ?? 'Не удалось загрузить файл в облако';
+      setSettingsError(msg);
+      onNotify(msg);
+      return;
+    }
+
+    const publicUrl = res.publicUrl;
+    if (kind === 'avatar') {
+      setFormAvatar(publicUrl);
+      const saveRes = await onUpdateProfile({ avatarUrl: publicUrl });
+      setUploadingMedia(null);
+      if (saveRes && saveRes.error) {
+        onNotify(saveRes.error);
       } else {
-        setFormBanner(dataUrl);
-        onNotify('Баннер загружен — нажмите «Сохранить» для применения');
+        onNotify('Аватар загружен в облако и синхронизирован');
       }
-    } catch {
-      onNotify('Не удалось прочитать файл');
+    } else {
+      setFormBanner(publicUrl);
+      const saveRes = await onUpdateProfile({ bannerUrl: publicUrl });
+      setUploadingMedia(null);
+      if (saveRes && saveRes.error) {
+        onNotify(saveRes.error);
+      } else {
+        onNotify('Баннер загружен в облако и синхронизирован');
+      }
     }
   };
 
@@ -494,7 +503,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       return;
     }
     setSavedNotice(true);
-    onNotify('Профиль сохранён в Supabase');
+    onNotify('Профиль сохранён в облаке');
     window.setTimeout(() => setSavedNotice(false), 2000);
   };
 
@@ -510,7 +519,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const tabs: { id: ProfileTab; label: string; count?: number; icon: React.ReactNode }[] = [
     { id: 'deals', label: 'Сделки', count: allDealsList.length, icon: <Briefcase className="h-3.5 w-3.5" /> },
     { id: 'favorites', label: 'Избранное', count: favoriteBusinesses.length, icon: <Heart className="h-3.5 w-3.5" /> },
-    { id: 'my_scripts', label: 'Мои скрипты', count: customScripts.length, icon: <FileText className="h-3.5 w-3.5" /> },
     { id: 'portfolio', label: 'Портфолио', count: completedPortfolio.length, icon: <FolderCheck className="h-3.5 w-3.5" /> },
     { id: 'analytics', label: 'Аналитика', icon: <BarChart3 className="h-3.5 w-3.5" /> },
     { id: 'calculator', label: 'Калькулятор КП', icon: <Calculator className="h-3.5 w-3.5" /> },
@@ -853,7 +861,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   Сделок пока нет
                 </p>
                 <p className="mt-1 text-[13.5px] text-neutral-400">
-                  Добавьте компанию из «Поиска» / «Волны» или создайте сделку вручную.
+                  Добавьте компанию из «Поиска» или создайте сделку вручную.
                 </p>
                 <button
                   type="button"
@@ -1157,7 +1165,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div>
             <div className="mb-4 flex items-center justify-between gap-3">
               <p className="text-[13.5px] text-neutral-400">
-                Сохранённые компании из «Поиска» и «Волны».
+                Сохранённые компании из «Поиска».
               </p>
               <button
                 type="button"
@@ -1247,122 +1255,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         )}
 
-        {/* 3. МОИ СКРИПТЫ */}
-        {activeTab === 'my_scripts' && (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.35fr] lg:items-start">
-            <form onSubmit={handleCreateScript} className="vesper-glass rounded-2xl p-5">
-              <h2 className="font-display text-[16px] font-semibold text-white">
-                Новый шаблон
-              </h2>
-              <div className="mt-4 space-y-3">
-                <input
-                  type="text"
-                  value={newScriptTitle}
-                  onChange={(e) => setNewScriptTitle(e.target.value)}
-                  placeholder="Название (например, Заход в стоматологии)"
-                  className="h-10 w-full rounded-xl border border-white/[0.1] bg-black/50 px-3.5 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                />
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setNewScriptCategory('outreach')}
-                    className={`flex-1 rounded-lg py-1.5 text-[12.5px] font-medium transition-colors ${
-                      newScriptCategory === 'outreach'
-                        ? 'bg-white text-black'
-                        : 'border border-white/[0.1] text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    Первое сообщение
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNewScriptCategory('objection')}
-                    className={`flex-1 rounded-lg py-1.5 text-[12.5px] font-medium transition-colors ${
-                      newScriptCategory === 'objection'
-                        ? 'bg-white text-black'
-                        : 'border border-white/[0.1] text-neutral-400 hover:text-white'
-                    }`}
-                  >
-                    Возражение
-                  </button>
-                </div>
-                <textarea
-                  rows={5}
-                  value={newScriptBody}
-                  onChange={(e) => setNewScriptBody(e.target.value)}
-                  placeholder="Текст вашего шаблона (поддерживает [Компания], [Город])..."
-                  className="w-full resize-none rounded-xl border border-white/[0.1] bg-black/50 p-3.5 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-white text-[13.5px] font-semibold text-black hover:bg-neutral-200"
-                >
-                  <Plus className="h-4 w-4" />
-                  Сохранить скрипт
-                </button>
-              </div>
-            </form>
-
-            <div className="space-y-3">
-              {customScripts.length === 0 ? (
-                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-10 text-center text-[13.5px] text-neutral-400 backdrop-blur-2xl">
-                  У вас пока нет личных скриптов. Создайте свой слева или сохраните готовый из раздела «Скрипты».
-                </div>
-              ) : (
-                customScripts.map((script) => (
-                  <div key={script.id} className="vesper-glass vesper-glass-hover rounded-2xl p-5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <span className="text-[11.5px] font-medium text-neutral-400">
-                          {script.category === 'outreach' ? 'Первое сообщение' : 'Возражение'}
-                        </span>
-                        <h3 className="mt-0.5 font-display text-[15.5px] font-semibold text-white">
-                          {script.title}
-                        </h3>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(script.body);
-                              setCopiedScriptId(script.id);
-                              onNotify('Скрипт скопирован');
-                              window.setTimeout(() => setCopiedScriptId(null), 1600);
-                            } catch {
-                              onNotify('Не удалось скопировать');
-                            }
-                          }}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 text-[12px] text-neutral-200 hover:bg-white/[0.12] hover:text-white"
-                        >
-                          {copiedScriptId === script.id ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                          Копировать
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteCustomScript(script.id)}
-                          aria-label="Удалить скрипт"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-neutral-500 hover:bg-white/[0.06] hover:text-rose-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <p className="mt-2.5 text-[13.5px] leading-relaxed text-neutral-300">
-                      {script.body}
-                    </p>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* 4. ПОРТФОЛИО */}
+        {/* 3. ПОРТФОЛИО */}
         {activeTab === 'portfolio' && (
           <div>
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -1599,16 +1492,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <div className="flex flex-wrap gap-1.5">
                       <button
                         type="button"
+                        disabled={uploadingMedia !== null}
                         onClick={() => avatarInputRef.current?.click()}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[12px] font-semibold text-black hover:bg-neutral-200"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[12px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-60"
                       >
-                        <Camera className="h-3.5 w-3.5" />
-                        Загрузить
+                        {uploadingMedia === 'avatar' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Camera className="h-3.5 w-3.5" />
+                        )}
+                        {uploadingMedia === 'avatar' ? 'Загрузка...' : 'Загрузить'}
                       </button>
                       {formAvatar && (
                         <button
                           type="button"
-                          onClick={() => setFormAvatar('')}
+                          disabled={uploadingMedia !== null}
+                          onClick={() => {
+                            setFormAvatar('');
+                            void onUpdateProfile({ avatarUrl: '' });
+                          }}
                           className="h-8 rounded-lg border border-white/[0.1] px-2 text-[11.5px] text-neutral-400 hover:text-white"
                         >
                           Сброс
@@ -1631,16 +1533,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <div className="flex flex-wrap gap-1.5">
                       <button
                         type="button"
+                        disabled={uploadingMedia !== null}
                         onClick={() => bannerInputRef.current?.click()}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[12px] font-semibold text-black hover:bg-neutral-200"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[12px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-60"
                       >
-                        <ImageIcon className="h-3.5 w-3.5" />
-                        Загрузить
+                        {uploadingMedia === 'banner' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ImageIcon className="h-3.5 w-3.5" />
+                        )}
+                        {uploadingMedia === 'banner' ? 'Загрузка...' : 'Загрузить'}
                       </button>
                       {formBanner && (
                         <button
                           type="button"
-                          onClick={() => setFormBanner('')}
+                          disabled={uploadingMedia !== null}
+                          onClick={() => {
+                            setFormBanner('');
+                            void onUpdateProfile({ bannerUrl: '' });
+                          }}
                           className="h-8 rounded-lg border border-white/[0.1] px-2 text-[11.5px] text-neutral-400 hover:text-white"
                         >
                           Сброс
@@ -1754,7 +1665,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 ) : savedNotice ? (
                   <>
                     <Check className="h-4 w-4 text-emerald-700" />
-                    <span>Сохранено в Supabase</span>
+                    <span>Сохранено в облаке</span>
                   </>
                 ) : (
                   <span>Сохранить изменения</span>
@@ -1872,6 +1783,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             platformUsers={platformUsers}
             businesses={businesses}
             cases={allCases}
+            siteReports={siteReports}
             activeDealsCount={activeDealsCount}
             defaultCity={profile.city}
             onAdminUpdateUser={onAdminUpdateUser}
@@ -1880,7 +1792,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onAdminDeleteCompany={onAdminDeleteCompany}
             onBulkInsertCompanies={onBulkInsertCompanies}
             onAdminToggleCaseHidden={onAdminToggleCaseHidden}
+            onModerateSiteReport={onModerateSiteReport}
             onPublishCase={onPublishCase}
+            onRefreshProfiles={onRefreshProfiles}
             onNotify={onNotify}
           />
         )}
@@ -1905,7 +1819,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   Новая сделка
                 </h3>
                 <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                  Добавьте клиента вручную — сделка сохранится в воронке и Supabase
+                  Добавьте клиента вручную — сделка сохранится в воронке и облаке
                 </p>
               </div>
               <button

@@ -351,7 +351,7 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
 
       onNotify(
         insertRes.insertedCount > 0
-          ? `Автопоток добавил +${insertRes.insertedCount} чистых лидов в Supabase`
+          ? `Автопоток добавил +${insertRes.insertedCount} чистых лидов в базу платформы`
           : 'Новых уникальных лидов без сайта не найдено (дубли отсеяны)'
       );
     } catch (err) {
@@ -554,7 +554,7 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
       filteredWithSiteCount: csvPreview.filteredWithSite,
     });
 
-    onNotify(`Импортировано +${res.insertedCount} чистых лидов без сайта в Supabase`);
+    onNotify(`Импортировано +${res.insertedCount} чистых лидов без сайта в базу платформы`);
     setCsvPreview(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -753,7 +753,7 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
               </h3>
             </div>
             <p className="mt-1 text-[12.5px] text-neutral-400">
-              Компании с указанным сайтом и дубли по названию/телефону отфильтровываются автоматически до записи в Supabase.
+              Компании с указанным сайтом и дубли по названию/телефону отфильтровываются автоматически до записи в облачную базу.
             </p>
           </div>
         </div>
@@ -894,12 +894,12 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
                 {importingCsv ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Загружаем в Supabase...</span>
+                    <span>Загружаем в базу...</span>
                   </>
                 ) : (
                   <>
                     <Database className="h-3.5 w-3.5" />
-                    <span>Импортировать {csvPreview.cleanLeads.length} лидов в Supabase</span>
+                    <span>Импортировать {csvPreview.cleanLeads.length} лидов в базу</span>
                   </>
                 )}
               </button>

@@ -4,7 +4,6 @@ export type OfferTone = 'short' | 'expert' | 'soft';
 
 export type ActiveTab =
   | 'search'
-  | 'volna'
   | 'scripts'
   | 'cases'
   | 'articles'
@@ -15,7 +14,6 @@ export type ActiveTab =
 export type ProfileTab =
   | 'deals'
   | 'favorites'
-  | 'my_scripts'
   | 'portfolio'
   | 'analytics'
   | 'calculator'
@@ -59,6 +57,11 @@ export interface Business {
   whatsappPhone: string;
   telegramHandle: string;
   yandexMapsUrl: string;
+  mapUrl?: string;
+  lat?: number;
+  lon?: number;
+  inWorkCount: number;
+  createdAt?: string;
   verifiedAt?: string;
   auroraColors: [string, string];
 }
@@ -84,9 +87,34 @@ export interface AutoFlowLeadInput {
   whatsapp?: string;
   address?: string;
   mapUrl?: string;
+  lat?: number;
+  lon?: number;
+  photos?: string[];
+  logoUrl?: string;
   rating?: number;
   reviewsCount?: number;
   source?: '2gis' | 'yandex' | 'osm' | 'csv';
+}
+
+export interface SiteReport {
+  id: string;
+  companyId: string;
+  companyName?: string;
+  companyCity?: string;
+  userId: string;
+  reporterUsername?: string;
+  reportedUrl: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+export interface ContactQuotaSummary {
+  baseLimit: number;
+  usedToday: number;
+  bonusAvailable: number;
+  remainingToday: number;
+  isUnlimited: boolean;
+  unlockedIds: string[];
 }
 
 export interface AutoFlowRunLog {
@@ -120,7 +148,26 @@ export interface PlatformUser {
   customBadge?: string;
   telegramUrl?: string;
   portfolioUrl?: string;
+  defaultNiche?: string;
+  language?: 'ru' | 'en';
+  monthlyGoal?: number;
   online?: boolean;
+}
+
+export type SupportTicketStatus = 'new' | 'in_progress' | 'resolved';
+export type SupportTicketCategory = 'bug' | 'idea' | 'question';
+
+export interface SupportTicket {
+  id: string;
+  userId: string;
+  userName: string;
+  userUsername: string;
+  userEmail?: string;
+  category: SupportTicketCategory;
+  subject: string;
+  message: string;
+  status: SupportTicketStatus;
+  createdAt: string;
 }
 
 export interface DealRecord {
@@ -287,4 +334,6 @@ export interface UserProfile {
   portfolioUrl: string;
   bio?: string;
   monthlyGoal?: number;
+  defaultNiche?: string;
+  language?: 'ru' | 'en';
 }

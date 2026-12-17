@@ -5,6 +5,68 @@ export const XP_PER_VERIFIED_SITE = 300;
 export const XP_PER_CROWD_LEAD = 50;
 export const XP_PER_SITE_REPORT = 10;
 
+export const BASE_DAILY_CONTACT_LIMIT = 15;
+export const BONUS_REVEALS_LEAD = 5;
+export const BONUS_REVEALS_SITE_REPORT = 3;
+
+export function getLocalDateKey(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatLeadFreshness(
+  createdAt?: string,
+  verifiedAt?: string
+): { label: string; isFresh: boolean } {
+  const raw = createdAt || verifiedAt;
+  if (!raw) {
+    return { label: 'Свежий лид · в базе VesperX', isFresh: false };
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    return { label: 'Свежий лид · в базе VesperX', isFresh: false };
+  }
+
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const targetStart = new Date(
+    parsed.getFullYear(),
+    parsed.getMonth(),
+    parsed.getDate()
+  ).getTime();
+  const diffDays = Math.max(0, Math.round((todayStart - targetStart) / 86400000));
+
+  if (diffDays === 0) {
+    return { label: 'Свежий лид · добавлен сегодня', isFresh: true };
+  }
+  if (diffDays === 1) {
+    return { label: 'Свежий лид · добавлен вчера', isFresh: true };
+  }
+  if (diffDays <= 7) {
+    return { label: `Свежий лид · ${diffDays} дн. назад`, isFresh: true };
+  }
+  const formatted = parsed.toLocaleDateString('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+  });
+  return { label: `Добавлен ${formatted}`, isFresh: false };
+}
+
+export function maskPhoneDisplay(phone?: string): string {
+  const raw = (phone ?? '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 6) return '•••-••-••';
+  const last2 = digits.slice(-2);
+  if (digits.length >= 10) {
+    const code = digits.slice(-10, -7);
+    return `+7 (${code}) •••-••-${last2}`;
+  }
+  return `${raw.slice(0, 4)} •••-••-${last2}`;
+}
+
 /**
  * Fixed 10-rank progression ladder from «Стажёр» to «Агентство».
  * Each verified unique delivered project awards +300 XP;

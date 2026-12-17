@@ -35,6 +35,7 @@ import {
 import {
   Business,
   CommunityScript,
+  ContactQuotaSummary,
   CrowdLeadInput,
   CustomScript,
   DealRecord,
@@ -50,7 +51,6 @@ import { fillScriptTemplate } from '../data/offers';
 import {
   CATALOG_CITIES,
   CATALOG_NICHES,
-  formatVerifiedDate,
   generateUniqueOffer,
   matchesCityFilter,
   matchesNicheFilter,
@@ -65,11 +65,42 @@ import {
 } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
 import {
+  buildCompanyMapUrl,
   formatPhoneDigitsForLink,
   isDirectTelegramUsername,
 } from '../lib/supabase';
+import {
+  BONUS_REVEALS_LEAD,
+  BONUS_REVEALS_SITE_REPORT,
+  formatLeadFreshness,
+  maskPhoneDisplay,
+} from '../utils/vesperHelpers';
 
-const PAGE_SIZE = 30;
+const PAGE_SIZE = 20;
+
+function buildCompactPageTokens(
+  currentPage: number,
+  totalPages: number
+): (number | 'ellipsis-left' | 'ellipsis-right')[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const tokens: (number | 'ellipsis-left' | 'ellipsis-right')[] = [1];
+  let start = Math.max(2, currentPage - 1);
+  let end = Math.min(totalPages - 1, currentPage + 1);
+  if (currentPage <= 3) {
+    start = 2;
+    end = 4;
+  } else if (currentPage >= totalPages - 2) {
+    start = totalPages - 3;
+    end = totalPages - 1;
+  }
+  if (start > 2) tokens.push('ellipsis-left');
+  for (let p = start; p <= end; p += 1) tokens.push(p);
+  if (end < totalPages - 1) tokens.push('ellipsis-right');
+  tokens.push(totalPages);
+  return tokens;
+}
 
 interface SearchWorkspaceViewProps {
   businesses: Business[];
@@ -86,6 +117,9 @@ interface SearchWorkspaceViewProps {
   customScripts: CustomScript[];
   communityScripts: CommunityScript[];
   profile: UserProfile;
+  contactQuota?: ContactQuotaSummary;
+  onConsumeContactReveal?: (companyId: string) => { allowed: boolean; error?: string };
+  onAutoCollectFilter?: (city: string, niche: string) => Promise<{ addedCount: number }>;
   onToggleFavorite: (businessId: string) => void;
   onToggleFriend: (username: string) => void;
   onOpenUserProfile: (username: string) => void;
@@ -93,11 +127,19 @@ interface SearchWorkspaceViewProps {
   onAddToDeals: (business: Business, note?: string) => void;
   onSubmitCrowdLead?: (
     params: CrowdLeadInput
-  ) => Promise<{ company?: Business; xpAwarded?: number; error?: string }>;
+  ) => Promise<{ company?: Business; bonusReveals?: number; xpAwarded?: number; error?: string }>;
   onReportCompanyWebsite?: (
     companyId: string,
     websiteUrl: string
-  ) => Promise<{ xpAwarded?: number; normalizedUrl?: string; error?: string }>;
+  ) => Promise<{
+    autoApproved?: boolean;
+    pendingApproval?: boolean;
+    bonusReveals?: number;
+    xpAwarded?: number;
+    normalizedUrl?: string;
+    cleanDomain?: string;
+    error?: string;
+  }>;
   onNotify: (message: string) => void;
 }
 
@@ -243,6 +285,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   deals,
   customScripts,
   profile,
+  contactQuota,
+  onConsumeContactReveal,
+  onAutoCollectFilter,
   onToggleFavorite,
   onToggleFriend,
   onOpenUserProfile,
@@ -322,12 +367,14 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const [leadSubmitting, setLeadSubmitting] = useState<boolean>(false);
   const [leadFormError, setLeadFormError] = useState<string | null>(null);
 
-  // Crowd-Radar: Report Website (+10 XP) inline bar state
+  // Crowd-Radar: Report Website inline bar state
   const [reportSiteOpen, setReportSiteOpen] = useState<boolean>(false);
   const [reportSiteUrl, setReportSiteUrl] = useState<string>('');
   const [reportSiteSubmitting, setReportSiteSubmitting] = useState<boolean>(false);
   const [reportSiteError, setReportSiteError] = useState<string | null>(null);
+  const [autoFetchingSparse, setAutoFetchingSparse] = useState<boolean>(false);
 
+  const autoFetchedPairsRef = useRef<Set<string>>(new Set());
   const filterBarRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
@@ -428,7 +475,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
   useEffect(() => {
     setCurrentPage(1);
-    listScrollRef.current?.scrollTo({ top: 0 });
+    listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [
     trimmedQuery,
     selectedCity,
@@ -440,6 +487,44 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     onlyWithMobilePhone,
     minRating,
     minReviews50,
+  ]);
+
+  // Task 6: Background auto-fetch when specific city + niche yields fewer than 5 results
+  useEffect(() => {
+    if (!onAutoCollectFilter) return;
+    if (isLoading || isAtMentionQuery || trimmedQuery) return;
+    if (selectedCity === 'Все города' || selectedNiche === 'all') return;
+    if (results.length >= 5) return;
+
+    const pairKey = `${selectedCity}::${selectedNiche}`;
+    if (autoFetchedPairsRef.current.has(pairKey)) return;
+    autoFetchedPairsRef.current.add(pairKey);
+
+    let cancelled = false;
+    setAutoFetchingSparse(true);
+    void onAutoCollectFilter(selectedCity, selectedNiche)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.addedCount > 0) {
+          onNotify(`Подобрали ещё ${res.addedCount} свежих компаний без сайта (${selectedCity})`);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAutoFetchingSparse(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isAtMentionQuery,
+    isLoading,
+    onAutoCollectFilter,
+    onNotify,
+    results.length,
+    selectedCity,
+    selectedNiche,
+    trimmedQuery,
   ]);
 
   const paginatedResults = useMemo(() => {
@@ -514,7 +599,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     if (res.company) {
       setSelectedId(res.company.id);
     }
-    onNotify(`Лид добавлен в базу VesperX! Начислено +${res.xpAwarded ?? 50} XP`);
+    onNotify(
+      `Лид добавлен в базу VesperX! Начислено +${res.bonusReveals ?? BONUS_REVEALS_LEAD} бонусных открытий контактов`
+    );
   };
 
   const handleSubmitReportSite = async (e: React.FormEvent) => {
@@ -533,11 +620,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
     setReportSiteOpen(false);
     setReportSiteUrl('');
-    onNotify(
-      res.xpAwarded && res.xpAwarded > 0
-        ? `Сайт подтверждён и скрыт из «Без сайта». Начислено +${res.xpAwarded} XP`
-        : 'Сайт компании обновлён в базе Supabase'
-    );
+    if (res.autoApproved) {
+      onNotify(
+        `Сайт ${res.cleanDomain} подтверждён! Начислено +${res.bonusReveals ?? BONUS_REVEALS_SITE_REPORT} открытий контактов`
+      );
+    } else {
+      onNotify(
+        `Репорт по домену ${res.cleanDomain ?? ''} принят — +${BONUS_REVEALS_SITE_REPORT} открытий начислятся после подтверждения`
+      );
+    }
   };
 
   useEffect(() => {
@@ -673,8 +764,23 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     });
   };
 
+  const ensureContactUnlocked = (): boolean => {
+    if (!selectedBusiness) return false;
+    if (!onConsumeContactReveal) return true;
+    const res = onConsumeContactReveal(selectedBusiness.id);
+    if (!res.allowed) {
+      onNotify(
+        res.error ??
+          'Дневной лимит открытий исчерпан. Добавьте компанию или сообщите о сайте.'
+      );
+      return false;
+    }
+    return true;
+  };
+
   const handleCopyPhone = async () => {
     if (!selectedBusiness?.phone) return;
+    if (!ensureContactUnlocked()) return;
     try {
       await navigator.clipboard.writeText(selectedBusiness.phone);
       setCopiedPhone(true);
@@ -717,7 +823,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const selectedPhoneDigits = selectedBusiness
     ? getDirectPhoneDigits(selectedBusiness)
     : '';
-  const selectedMapUrl = selectedBusiness?.yandexMapsUrl?.trim() || null;
+  const selectedMapUrl = selectedBusiness ? buildCompanyMapUrl(selectedBusiness) : null;
+  const isContactUnlocked = Boolean(
+    !contactQuota ||
+      contactQuota.isUnlimited ||
+      (selectedBusiness && contactQuota.unlockedIds.includes(selectedBusiness.id))
+  );
+  const selectedFreshness = selectedBusiness
+    ? formatLeadFreshness(selectedBusiness.createdAt, selectedBusiness.verifiedAt)
+    : null;
 
   const listAnimationKey = `${selectedCity}-${selectedNiche}-${onlyNoSite ? 'ns' : 'a'}-${onlyBrokenSite ? 'br' : 'a'}-${onlyWithTelegram ? 'tg' : 'a'}-${onlyWithWhatsapp ? 'wa' : 'a'}-${onlyWithMobilePhone ? 'mob' : 'a'}-${minRating}-${minReviews50 ? '50' : '0'}-${safePage}`;
   const selectedNicheOption =
@@ -1194,12 +1308,20 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 <Plus className="h-3.5 w-3.5" />
                 <span>Добавить лид</span>
                 <span className="rounded-md bg-black/10 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-black">
-                  +50 XP
+                  +{BONUS_REVEALS_LEAD} откр.
                 </span>
               </button>
             )}
           </div>
         </div>
+        {autoFetchingSparse && (
+          <div className="mt-2 inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#111113]/85 px-3 py-1.5 text-[12px] text-neutral-300 backdrop-blur-md">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+            <span>
+              Подгружаем свежие компании без сайта для «{selectedNicheOption.label}» ({selectedCity})...
+            </span>
+          </div>
+        )}
       </section>
 
       {/* Matched Platform Users Strip (when searching @username or member name) */}
@@ -1507,36 +1629,70 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               })}
             </div>
 
-            {/* Compact pagination bar */}
-            {totalPages > 1 && (
-              <div className="mt-2.5 flex shrink-0 items-center justify-between rounded-xl border border-white/[0.08] bg-[#111113]/85 px-3 py-2 text-[12px] text-neutral-400 backdrop-blur-md">
-                <span className="font-mono tabular-nums">
-                  {(safePage - 1) * PAGE_SIZE + 1}–
-                  {Math.min(safePage * PAGE_SIZE, results.length)} из {results.length}
+            {/* Compact numeric pagination bar (20 per page) */}
+            {results.length > 0 && (
+              <div className="mt-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#111113]/85 px-3 py-2 text-[12px] text-neutral-400 backdrop-blur-md">
+                <span className="font-mono text-[11.5px] tabular-nums">
+                  Показано{' '}
+                  <span className="font-semibold text-neutral-200">
+                    {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, results.length)}
+                  </span>{' '}
+                  из <span className="font-semibold text-neutral-200">{results.length}</span>
                 </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={safePage <= 1}
-                    onClick={() => handlePageChange(safePage - 1)}
-                    aria-label="Предыдущая страница"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#16161a] text-neutral-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-35"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="px-2 font-mono text-[11.5px] tabular-nums text-neutral-300">
-                    {safePage} / {totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={safePage >= totalPages}
-                    onClick={() => handlePageChange(safePage + 1)}
-                    aria-label="Следующая страница"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#16161a] text-neutral-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-35"
-                  >
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+
+                {totalPages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => handlePageChange(safePage - 1)}
+                      aria-label="Предыдущая страница"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#16161a] text-neutral-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-35"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+
+                    {buildCompactPageTokens(safePage, totalPages).map((token) => {
+                      if (token === 'ellipsis-left' || token === 'ellipsis-right') {
+                        return (
+                          <span
+                            key={token}
+                            aria-hidden="true"
+                            className="flex h-7 w-5 items-center justify-center font-mono text-[11px] text-neutral-500 select-none"
+                          >
+                            …
+                          </span>
+                        );
+                      }
+                      const isActivePage = token === safePage;
+                      return (
+                        <button
+                          key={token}
+                          type="button"
+                          aria-current={isActivePage ? 'page' : undefined}
+                          onClick={() => handlePageChange(token)}
+                          className={`flex h-7 min-w-[28px] items-center justify-center rounded-lg px-1.5 font-mono text-[11.5px] tabular-nums transition-colors ${
+                            isActivePage
+                              ? 'bg-white font-semibold text-black shadow-sm'
+                              : 'border border-white/[0.08] bg-[#16161a] text-neutral-300 hover:border-white/20 hover:text-white'
+                          }`}
+                        >
+                          {token}
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => handlePageChange(safePage + 1)}
+                      aria-label="Следующая страница"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#16161a] text-neutral-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-35"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -1612,8 +1768,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       </button>
                     </div>
 
-                    {/* Clean unboxed metadata strip */}
-                    <div className="mt-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px] text-neutral-400">
+                    {/* Clean unboxed metadata strip + freshness + in_work_count */}
+                    <div className="mt-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px] text-neutral-400">
                       <span className="font-medium text-neutral-200">
                         {formatSourcesText(selectedBusiness.sources)}
                       </span>
@@ -1629,11 +1785,27 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           ({pluralizeReviewsShort(selectedBusiness.reviewCount)})
                         </span>
                       </span>
-                      <span aria-hidden="true" className="text-neutral-700">
-                        ·
-                      </span>
-                      <span className="text-neutral-400">
-                        {formatVerifiedDate(selectedBusiness.verifiedAt)}
+                      {selectedFreshness && (
+                        <>
+                          <span aria-hidden="true" className="text-neutral-700">
+                            ·
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                              selectedFreshness.isFresh
+                                ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                                : 'border-white/[0.08] bg-white/[0.03] text-neutral-300'
+                            }`}
+                          >
+                            {selectedFreshness.label}
+                          </span>
+                        </>
+                      )}
+                      <span
+                        title="Сколько участников открывали контакты или брали компанию в сделки"
+                        className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] font-medium text-neutral-300"
+                      >
+                        В работе у {selectedBusiness.inWorkCount} чел.
                       </span>
                       {selectedBusiness.currentUrl && (
                         <>
@@ -1666,15 +1838,33 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       </p>
                     </div>
 
-                    {/* Direct contact buttons (only real active links) */}
+                    {/* Direct contact buttons (with daily reveal limit & in_work_count tracking) */}
                     <div className="mt-3.5 border-t border-white/[0.06] pt-3.5">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span className="text-[12px] font-medium text-neutral-400">
-                          Прямая связь
-                        </span>
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[12px] font-medium text-neutral-400">
+                            Прямая связь
+                          </span>
+                          {contactQuota && (
+                            <span
+                              title="Ежедневный лимит открытия новых контактов"
+                              className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-mono text-[10.5px] text-neutral-300"
+                            >
+                              {contactQuota.isUnlimited
+                                ? 'PRO · безлимит'
+                                : `Осталось: ${contactQuota.remainingToday}/${contactQuota.baseLimit}${
+                                    contactQuota.bonusAvailable > 0
+                                      ? ` (+${contactQuota.bonusAvailable} бонус)`
+                                      : ''
+                                  }`}
+                            </span>
+                          )}
+                        </div>
                         {selectedBusiness.phone && (
                           <span className="font-mono text-[12px] tabular-nums text-neutral-400">
-                            {selectedBusiness.phone}
+                            {isContactUnlocked
+                              ? selectedBusiness.phone
+                              : maskPhoneDisplay(selectedBusiness.phone)}
                           </span>
                         )}
                       </div>
@@ -1685,11 +1875,17 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             href={selectedTelegramUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            onClick={handleSilentCopyOffer}
+                            onClick={(e) => {
+                              if (!ensureContactUnlocked()) {
+                                e.preventDefault();
+                                return;
+                              }
+                              handleSilentCopyOffer();
+                            }}
                             className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#38bdf8] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-[#0088cc]/50 hover:bg-[#0088cc]/25"
                           >
                             <TelegramLogo className="h-4 w-4 shrink-0 text-[#38bdf8]" />
-                            <span>Telegram</span>
+                            <span>{isContactUnlocked ? 'Telegram' : 'Открыть Telegram'}</span>
                             <ExternalLink className="h-3 w-3 opacity-75" />
                           </a>
                         )}
@@ -1699,11 +1895,17 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             href={selectedWhatsappUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            onClick={handleSilentCopyOffer}
+                            onClick={(e) => {
+                              if (!ensureContactUnlocked()) {
+                                e.preventDefault();
+                                return;
+                              }
+                              handleSilentCopyOffer();
+                            }}
                             className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#25d366]/30 bg-[#25d366]/15 px-3.5 text-[13px] font-medium text-[#4ade80] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-[#25d366]/50 hover:bg-[#25d366]/25"
                           >
                             <WhatsAppLogo className="h-4 w-4 shrink-0 text-[#4ade80]" />
-                            <span>WhatsApp</span>
+                            <span>{isContactUnlocked ? 'WhatsApp' : 'Открыть WhatsApp'}</span>
                             <ExternalLink className="h-3 w-3 opacity-75" />
                           </a>
                         )}
@@ -1712,17 +1914,30 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           <div className="inline-flex h-9.5 items-stretch overflow-hidden rounded-xl border border-zinc-300/25 bg-gradient-to-b from-zinc-200/[0.14] to-zinc-400/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-200 hover:border-zinc-200/40">
                             <a
                               href={`tel:+${selectedPhoneDigits}`}
+                              onClick={(e) => {
+                                if (!ensureContactUnlocked()) {
+                                  e.preventDefault();
+                                }
+                              }}
                               className="inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-zinc-100 whitespace-nowrap transition-colors hover:bg-white/[0.1] hover:text-white"
-                              title={`Позвонить ${selectedBusiness.phone}`}
+                              title={
+                                isContactUnlocked
+                                  ? `Позвонить ${selectedBusiness.phone}`
+                                  : 'Открыть номер телефона'
+                              }
                             >
                               <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-200" />
-                              <span>Телефон</span>
+                              <span>{isContactUnlocked ? 'Телефон' : 'Показать номер'}</span>
                             </a>
                             <button
                               type="button"
                               onClick={handleCopyPhone}
                               className="inline-flex items-center gap-1.5 border-l border-zinc-300/20 px-3 text-[12.5px] font-medium text-zinc-200 whitespace-nowrap transition-colors hover:bg-white/[0.1] hover:text-white"
-                              title={`Скопировать ${selectedBusiness.phone}`}
+                              title={
+                                isContactUnlocked
+                                  ? `Скопировать ${selectedBusiness.phone}`
+                                  : 'Открыть и скопировать номер'
+                              }
                             >
                               {copiedPhone ? (
                                 <>
@@ -1753,7 +1968,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         )}
                       </div>
 
-                      {/* Crowd-Verification Strip: Check in Yandex + Report found website (+10 XP) */}
+                      {/* Crowd-Verification Strip: Check in Yandex + Report found website (+3 openings) */}
                       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
                         <a
                           href={`https://yandex.ru/search/?text=${encodeURIComponent(
@@ -1784,7 +1999,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             <Flag className="h-3.5 w-3.5 text-amber-300" />
                             <span>Нашли сайт? Сообщить</span>
                             <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-300">
-                              +10 XP
+                              +{BONUS_REVEALS_SITE_REPORT} откр.
                             </span>
                           </button>
                         )}
@@ -1796,7 +2011,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           className="mt-2.5 rounded-xl border border-[#27272a] bg-[#09090b] p-3"
                         >
                           <label className="text-[11.5px] text-neutral-400">
-                            Укажите ссылку на найденный сайт — компания скроется из «Только без сайта», а вам начислится +10 XP
+                            Укажите собственный сайт компании (VK, Telegram, 2ГИС и Авито не принимаются). После подтверждения вы получите +{BONUS_REVEALS_SITE_REPORT} открытий контактов.
                           </label>
                           <div className="mt-2 flex flex-col gap-2 sm:flex-row">
                             <input
@@ -1818,7 +2033,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                                 ) : (
                                   <Check className="h-3.5 w-3.5" />
                                 )}
-                                <span>Отправить (+10 XP)</span>
+                                <span>Отправить (+{BONUS_REVEALS_SITE_REPORT} откр.)</span>
                               </button>
                               <button
                                 type="button"
@@ -1995,11 +2210,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       Добавить лид без сайта
                     </h3>
                     <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
-                      +50 XP
+                      +{BONUS_REVEALS_LEAD} откр.
                     </span>
                   </div>
                   <p className="mt-1 text-[12.5px] text-neutral-400">
-                    Запись сразу попадёт в общую базу Supabase, а вам начислится +50 XP к рангу.
+                    Запись сохранится в базу платформы после проверки на дубликаты, а вам начислятся +{BONUS_REVEALS_LEAD} бонусных открытий контактов.
                   </p>
                 </div>
                 <button
@@ -2167,7 +2382,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     ) : (
                       <>
                         <Plus className="h-4 w-4" />
-                        <span>Добавить лид (+50 XP)</span>
+                        <span>Добавить лид (+{BONUS_REVEALS_LEAD} откр.)</span>
                       </>
                     )}
                   </button>

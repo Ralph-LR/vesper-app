@@ -610,6 +610,9 @@ async function startServer() {
     whatsapp: string;
     address: string;
     mapUrl: string;
+    lat?: number;
+    lon?: number;
+    photos?: string[];
     rating: number;
     reviewsCount: number;
     source: '2gis' | 'yandex' | 'osm';
@@ -659,7 +662,7 @@ async function startServer() {
     if (!cityCfg || !nicheCfg) return { leads: [], filteredWithSite: 0 };
 
     const q = encodeURIComponent(`${nicheCfg.queryRu} ${cityCfg.label}`);
-    const url = `https://catalog.api.2gis.com/3.0/items?q=${q}&fields=items.contact_groups,items.reviews,items.address_name,items.point&page_size=25&key=${encodeURIComponent(apiKey)}`;
+    const url = `https://catalog.api.2gis.com/3.0/items?q=${q}&fields=items.contact_groups,items.reviews,items.address_name,items.point,items.external_content&page_size=25&key=${encodeURIComponent(apiKey)}`;
     const json = (await fetchJsonWithTimeout(url, { method: 'GET' }, 12000)) as {
       result?: { items?: Array<Record<string, unknown>> };
     };
@@ -702,10 +705,26 @@ async function startServer() {
         typeof item.address_name === 'string' && item.address_name.trim()
           ? `${cityCfg.label}, ${item.address_name.trim()}`
           : cityCfg.label;
+
+      const point = (item.point ?? {}) as Record<string, unknown>;
+      const latNum = Number(point.lat);
+      const lonNum = Number(point.lon);
+      const lat = Number.isFinite(latNum) && Math.abs(latNum) > 0.001 ? latNum : undefined;
+      const lon = Number.isFinite(lonNum) && Math.abs(lonNum) > 0.001 ? lonNum : undefined;
+
+      const extContent = Array.isArray(item.external_content)
+        ? (item.external_content as Array<Record<string, unknown>>)
+        : [];
+      const photos = extContent
+        .map((c) => (typeof c.main_photo_url === 'string' ? c.main_photo_url.trim() : ''))
+        .filter((u) => /^https?:\/\//i.test(u));
+
       const idStr = item.id ? String(item.id) : '';
       const mapUrl = idStr
         ? `https://2gis.ru/firm/${encodeURIComponent(idStr)}`
-        : `https://yandex.ru/maps/?text=${encodeURIComponent(`${cityCfg.label} ${name}`)}`;
+        : lat !== undefined && lon !== undefined
+          ? `https://yandex.ru/maps/?pt=${lon},${lat}&z=17&l=map`
+          : `https://yandex.ru/maps/?text=${encodeURIComponent(`${name} ${address}`)}`;
 
       leads.push({
         name,
@@ -717,6 +736,9 @@ async function startServer() {
         whatsapp: whatsapp || phone,
         address,
         mapUrl,
+        lat,
+        lon,
+        photos: photos.length > 0 ? photos : undefined,
         rating,
         reviewsCount,
         source: '2gis',
@@ -738,7 +760,10 @@ async function startServer() {
     const text = encodeURIComponent(`${nicheCfg.queryRu} ${cityCfg.label}`);
     const url = `https://search-maps.yandex.ru/v1/?text=${text}&type=biz&lang=ru_RU&results=25&apikey=${encodeURIComponent(apiKey)}`;
     const json = (await fetchJsonWithTimeout(url, { method: 'GET' }, 12000)) as {
-      features?: Array<{ properties?: { CompanyMetaData?: Record<string, unknown> } }>;
+      features?: Array<{
+        geometry?: { coordinates?: [number, number] };
+        properties?: { CompanyMetaData?: Record<string, unknown> };
+      }>;
     };
     const features = json?.features ?? [];
     const leads: CollectedLeadPayload[] = [];
@@ -767,6 +792,28 @@ async function startServer() {
         : [];
       const categoryLabel = categories[0]?.name ? String(categories[0].name).trim() : nicheCfg.label;
 
+      const coords = Array.isArray(feat.geometry?.coordinates) ? feat.geometry.coordinates : undefined;
+      const lon = coords && Number.isFinite(Number(coords[0])) ? Number(coords[0]) : undefined;
+      const lat = coords && Number.isFinite(Number(coords[1])) ? Number(coords[1]) : undefined;
+
+      const rawOrgId = meta.id ?? meta.oid;
+      const orgId = rawOrgId ? String(rawOrgId).trim() : '';
+      const mapUrl = orgId
+        ? `https://yandex.ru/maps/org/${encodeURIComponent(orgId)}/`
+        : lat !== undefined && lon !== undefined
+          ? `https://yandex.ru/maps/?pt=${lon},${lat}&z=17&l=map`
+          : `https://yandex.ru/maps/?text=${encodeURIComponent(`${name} ${address}`)}`;
+
+      const rawPhotos = Array.isArray(meta.Photos)
+        ? (meta.Photos as Array<Record<string, unknown>>)
+        : [];
+      const photos = rawPhotos
+        .map((p) => {
+          const tpl = typeof p.urlTemplate === 'string' ? p.urlTemplate : typeof p.url === 'string' ? p.url : '';
+          return tpl.replace('%s', 'L');
+        })
+        .filter((u) => /^https?:\/\//i.test(u));
+
       leads.push({
         name,
         city: cityCfg.label,
@@ -776,7 +823,10 @@ async function startServer() {
         telegram: '',
         whatsapp: phone,
         address,
-        mapUrl: `https://yandex.ru/maps/?text=${encodeURIComponent(`${cityCfg.label} ${name}`)}`,
+        mapUrl,
+        lat,
+        lon,
+        photos: photos.length > 0 ? photos : undefined,
         rating: 0,
         reviewsCount: 0,
         source: 'yandex',
@@ -868,7 +918,16 @@ async function startServer() {
       const house = tags['addr:housenumber'] || '';
       const addressParts = [cityCfg.label, street, house].filter(Boolean);
       const address = addressParts.join(', ');
-      const mapUrl = `https://yandex.ru/maps/?text=${encodeURIComponent(`${cityCfg.label} ${name}`)}`;
+
+      const rawLat = el.lat ?? el.center?.lat;
+      const rawLon = el.lon ?? el.center?.lon;
+      const lat = typeof rawLat === 'number' && Number.isFinite(rawLat) ? rawLat : undefined;
+      const lon = typeof rawLon === 'number' && Number.isFinite(rawLon) ? rawLon : undefined;
+
+      const mapUrl =
+        lat !== undefined && lon !== undefined
+          ? `https://yandex.ru/maps/?pt=${lon},${lat}&z=17&l=map`
+          : `https://yandex.ru/maps/?text=${encodeURIComponent(`${name} ${address}`)}`;
 
       leads.push({
         name,
@@ -880,6 +939,8 @@ async function startServer() {
         whatsapp,
         address,
         mapUrl,
+        lat,
+        lon,
         rating: 0,
         reviewsCount: 0,
         source: 'osm',

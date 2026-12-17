@@ -13,7 +13,6 @@ interface FooterProps {
 
 const PLATFORM_LINKS: { id: ActiveTab; label: string }[] = [
   { id: 'search', label: 'Поиск' },
-  { id: 'volna', label: 'Волна' },
   { id: 'scripts', label: 'Скрипты' },
   { id: 'articles', label: 'Документы' },
   { id: 'chats', label: 'Чаты' },

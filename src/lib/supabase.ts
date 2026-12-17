@@ -9,6 +9,9 @@ import {
   RealtimeChatMessage,
   SiteStatus,
   SupportAttachment,
+  SupportTicket,
+  SupportTicketCategory,
+  SupportTicketStatus,
 } from '../types';
 import { RANK_LADDER } from '../utils/vesperHelpers';
 
@@ -174,7 +177,7 @@ export async function uploadMediaOrFallback(
   const objectPath = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${cleanExt || 'bin'}`;
 
   // Try Supabase Storage buckets if configured; otherwise fall back cleanly to Data URL
-  for (const bucket of ['vesper-media', 'public', 'uploads']) {
+  for (const bucket of ['avatars', 'vesper-media', 'public', 'uploads']) {
     try {
       const { error } = await supabase.storage.from(bucket).upload(objectPath, file, {
         cacheControl: '3600',
@@ -193,6 +196,174 @@ export async function uploadMediaOrFallback(
   }
 
   return readFileAsDataUrl(file);
+}
+
+/**
+ * Dedicated cloud upload for user avatars, banners & portfolio cases into Storage bucket `avatars`.
+ * Returns a public HTTPS URL so media syncs across all devices.
+ */
+export async function uploadProfileMediaToAvatars(
+  file: File,
+  userId: string,
+  kind: 'avatar' | 'banner' | 'case',
+  maxBytes = 4 * 1024 * 1024
+): Promise<{ publicUrl?: string; error?: string }> {
+  if (!userId) {
+    return { error: 'Авторизуйтесь, чтобы загрузить изображение в облако.' };
+  }
+  if (!file.type.startsWith('image/')) {
+    return { error: 'Поддерживаются изображения PNG, JPG, WebP и GIF.' };
+  }
+  if (file.size > maxBytes) {
+    return {
+      error: `Файл слишком большой (максимум ${Math.round(maxBytes / (1024 * 1024))} МБ).`,
+    };
+  }
+
+  const rawExt = (file.name.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const mimeExt = (file.type.split('/')[1] || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const ext = (rawExt || mimeExt || 'png').slice(0, 8);
+  const folderPrefix = kind === 'case' ? `${userId}/cases` : userId;
+  const objectPath = `${folderPrefix}/${kind}-${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from('avatars')
+    .upload(objectPath, file, {
+      cacheControl: '3600',
+      upsert: true,
+      contentType: file.type || undefined,
+    });
+
+  if (uploadError) {
+    return {
+      error: `Не удалось загрузить изображение в облако: ${uploadError.message}`,
+    };
+  }
+
+  const { data } = supabase.storage.from('avatars').getPublicUrl(objectPath);
+  if (!data?.publicUrl) {
+    return { error: 'Не удалось получить публичную ссылку на изображение.' };
+  }
+
+  return { publicUrl: data.publicUrl };
+}
+
+const BLOCKED_REPORT_DOMAINS = [
+  'vk.com',
+  'vkontakte.ru',
+  't.me',
+  'telegram.me',
+  'telegram.org',
+  'wa.me',
+  'whatsapp.com',
+  'instagram.com',
+  'ok.ru',
+  'odnoklassniki.ru',
+  'yandex.ru',
+  'ya.ru',
+  '2gis.ru',
+  '2gis.com',
+  'avito.ru',
+  'taplink.cc',
+  'taplink.ru',
+  'google.com',
+  'google.ru',
+  'goo.gl',
+  'g.page',
+  'maps.app.goo.gl',
+  'bit.ly',
+  'clck.ru',
+  'zoon.ru',
+  'yell.ru',
+  'flamp.ru',
+  'profi.ru',
+  'youdo.com',
+  'uslugi.yandex.ru',
+  'facebook.com',
+  'fb.com',
+  'youtube.com',
+  'youtu.be',
+  'tiktok.com',
+  'dzen.ru',
+  'zen.yandex.ru',
+  'viber.com',
+];
+
+export function validateReportWebsiteDomain(rawUrl: string): {
+  valid: boolean;
+  cleanDomain?: string;
+  normalizedUrl?: string;
+  error?: string;
+} {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Укажите домен или ссылку на сайт (например, https://company.ru).' };
+  }
+  if (/\s/.test(trimmed)) {
+    return { valid: false, error: 'Ссылка не должна содержать пробелов.' };
+  }
+
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withProto);
+  } catch {
+    return { valid: false, error: 'Некорректный формат ссылки на сайт.' };
+  }
+
+  const cleanDomain = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+  const tld = cleanDomain.split('.').pop() ?? '';
+  if (
+    !cleanDomain.includes('.') ||
+    cleanDomain === 'localhost' ||
+    cleanDomain.endsWith('.local') ||
+    cleanDomain.endsWith('.example') ||
+    tld.length < 2
+  ) {
+    return { valid: false, error: 'Укажите реальный домен сайта, например company.ru.' };
+  }
+
+  const isBlocked = BLOCKED_REPORT_DOMAINS.some(
+    (blocked) => cleanDomain === blocked || cleanDomain.endsWith(`.${blocked}`)
+  );
+  if (isBlocked) {
+    return {
+      valid: false,
+      error: `Домен ${cleanDomain} — это соцсеть, мессенджер или справочник карт, а не собственный сайт компании.`,
+    };
+  }
+
+  return {
+    valid: true,
+    cleanDomain,
+    normalizedUrl: `https://${cleanDomain}`,
+  };
+}
+
+export function buildCompanyMapUrl(
+  business: Pick<Business, 'name' | 'city' | 'address' | 'mapUrl' | 'yandexMapsUrl' | 'lat' | 'lon'>
+): string {
+  const explicit = safeHref(business.mapUrl ?? '');
+  if (explicit && !explicit.includes('yandex.ru/search')) {
+    return explicit;
+  }
+  const existingYandex = safeHref(business.yandexMapsUrl ?? '');
+  if (existingYandex && !existingYandex.includes('yandex.ru/search')) {
+    return existingYandex;
+  }
+  if (
+    typeof business.lat === 'number' &&
+    Number.isFinite(business.lat) &&
+    typeof business.lon === 'number' &&
+    Number.isFinite(business.lon)
+  ) {
+    return `https://yandex.ru/maps/?pt=${business.lon},${business.lat}&z=17&l=map`;
+  }
+  const queryText = [business.name, business.city, business.address]
+    .map((s) => (s ?? '').trim())
+    .filter(Boolean)
+    .join(' ');
+  return `https://yandex.ru/maps/?text=${encodeURIComponent(queryText || business.city || business.name)}`;
 }
 
 export function isSchemaColumnError(error: { code?: string; message?: string } | null): boolean {
@@ -607,6 +778,29 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     typeof rawVerifiedAt === 'string' && rawVerifiedAt.trim()
       ? rawVerifiedAt.trim()
       : undefined;
+  const rawCreatedAt = row.created_at ?? row.parsed_at ?? row.verified_at;
+  const createdAt =
+    typeof rawCreatedAt === 'string' && rawCreatedAt.trim()
+      ? rawCreatedAt.trim()
+      : undefined;
+
+  const latRaw = Number(row.lat ?? row.latitude);
+  const lonRaw = Number(row.lon ?? row.lng ?? row.longitude);
+  const lat = Number.isFinite(latRaw) && Math.abs(latRaw) > 0.001 ? latRaw : undefined;
+  const lon = Number.isFinite(lonRaw) && Math.abs(lonRaw) > 0.001 ? lonRaw : undefined;
+
+  const rawMapUrl = safeHref(
+    String(row.map_url ?? row.yandex_maps_url ?? row.maps_url ?? '')
+  );
+  const addressStr = String(row.address ?? (district ? `${city}, ${district}` : city));
+  const computedMapUrl =
+    (rawMapUrl && !rawMapUrl.includes('yandex.ru/search') ? rawMapUrl : undefined) ??
+    (lat !== undefined && lon !== undefined
+      ? `https://yandex.ru/maps/?pt=${lon},${lat}&z=17&l=map`
+      : `https://yandex.ru/maps/?text=${encodeURIComponent(`${name} ${city} ${addressStr}`.trim())}`);
+
+  const inWorkNum = Number(row.in_work_count ?? row.outreach_count ?? 0);
+  const inWorkCount = Number.isFinite(inWorkNum) && inWorkNum > 0 ? Math.round(inWorkNum) : 0;
 
   return {
     id,
@@ -620,11 +814,12 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     nicheLabel,
     sources,
     hasMax: Boolean(row.has_max ?? false),
-    outreachCount: Number(row.outreach_count ?? 0),
+    outreachCount: inWorkCount,
+    inWorkCount,
     keywords: rawKeywords,
     city,
     district,
-    address: String(row.address ?? (district ? `${city}, ${district}` : city)),
+    address: addressStr,
     rating: Number.isFinite(ratingNum) && ratingNum > 0 ? ratingNum : 0,
     reviewCount: Number.isFinite(reviewCountNum) && reviewCountNum >= 0 ? reviewCountNum : 0,
     hasWebsite,
@@ -642,9 +837,11 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     phone,
     whatsappPhone,
     telegramHandle,
-    yandexMapsUrl:
-      safeHref(String(row.map_url ?? row.yandex_maps_url ?? row.maps_url ?? '')) ??
-      `https://yandex.ru/maps/?text=${encodeURIComponent(`${city} ${name}`)}`,
+    mapUrl: rawMapUrl && !rawMapUrl.includes('yandex.ru/search') ? rawMapUrl : undefined,
+    lat,
+    lon,
+    yandexMapsUrl: computedMapUrl,
+    createdAt,
     verifiedAt,
     auroraColors: ['#FFFFFF', '#A3A3A3'],
   };
@@ -695,6 +892,19 @@ export function mapProfileRow(
         ? 'admin'
         : 'member';
 
+  const rawMonthlyGoal = Number(row.monthly_goal ?? 0);
+  const monthlyGoal =
+    Number.isFinite(rawMonthlyGoal) && rawMonthlyGoal >= 50000
+      ? Math.round(rawMonthlyGoal)
+      : undefined;
+  const rawLang = String(row.language ?? row.locale ?? '').trim().toLowerCase();
+  const language: 'ru' | 'en' | undefined =
+    rawLang === 'en' ? 'en' : rawLang === 'ru' ? 'ru' : undefined;
+  const rawDefaultNiche =
+    typeof row.default_niche === 'string' && row.default_niche.trim()
+      ? row.default_niche.trim()
+      : undefined;
+
   return {
     id,
     username,
@@ -716,6 +926,9 @@ export function mapProfileRow(
     isPro: Boolean(row.is_pro ?? false),
     portfolioUrl: safeHref(row.portfolio_url ? String(row.portfolio_url) : undefined),
     telegramUrl: normalizeTelegramUrl(row.telegram_url ?? row.telegram),
+    defaultNiche: rawDefaultNiche,
+    language,
+    monthlyGoal,
     online: Boolean(row.online ?? false),
   };
 }
@@ -1061,4 +1274,44 @@ export async function searchCompaniesInSupabase(
   }
 
   return [];
+}
+
+export function mapSupportTicketRow(
+  row: Record<string, unknown>,
+  profileMap?: Map<string, PlatformUser>
+): SupportTicket {
+  const userId = String(row.user_id ?? '');
+  const author = userId && profileMap ? profileMap.get(userId) : undefined;
+  const rawCategory = String(row.category ?? 'bug').toLowerCase();
+  const category: SupportTicketCategory =
+    rawCategory === 'idea'
+      ? 'idea'
+      : rawCategory === 'question'
+        ? 'question'
+        : 'bug';
+  const rawStatus = String(row.status ?? 'new').toLowerCase();
+  const status: SupportTicketStatus =
+    rawStatus === 'resolved' || rawStatus === 'closed' || rawStatus === 'done'
+      ? 'resolved'
+      : rawStatus === 'in_progress' || rawStatus === 'working'
+        ? 'in_progress'
+        : 'new';
+
+  return {
+    id: String(row.id ?? `tkt-${Math.random().toString(36).slice(2)}`),
+    userId,
+    userName:
+      author?.name ||
+      String(row.user_name ?? row.author_name ?? 'Участник').trim(),
+    userUsername:
+      author?.username ||
+      normalizeUsername(String(row.user_username ?? row.username ?? '')) ||
+      'member',
+    userEmail: row.user_email ? String(row.user_email) : undefined,
+    category,
+    subject: String(row.subject ?? row.title ?? 'Обращение в поддержку').trim(),
+    message: String(row.message ?? row.description ?? row.body ?? '').trim(),
+    status,
+    createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
+  };
 }

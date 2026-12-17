@@ -16,6 +16,7 @@ import {
 import {
   Business,
   CommunityScript,
+  ContactQuotaSummary,
   CustomScript,
   DealRecord,
   UserProfile,
@@ -27,7 +28,6 @@ import {
   STATUS_META,
 } from '../data/businesses';
 import {
-  formatVerifiedDate,
   generateUniqueOffer,
   OfferAgentStyle,
 } from '../data/offerGenerator';
@@ -38,9 +38,11 @@ import {
   WhatsAppLogo,
 } from './BrandIcons';
 import {
+  buildCompanyMapUrl,
   formatPhoneDigitsForLink,
   isDirectTelegramUsername,
 } from '../lib/supabase';
+import { formatLeadFreshness, maskPhoneDisplay } from '../utils/vesperHelpers';
 
 interface VolnaViewProps {
   businesses: Business[];
@@ -53,6 +55,8 @@ interface VolnaViewProps {
   customScripts: CustomScript[];
   communityScripts: CommunityScript[];
   profile: UserProfile;
+  contactQuota?: ContactQuotaSummary;
+  onConsumeContactReveal?: (companyId: string) => { allowed: boolean; error?: string };
   onAddFavorite: (businessId: string) => void;
   onAddToDeals: (business: Business, note?: string) => void;
   onNotify: (message: string) => void;
@@ -207,6 +211,8 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
   deals,
   customScripts,
   profile,
+  contactQuota,
+  onConsumeContactReveal,
   onAddToDeals,
   onNotify,
 }) => {
@@ -340,6 +346,25 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
     }
   };
 
+  const isContactUnlocked = Boolean(
+    !contactQuota ||
+      contactQuota.isUnlimited ||
+      (current && contactQuota.unlockedIds.includes(current.id)),
+  );
+
+  const ensureContactUnlocked = (): boolean => {
+    if (!current || !onConsumeContactReveal) return true;
+    const res = onConsumeContactReveal(current.id);
+    if (!res.allowed) {
+      onNotify(
+        res.error ||
+          'Дневной лимит открытий (15/день) исчерпан. Добавьте лид или сообщите о сайте (+3/+5 откр.).',
+      );
+      return false;
+    }
+    return true;
+  };
+
   const handleSilentCopyOffer = () => {
     if (!offerDraft.trim()) return;
     navigator.clipboard?.writeText(offerDraft).catch(() => {
@@ -349,6 +374,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
 
   const handleCopyPhone = async () => {
     if (!current?.phone) return;
+    if (!ensureContactUnlocked()) return;
     try {
       await navigator.clipboard.writeText(current.phone);
       setCopiedPhone(true);
@@ -547,7 +573,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                       </span>
 
                       <a
-                        href={current.yandexMapsUrl}
+                        href={buildCompanyMapUrl(current)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-[12px] font-medium text-neutral-400 whitespace-nowrap transition-colors hover:text-white"
@@ -558,7 +584,7 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Calm statuses + single-line Growth Point */}
+                  {/* Calm statuses + freshness + in-work + single-line Growth Point */}
                   <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                     {current.status === 'no_site' ? (
                       <span className="rounded-md border border-[#5a232b] bg-[#211114] px-2 py-0.5 text-[11px] font-medium leading-tight text-[#e5929b]">
@@ -570,8 +596,26 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                       </span>
                     )}
 
-                    <span className="text-[11.5px] text-neutral-400">
-                      {formatVerifiedDate(current.verifiedAt)}
+                    {(() => {
+                      const freshness = formatLeadFreshness(
+                        current.createdAt,
+                        current.verifiedAt,
+                      );
+                      return (
+                        <span
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                            freshness.isFresh
+                              ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                              : 'border-white/[0.08] bg-[#16161b] text-neutral-300'
+                          }`}
+                        >
+                          {freshness.label}
+                        </span>
+                      );
+                    })()}
+
+                    <span className="rounded-md border border-white/[0.08] bg-[#16161b] px-2 py-0.5 text-[11px] font-medium text-neutral-300">
+                      В работе у {current.inWorkCount} чел.
                     </span>
 
                     <span aria-hidden="true" className="hidden text-neutral-700 sm:inline">
@@ -689,50 +733,84 @@ export const VolnaView: React.FC<VolnaViewProps> = ({
                   />
                 </div>
 
-                {/* CONTACTS BAR (Only active real contacts — branded soft Telegram & WhatsApp, no MAX) */}
+                {/* CONTACTS BAR (Only active real contacts — branded soft Telegram & WhatsApp, gated by daily quota) */}
                 {(telegramUrl || whatsappUrl || hasPhone) && (
-                  <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] px-5 py-3">
-                    {telegramUrl && (
-                      <a
-                        href={telegramUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={handleSilentCopyOffer}
-                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#38bdf8] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#0088cc]/25"
-                      >
-                        <TelegramLogo className="h-4 w-4 shrink-0 text-[#38bdf8]" />
-                        <span>Telegram</span>
-                      </a>
-                    )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-5 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {telegramUrl && (
+                        <a
+                          href={telegramUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => {
+                            if (!ensureContactUnlocked()) {
+                              e.preventDefault();
+                              return;
+                            }
+                            handleSilentCopyOffer();
+                          }}
+                          className="inline-flex h-9 items-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#38bdf8] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#0088cc]/25"
+                        >
+                          <TelegramLogo className="h-4 w-4 shrink-0 text-[#38bdf8]" />
+                          <span>Telegram</span>
+                        </a>
+                      )}
 
-                    {whatsappUrl && (
-                      <a
-                        href={whatsappUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={handleSilentCopyOffer}
-                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-[#25d366]/30 bg-[#25d366]/15 px-3.5 text-[13px] font-medium text-[#4ade80] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#25d366]/25"
-                      >
-                        <WhatsAppLogo className="h-4 w-4 shrink-0 text-[#4ade80]" />
-                        <span>WhatsApp</span>
-                      </a>
-                    )}
+                      {whatsappUrl && (
+                        <a
+                          href={whatsappUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => {
+                            if (!ensureContactUnlocked()) {
+                              e.preventDefault();
+                              return;
+                            }
+                            handleSilentCopyOffer();
+                          }}
+                          className="inline-flex h-9 items-center gap-2 rounded-xl border border-[#25d366]/30 bg-[#25d366]/15 px-3.5 text-[13px] font-medium text-[#4ade80] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:bg-[#25d366]/25"
+                        >
+                          <WhatsAppLogo className="h-4 w-4 shrink-0 text-[#4ade80]" />
+                          <span>WhatsApp</span>
+                        </a>
+                      )}
 
-                    {hasPhone && (
-                      <button
-                        type="button"
-                        onClick={handleCopyPhone}
-                        title="Скопировать номер телефона"
-                        className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-300/25 bg-gradient-to-b from-zinc-200/[0.14] to-zinc-400/[0.06] px-3.5 font-mono text-[12.5px] tabular-nums text-zinc-100 whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-200 hover:-translate-y-[1px] hover:border-zinc-200/40 hover:from-zinc-200/[0.2] hover:to-zinc-400/[0.1] hover:text-white active:scale-[0.98]"
-                      >
-                        <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-200" />
-                        <span>{current.phone}</span>
-                        {copiedPhone ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5 text-zinc-300" />
-                        )}
-                      </button>
+                      {hasPhone && (
+                        <button
+                          type="button"
+                          onClick={handleCopyPhone}
+                          title={
+                            isContactUnlocked
+                              ? 'Скопировать номер телефона'
+                              : 'Нажмите, чтобы открыть и скопировать номер (1 лимит)'
+                          }
+                          className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-300/25 bg-gradient-to-b from-zinc-200/[0.14] to-zinc-400/[0.06] px-3.5 font-mono text-[12.5px] tabular-nums text-zinc-100 whitespace-nowrap shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] transition-all duration-200 hover:-translate-y-[1px] hover:border-zinc-200/40 hover:from-zinc-200/[0.2] hover:to-zinc-400/[0.1] hover:text-white active:scale-[0.98]"
+                        >
+                          <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-200" />
+                          <span>
+                            {isContactUnlocked
+                              ? current.phone
+                              : maskPhoneDisplay(current.phone)}
+                          </span>
+                          {copiedPhone ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5 text-zinc-300" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {contactQuota && (
+                      <span className="rounded-lg border border-white/[0.08] bg-[#16161b] px-2.5 py-1 text-[11px] font-medium text-neutral-400">
+                        {contactQuota.isUnlimited
+                          ? 'PRO · безлимит'
+                          : `Осталось: ${contactQuota.remainingToday}/${contactQuota.baseLimit}${
+                              contactQuota.bonusAvailable > 0
+                                ? ` (+${contactQuota.bonusAvailable} бонус)`
+                                : ''
+                            }`}
+                      </span>
                     )}
                   </div>
                 )}

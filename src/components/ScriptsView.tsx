@@ -174,14 +174,14 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
     const key = `${script.title.trim().toLowerCase()}::${script.body.trim().toLowerCase()}`;
     if (!script.isCustom && !savedKeys.has(key)) {
       onSaveToMyScripts(script.title, script.category, script.body);
-      onNotify('Сохранено в «Мои скрипты» — доступно в Поиске и Волне');
+      onNotify('Сохранено в «Мои скрипты» — доступно в разделе «Поиск»');
       return;
     }
     if (onOpenSearch) {
       onNotify(`Скрипт «${script.title}» готов к выбору в карточке компании`);
       onOpenSearch();
     } else {
-      onNotify('Скрипт уже в «Моих скриптах» и доступен в Поиске и Волне');
+      onNotify('Скрипт уже в «Моих скриптах» и доступен в разделе «Поиск»');
     }
   };
 
@@ -213,7 +213,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
     setCategory('outreach');
     setModalOpen(false);
     setActiveTab('mine');
-    onNotify('Скрипт добавлен в «Мои скрипты» и доступен в Поиске и Волне');
+    onNotify('Скрипт добавлен в «Мои скрипты» и доступен в разделе «Поиск»');
   };
 
   return (
@@ -334,7 +334,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
               В «Моих скриптах» пока пусто
             </p>
             <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-neutral-400">
-              Добавьте свой шаблон или нажмите «Использовать в поиске» на любом готовом скрипте — он появится здесь и в карточках компаний на вкладках Поиск и Волна.
+              Добавьте свой шаблон или нажмите «Использовать в поиске» на любом готовом скрипте — он появится здесь и в карточках компаний во вкладке «Поиск».
             </p>
             <button
               type="button"
@@ -465,7 +465,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                   Добавить свой скрипт
                 </h2>
                 <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                  Сохранится в «Мои скрипты» и станет доступен в Поиске и Волне.
+                  Сохранится в «Мои скрипты» и станет доступен в разделе «Поиск».
                 </p>
               </div>
               <button

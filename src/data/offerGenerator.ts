@@ -1,6 +1,12 @@
 import { Business, UserProfile } from '../types';
 
-export type OfferAgentStyle = 'short_question' | 'lost_leads' | 'card_audit';
+export type OfferAgentStyle =
+  | 'short_question'
+  | 'lost_leads'
+  | 'card_audit'
+  | 'competitor_gap'
+  | 'mobile_trust'
+  | 'quick_concept';
 
 export interface OfferAgentStyleOption {
   id: OfferAgentStyle;
@@ -9,8 +15,11 @@ export interface OfferAgentStyleOption {
 
 export const OFFER_AGENT_STYLES: OfferAgentStyleOption[] = [
   { id: 'short_question', label: 'Короткий вопрос' },
-  { id: 'lost_leads', label: 'Через потерю заявок' },
+  { id: 'lost_leads', label: 'Потеря заявок' },
   { id: 'card_audit', label: 'Аудит карточки' },
+  { id: 'competitor_gap', label: 'Отрыв от конкурентов' },
+  { id: 'mobile_trust', label: 'Трафик с телефона' },
+  { id: 'quick_concept', label: 'Быстрый концепт' },
 ];
 
 export const CATALOG_CITIES = [
@@ -245,7 +254,7 @@ export function generateUniqueOffer(
   if (style === 'short_question') {
     const intros = [
       `Изучал компании в нише «${nicheLower}» (${business.city}) и обратил внимание на «${business.name}».`,
-      `Наткнулся на «${business.name}» в ${business.city} на ${sourceLabel} — у вас ${ratingFact}, но ${siteFact}.`,
+      `Просматривал «${business.name}» в ${business.city} на ${sourceLabel} — у вас ${ratingFact}, но ${siteFact}.`,
       `Смотрел «${business.name}» в ${business.city}: ${ratingFact}, при этом ${siteFact}.`,
       `Увидел вашу карточку «${business.name}» (${business.city}, ${nicheLower}) — ${siteFact}.`,
     ] as const;
@@ -273,7 +282,7 @@ export function generateUniqueOffer(
       `Обычно в этой нише часть клиентов хочет перед звонком посмотреть цены, примеры работ и условия — без сайта они просто переходят к соседней карточке конкурентов.`,
       `Когда человек ищет «${nicheLower}» в ${business.city} с телефона, ему проще оставить заявку на понятной странице с услугами, чем дозваниваться. Без сайта часть тёплого спроса уходит мимо.`,
       `На практике до 30–40% клиентов из поиска и карт проверяют сайт перед обращением. Когда его нет, горячий трафик с вашим же высоким рейтингом утекает к конкурентам с готовым прайсом.`,
-      `Даже при сильном рейтинге клиенты часто не готовы звонить сразу — им нужен быстрый просмотр услуг, сроков и кнопка в WhatsApp/Telegram в один клик.`,
+      `Даже при сильном рейтинге клиенты часто не готовы звонить сразу — им нужен быстрый просмотр услуг, сроков и кнопка в Telegram/WhatsApp в один клик.`,
     ] as const;
 
     const ctas = [
@@ -285,6 +294,75 @@ export function generateUniqueOffer(
 
     const signOff = signature ? `\n\nС уважением, ${signature}` : '';
     return `${greeting}\n\n${pick(openings, s2)}\n\n${pick(painAngles, s3)}\n\n${pick(ctas, s4)}${signOff}`;
+  }
+
+  if (style === 'competitor_gap') {
+    const gapIntros = [
+      `Сравнивал топ-компании в категории «${nicheLower}» по ${business.city} — «${business.name}» выделяется за счёт того, что у вас ${ratingFact}.`,
+      `Анализировал выдачу ${sourceLabel} по запросу «${nicheLower}» в ${business.city} и отметил «${business.name}» (${ratingFact}).`,
+      `Смотрел лидеров ниши «${nicheLower}» в ${business.city}: по оценкам клиентов вы впереди (${ratingFact}), но ${siteFact}.`,
+    ] as const;
+
+    const gapBodies = [
+      `При этом соседние компании с рейтингом ниже забирают часть клиентов из Яндекс Поиска только за счёт того, что у них открывается свой сайт с прайсом и формой записи.`,
+      `У вас уже есть главный актив — доверие живых клиентов, а собственный сайт позволит конвертировать его в прямые заявки без комиссии агрегаторов и звонков в нерабочее время.`,
+      `Запустив аккуратную страницу с услугами, кейсами и ценами, вы сразу закроете разрыв в поиске и начнёте забирать горячий спрос, который сейчас уходит конкурентам.`,
+    ] as const;
+
+    const gapCtas = [
+      `Подскажите, интересно посмотреть, как может выглядеть точка входа для «${business.name}», чтобы обойти конкурентов ещё и в поиске?`,
+      `Могу подготовить короткое сравнение с 2–3 сайтами конкурентов в ${business.city} и показать, как сделать сильнее. Скинуть сюда?`,
+      `Если тема развития прямых заявок сейчас актуальна — отправлю пример структуры и ориентир по срокам запуска за 7–10 дней.`,
+    ] as const;
+
+    const signOff = signature ? `\n\n${signature}` : '';
+    return `${greeting}\n\n${pick(gapIntros, s2)}\n\n${pick(gapBodies, s3)}\n\n${pick(gapCtas, s4)}${signOff}`;
+  }
+
+  if (style === 'mobile_trust') {
+    const mobIntros = [
+      `Открывал карточку «${business.name}» (${business.city}) со смартфона — видно, что у компании ${ratingFact}.`,
+      `Проверял, как новый клиент с телефона находит «${business.name}» в ${business.city} (${nicheLower}): ${ratingFact}, при этом ${siteFact}.`,
+      `Смотрел мобильный путь клиента в нише «${nicheLower}» по ${business.city} на примере «${business.name}».`,
+    ] as const;
+
+    const mobBodies = [
+      `Сейчас около 75% людей открывают карточки на ходу: просматривают 2–3 варианта, ищут кнопку «Узнать цену» или «Записаться в Telegram», и выбирают того, у кого быстрее и понятнее мобильная страница.`,
+      `Когда нет удобной мобильной посадки, клиент с телефона не понимает диапазон цен и откладывает обращение на «потом», которое часто не наступает.`,
+      `Компактный сайт, заточенный под смартфон (крупный прайс, фото работ и переход в мессенджер в 1 тап), удваивает долю обращений без роста рекламного бюджета.`,
+    ] as const;
+
+    const mobCtas = [
+      `Могу показать, как такой мобильный формат работает на похожей компании и сколько заявок он даёт. Прислать ссылку и пару тезисов?`,
+      `Если актуально усилить приём заявок с телефонов — напишите, подготовлю короткий набросок под «${business.name}».`,
+      `Готов собрать структуру мобильной страницы под ваши основные услуги за пару часов. Посмотрите, если отправлю сюда?`,
+    ] as const;
+
+    const signOff = signature ? `\n\n${signature}` : '';
+    return `${greeting}\n\n${pick(mobIntros, s2)}\n\n${pick(mobBodies, s3)}\n\n${pick(mobCtas, s4)}${signOff}`;
+  }
+
+  if (style === 'quick_concept') {
+    const conceptIntros = [
+      `Я веб-дизайнер и разработчик, делаю быстрые сайты под услуги в категории «${nicheLower}». Изучил «${business.name}» в ${business.city}: у вас ${ratingFact}, но ${siteFact}.`,
+      `Занимаюсь запуском сайтов для локального бизнеса. Обратил внимание на «${business.name}» (${business.city}) — ${ratingFact}, при этом ${siteFact}.`,
+      `Специализируюсь на упаковке компаний с высоким рейтингом на картах. Увидел «${business.name}» в ${business.city}: ${ratingFact}, однако ${siteFact}.`,
+    ] as const;
+
+    const conceptPitches = [
+      `Чтобы вы не тратили время на долгие созвоны и ТЗ, я обычно сразу собираю первый экран с вашим названием, рейтингом, ключевыми услугами и кнопкой записи — вы оцениваете живой макет и уже потом решаете, запускать ли проект целиком.`,
+      `Вместо общих презентаций могу бесплатно сделать 1–2 экрана интерактивного концепта именно под «${business.name}» на основе ваших реальных отзывов и преимуществ с ${sourceLabel}.`,
+      `Без брифов на 10 страниц: возьму факты из вашей карточки, упакую оффер и прайс в аккуратный прототип за 24 часа, чтобы можно было сразу посмотреть на телефоне.`,
+    ] as const;
+
+    const conceptCtas = [
+      `Сделать для «${business.name}» бесплатный демо-экран и прислать ссылку сюда? Ни к чему не обязывает.`,
+      `Если формат «сначала смотрю макет — потом обсуждаем запуск» подходит, дайте знать, и я соберу черновик первого экрана.`,
+      `Актуально получить такой концепт в ближайшие сутки? Отправлю ссылкой, откроется прямо в Telegram или браузере.`,
+    ] as const;
+
+    const signOff = signature ? `\n\n${signature}` : '';
+    return `${greeting}\n\n${pick(conceptIntros, s2)}\n\n${pick(conceptPitches, s3)}\n\n${pick(conceptCtas, s4)}${signOff}`;
   }
 
   // style === 'card_audit'

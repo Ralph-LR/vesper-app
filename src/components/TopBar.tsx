@@ -49,7 +49,6 @@ interface EventNotification {
 
 const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
   { id: 'search', label: 'Поиск' },
-  { id: 'volna', label: 'Волна' },
   { id: 'scripts', label: 'Скрипты' },
   { id: 'articles', label: 'Документы' },
   { id: 'chats', label: 'Чаты' },

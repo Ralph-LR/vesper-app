@@ -4,7 +4,6 @@ import {
   FileCheck2,
   FileText,
   MessageSquare,
-  Radio,
   Search,
 } from 'lucide-react';
 import { ActiveTab } from '../types';
@@ -20,7 +19,6 @@ const MOBILE_TABS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: 'search', label: 'Поиск', icon: Search },
-  { id: 'volna', label: 'Волна', icon: Radio },
   { id: 'scripts', label: 'Скрипты', icon: FileText },
   { id: 'articles', label: 'Документы', icon: FileCheck2 },
   { id: 'chats', label: 'Чаты', icon: MessageSquare },
@@ -36,7 +34,7 @@ export const MobileTabBar: React.FC<MobileTabBarProps> = ({
       aria-label="Мобильная навигация"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-[#27272a] bg-[#09090b]/95 px-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl md:hidden"
     >
-      <div className="mx-auto grid max-w-[480px] grid-cols-6 gap-0.5">
+      <div className="mx-auto grid max-w-[480px] grid-cols-5 gap-0.5">
         {MOBILE_TABS.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;

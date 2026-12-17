@@ -505,6 +505,32 @@
   will-change: transform, opacity;
 }
 
+/* Full-width dark-graphite & emerald shimmering accent banner for footer */
+@keyframes vesperx-footer-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.vesperx-footer-accent {
+  background-image: linear-gradient(
+    118deg,
+    rgba(10, 10, 13, 0.96) 0%,
+    rgba(16, 28, 24, 0.92) 28%,
+    rgba(16, 185, 129, 0.14) 50%,
+    rgba(19, 24, 28, 0.95) 72%,
+    rgba(9, 9, 11, 0.98) 100%
+  );
+  background-size: 240% 240%;
+  animation: vesperx-footer-shimmer 11s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-vesper-orb,
   .animate-vesper-radar,
@@ -525,7 +551,8 @@
   .vesperx-mesh-orb-c,
   .vesperx-volna-border-glow,
   .vesperx-watermark-breathe,
-  .vesperx-watermark-shimmer {
+  .vesperx-watermark-shimmer,
+  .vesperx-footer-accent {
     animation: none !important;
   }
 }
