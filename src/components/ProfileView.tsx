@@ -17,6 +17,7 @@ import {
   IdCard,
   Image as ImageIcon,
   Kanban,
+  KeyRound,
   Link2,
   List,
   Loader2,
@@ -28,7 +29,9 @@ import {
   Settings,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -42,6 +45,8 @@ import {
   ProfileTab,
   SiteReport,
   SiteStatus,
+  SupportTicket,
+  SupportTicketStatus,
   UserProfile,
 } from '../types';
 import {
@@ -52,7 +57,9 @@ import {
   validatePortfolioSubmission,
   XP_PER_VERIFIED_SITE,
 } from '../utils/vesperHelpers';
+import { getUiCopy } from '../utils/i18n';
 import { STATUS_META } from '../data/businesses';
+import { CATALOG_CITIES, CATALOG_NICHES } from '../data/offerGenerator';
 import {
   isValidUsername,
   normalizeUsername,
@@ -98,9 +105,12 @@ interface ProfileViewProps {
     amount: number;
     durationDays?: number;
     note?: string;
+    previewImageUrl?: string;
+    previewFile?: File | null;
   }) => void;
   onRemoveDeal: (businessId: string) => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void | Promise<{ error?: string }>;
+  onChangePassword?: (newPassword: string) => Promise<{ error?: string }>;
   onRefreshProfiles?: () => Promise<{ count: number; error?: string }>;
   onAdminUpdateUser: (
     targetUserId: string,
@@ -131,6 +141,7 @@ interface ProfileViewProps {
       rating?: number;
       websiteStatus?: SiteStatus;
       logoUrl?: string;
+      mapUrl?: string;
     }
   ) => Promise<{ error?: string }>;
   onAdminDeleteCompany: (companyId: string) => Promise<{ error?: string }>;
@@ -142,6 +153,12 @@ interface ProfileViewProps {
   onModerateSiteReport?: (
     reportId: string,
     action: 'approve' | 'reject'
+  ) => Promise<{ error?: string }>;
+  supportTickets?: SupportTicket[];
+  onRefreshSupportTickets?: () => Promise<{ count: number; error?: string }>;
+  onUpdateSupportTicketStatus?: (
+    ticketId: string,
+    status: SupportTicketStatus
   ) => Promise<{ error?: string }>;
   onPublishCase: (params: {
     clientName: string;
@@ -187,6 +204,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onCompleteDealVerified,
   onRemoveDeal,
   onUpdateProfile,
+  onChangePassword,
   onRefreshProfiles,
   onAdminUpdateUser,
   onAdminCreateCompany,
@@ -196,11 +214,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onAdminToggleCaseHidden,
   siteReports = [],
   onModerateSiteReport,
+  supportTickets = [],
+  onRefreshSupportTickets,
+  onUpdateSupportTicketStatus,
   onPublishCase,
   onOpenPublicCard,
   onSignOut,
   onNotify,
 }) => {
+  const copy = useMemo(() => getUiCopy(profile.language), [profile.language]);
   const [activeTab, setActiveTab] = useState<ProfileTab>('deals');
 
   useEffect(() => {
@@ -214,7 +236,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   // Manual deal creation modal state
   const [newDealModalOpen, setNewDealModalOpen] = useState(false);
   const [newDealClient, setNewDealClient] = useState('');
-  const [newDealAmount, setNewDealAmount] = useState('80000');
+  const [newDealAmount, setNewDealAmount] = useState('15000');
   const [newDealContact, setNewDealContact] = useState('');
   const [newDealStage, setNewDealStage] = useState<DealStage>('new');
   const [newDealError, setNewDealError] = useState<string | null>(null);
@@ -224,21 +246,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [completeClientName, setCompleteClientName] = useState('');
   const [completeUrl, setCompleteUrl] = useState('');
   const [completeAmount, setCompleteAmount] = useState('');
-  const [completeDuration, setCompleteDuration] = useState('14');
+  const [completeDuration, setCompleteDuration] = useState('7');
+  const [completePreviewUrl, setCompletePreviewUrl] = useState('');
+  const [uploadingCompletePreview, setUploadingCompletePreview] = useState(false);
   const [completeError, setCompleteError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
 
   const [showAddPortfolio, setShowAddPortfolio] = useState(false);
   const [pfClient, setPfClient] = useState('');
   const [pfCity, setPfCity] = useState(profile.city);
-  const [pfNiche, setPfNiche] = useState('Локальный бизнес');
+  const [pfNiche, setPfNiche] = useState('Авто и детейлинг');
   const [pfUrl, setPfUrl] = useState('');
-  const [pfAmount, setPfAmount] = useState('150000');
-  const [pfDays, setPfDays] = useState('14');
+  const [pfAmount, setPfAmount] = useState('10000');
+  const [pfDays, setPfDays] = useState('5');
   const [pfNote, setPfNote] = useState('');
+  const [pfPreviewUrl, setPfPreviewUrl] = useState('');
+  const [uploadingPfPreview, setUploadingPfPreview] = useState(false);
   const [pfError, setPfError] = useState<string | null>(null);
 
-  // Settings + Live Preview state
+  // Settings Block 1: Profile & Card + Live Preview state
   const [formName, setFormName] = useState(profile.name);
   const [formUsername, setFormUsername] = useState(profile.username);
   const [formCity, setFormCity] = useState(profile.city);
@@ -253,8 +279,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
 
+  // Settings Block 2: Work Preferences state
+  const [workDefaultCity, setWorkDefaultCity] = useState(profile.city || 'Все города');
+  const [workDefaultNiche, setWorkDefaultNiche] = useState(profile.defaultNiche || 'all');
+  const [workLanguage, setWorkLanguage] = useState<'ru' | 'en'>(profile.language ?? 'ru');
+  const [savingWorkPrefs, setSavingWorkPrefs] = useState(false);
+  const [savedWorkNotice, setSavedWorkNotice] = useState(false);
+
+  // Settings Block 3: Security state
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSaved, setPasswordSaved] = useState(false);
+
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
+  const pfPreviewInputRef = useRef<HTMLInputElement | null>(null);
+  const completePreviewInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setFormName(profile.name);
@@ -266,6 +308,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setFormBio(profile.bio ?? '');
     setFormAvatar(profile.avatarUrl);
     setFormBanner(profile.bannerUrl ?? '');
+    setWorkDefaultCity(profile.city || 'Все города');
+    setWorkDefaultNiche(profile.defaultNiche || 'all');
+    setWorkLanguage(profile.language ?? 'ru');
   }, [
     profile.name,
     profile.username,
@@ -276,6 +321,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     profile.bio,
     profile.avatarUrl,
     profile.bannerUrl,
+    profile.defaultNiche,
+    profile.language,
   ]);
 
   const businessMap = useMemo(() => {
@@ -340,9 +387,57 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setCompletingId(deal.businessId);
     setCompleteClientName(deal.clientName);
     setCompleteUrl(deal.liveUrl ?? '');
-    setCompleteAmount(String(deal.amount || 140000));
-    setCompleteDuration(String(deal.durationDays ?? 14));
+    setCompleteAmount(String(deal.amount || 15000));
+    setCompleteDuration(String(deal.durationDays ?? 7));
+    setCompletePreviewUrl(deal.previewImage ?? '');
     setCompleteError(null);
+  };
+
+  const handleUploadCaseScreenshot = async (
+    file: File | undefined,
+    target: 'portfolio' | 'complete'
+  ) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify('Поддерживаются изображения PNG, JPG и WebP');
+      return;
+    }
+    if (file.size > MAX_MEDIA_BYTES) {
+      onNotify('Скриншот больше 4 МБ — выберите файл полегче');
+      return;
+    }
+
+    if (target === 'portfolio') {
+      setUploadingPfPreview(true);
+      setPfError(null);
+    } else {
+      setUploadingCompletePreview(true);
+      setCompleteError(null);
+    }
+
+    const res = await uploadProfileMediaToAvatars(file, profile.id, 'case', MAX_MEDIA_BYTES);
+
+    if (target === 'portfolio') {
+      setUploadingPfPreview(false);
+      if (res.error || !res.publicUrl) {
+        const msg = res.error ?? 'Не удалось загрузить скриншот в облако';
+        setPfError(msg);
+        onNotify(msg);
+        return;
+      }
+      setPfPreviewUrl(res.publicUrl);
+      onNotify('Скриншот сайта загружен в облако');
+    } else {
+      setUploadingCompletePreview(false);
+      if (res.error || !res.publicUrl) {
+        const msg = res.error ?? 'Не удалось загрузить скриншот в облако';
+        setCompleteError(msg);
+        onNotify(msg);
+        return;
+      }
+      setCompletePreviewUrl(res.publicUrl);
+      onNotify('Скриншот сайта загружен в облако');
+    }
   };
 
   const handleConfirmDealCompletion = (deal: DealRecord) => {
@@ -367,13 +462,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         nicheLabel: deal.nicheLabel,
         liveUrl: check.normalizedUrl!,
         amount: Number(completeAmount) || deal.amount,
-        durationDays: Math.max(1, Number(completeDuration) || 14),
+        durationDays: Math.max(1, Number(completeDuration) || 7),
         note: deal.note,
+        previewImageUrl: completePreviewUrl || undefined,
       });
       setVerifying(false);
       setCompletingId(null);
+      setCompletePreviewUrl('');
       onNotify(`Проект подтверждён! +${XP_PER_VERIFIED_SITE} XP начислено и кейс опубликован.`);
-    }, 450);
+    }, 350);
   };
 
   const handleSubmitStandalonePortfolio = (e: React.FormEvent) => {
@@ -397,17 +494,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         city: pfCity || profile.city,
         nicheLabel: pfNiche || 'Локальный бизнес',
         liveUrl: check.normalizedUrl!,
-        amount: Number(pfAmount) || 120000,
-        durationDays: Math.max(1, Number(pfDays) || 14),
+        amount: Number(pfAmount) || 10000,
+        durationDays: Math.max(1, Number(pfDays) || 5),
         note: pfNote.trim() || 'Разработка и запуск современного сайта',
+        previewImageUrl: pfPreviewUrl || undefined,
       });
       setVerifying(false);
       setShowAddPortfolio(false);
       setPfClient('');
       setPfUrl('');
       setPfNote('');
-      onNotify(`Сайт добавлен в портфолио и «Кейсы» (+${XP_PER_VERIFIED_SITE} XP)`);
-    }, 450);
+      setPfPreviewUrl('');
+      onNotify(`Работа добавлена в портфолио, визитку и витрину (+${XP_PER_VERIFIED_SITE} XP)`);
+    }, 350);
   };
 
   const handleUploadMediaFile = async (
@@ -503,8 +602,72 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       return;
     }
     setSavedNotice(true);
-    onNotify('Профиль сохранён в облаке');
+    onNotify('Профиль и визитка сохранены в облаке');
     window.setTimeout(() => setSavedNotice(false), 2000);
+  };
+
+  const handleSaveWorkPrefs = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWorkPrefs(true);
+    const cleanCity = workDefaultCity.trim() || 'Россия';
+    const res = await onUpdateProfile({
+      city: cleanCity,
+      defaultNiche: workDefaultNiche || 'all',
+      language: workLanguage,
+    });
+    setSavingWorkPrefs(false);
+    if (res && res.error) {
+      onNotify(res.error);
+      return;
+    }
+    setSavedWorkNotice(true);
+    onNotify(
+      workLanguage === 'en'
+        ? 'Workspace preferences saved'
+        : 'Параметры работы сохранены в облаке'
+    );
+    window.setTimeout(() => setSavedWorkNotice(false), 2000);
+  };
+
+  const handleSwitchLanguage = async (nextLang: 'ru' | 'en') => {
+    setWorkLanguage(nextLang);
+    const res = await onUpdateProfile({ language: nextLang });
+    if (res && res.error) {
+      onNotify(res.error);
+      return;
+    }
+    onNotify(
+      nextLang === 'en'
+        ? 'Interface language switched to English'
+        : 'Язык интерфейса переключён на русский'
+    );
+  };
+
+  const handleChangePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordError(null);
+    if (newPassword.trim().length < 6) {
+      setPasswordError('Новый пароль должен содержать минимум 6 символов.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Пароли не совпадают.');
+      return;
+    }
+    if (!onChangePassword) return;
+    setSavingPassword(true);
+    const res = await onChangePassword(newPassword);
+    setSavingPassword(false);
+    if (res.error) {
+      setPasswordError(res.error);
+      onNotify(res.error);
+      return;
+    }
+    setNewPassword('');
+    setConfirmPassword('');
+    setPasswordSaved(true);
+    onNotify('Пароль успешно обновлён');
+    window.setTimeout(() => setPasswordSaved(false), 2200);
   };
 
   const handleExportCsv = () => {
@@ -517,15 +680,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const tabs: { id: ProfileTab; label: string; count?: number; icon: React.ReactNode }[] = [
-    { id: 'deals', label: 'Сделки', count: allDealsList.length, icon: <Briefcase className="h-3.5 w-3.5" /> },
-    { id: 'favorites', label: 'Избранное', count: favoriteBusinesses.length, icon: <Heart className="h-3.5 w-3.5" /> },
-    { id: 'portfolio', label: 'Портфолио', count: completedPortfolio.length, icon: <FolderCheck className="h-3.5 w-3.5" /> },
-    { id: 'analytics', label: 'Аналитика', icon: <BarChart3 className="h-3.5 w-3.5" /> },
-    { id: 'calculator', label: 'Калькулятор КП', icon: <Calculator className="h-3.5 w-3.5" /> },
-    { id: 'card', label: 'Визитка', icon: <IdCard className="h-3.5 w-3.5" /> },
-    { id: 'settings', label: 'Настройки', icon: <Settings className="h-3.5 w-3.5" /> },
+    { id: 'deals', label: copy.profileTabs.deals, count: allDealsList.length, icon: <Briefcase className="h-3.5 w-3.5" /> },
+    { id: 'favorites', label: copy.profileTabs.favorites, count: favoriteBusinesses.length, icon: <Heart className="h-3.5 w-3.5" /> },
+    { id: 'portfolio', label: copy.profileTabs.portfolio, count: completedPortfolio.length, icon: <FolderCheck className="h-3.5 w-3.5" /> },
+    { id: 'analytics', label: copy.profileTabs.analytics, icon: <BarChart3 className="h-3.5 w-3.5" /> },
+    { id: 'calculator', label: copy.profileTabs.calculator, icon: <Calculator className="h-3.5 w-3.5" /> },
+    { id: 'card', label: copy.profileTabs.card, icon: <IdCard className="h-3.5 w-3.5" /> },
+    { id: 'settings', label: copy.profileTabs.settings, icon: <Settings className="h-3.5 w-3.5" /> },
     ...(isAdmin
-      ? [{ id: 'admin' as ProfileTab, label: 'Админ-панель', icon: <Shield className="h-3.5 w-3.5" /> }]
+      ? [{ id: 'admin' as ProfileTab, label: copy.profileTabs.admin, icon: <Shield className="h-3.5 w-3.5" /> }]
       : []),
   ];
 
@@ -822,13 +985,60 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     className="h-10 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 font-mono text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
                   />
                 </div>
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <input
+                    ref={completePreviewInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadCaseScreenshot(e.target.files?.[0], 'complete');
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingCompletePreview}
+                    onClick={() => completePreviewInputRef.current?.click()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3 text-[12.5px] font-medium text-neutral-200 hover:border-white/25 hover:text-white disabled:opacity-50"
+                  >
+                    {uploadingCompletePreview ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {uploadingCompletePreview
+                        ? 'Загружаем скриншот...'
+                        : completePreviewUrl
+                          ? 'Заменить скриншот сайта'
+                          : 'Загрузить скриншот сайта'}
+                    </span>
+                  </button>
+                  {completePreviewUrl && (
+                    <div className="flex items-center gap-2">
+                      <img
+                        src={completePreviewUrl}
+                        alt="Превью скриншота"
+                        className="h-9 w-16 rounded-lg border border-white/15 object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setCompletePreviewUrl('')}
+                        className="text-[11.5px] text-neutral-400 hover:text-white"
+                      >
+                        Убрать
+                      </button>
+                    </div>
+                  )}
+                </div>
                 {completeError && (
                   <p className="mt-2 text-[12.5px] text-rose-400">{completeError}</p>
                 )}
                 <div className="mt-3 flex items-center gap-2">
                   <button
                     type="button"
-                    disabled={verifying}
+                    disabled={verifying || uploadingCompletePreview}
                     onClick={() => handleConfirmDealCompletion(deals[completingId])}
                     className="inline-flex h-9 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-60"
                   >
@@ -1260,9 +1470,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div>
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               <p className="text-[13.5px] text-neutral-400">
-                Каждый сданный сайт проходит проверку ссылки{' '}
-                <span className="font-mono text-white">https://</span> и уникальности домена — после чего начисляется{' '}
-                <span className="font-mono text-emerald-300">+{XP_PER_VERIFIED_SITE} XP</span>.
+                Загружайте скриншот сайта, нишу и чек — проект сразу попадёт в вашу визитку и витрину работ VesperX (+
+                <span className="font-mono text-emerald-300">{XP_PER_VERIFIED_SITE} XP</span>).
               </p>
               <button
                 type="button"
@@ -1280,90 +1489,179 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {showAddPortfolio && (
               <form
                 onSubmit={handleSubmitStandalonePortfolio}
-                className="mb-6 rounded-2xl border border-white/[0.14] bg-white/[0.04] p-5 backdrop-blur-2xl"
+                className="mb-6 rounded-2xl border border-[#27272a] bg-[#121212]/95 p-5 backdrop-blur-2xl"
               >
                 <h3 className="font-display text-[15.5px] font-semibold text-white">
-                  Добавить подтверждённый сданный сайт
+                  Добавить выполненный сайт в портфолио
                 </h3>
                 <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  <input
-                    type="text"
-                    value={pfClient}
-                    onChange={(e) => setPfClient(e.target.value)}
-                    placeholder="Название клиента *"
-                    className="h-10 rounded-xl border border-white/[0.1] bg-black/50 px-3 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={pfUrl}
-                    onChange={(e) => {
-                      setPfUrl(e.target.value);
-                      if (pfError) setPfError(null);
-                    }}
-                    placeholder="https://client-site.ru *"
-                    className="h-10 rounded-xl border border-white/[0.1] bg-black/50 px-3 font-mono text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={pfCity}
-                    onChange={(e) => setPfCity(e.target.value)}
-                    placeholder="Город"
-                    className="h-10 rounded-xl border border-white/[0.1] bg-black/50 px-3 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={pfNiche}
-                    onChange={(e) => setPfNiche(e.target.value)}
-                    placeholder="Ниша"
-                    className="h-10 rounded-xl border border-white/[0.1] bg-black/50 px-3 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    value={pfAmount}
-                    onChange={(e) => setPfAmount(e.target.value)}
-                    placeholder="Итоговый чек (₽)"
-                    className="h-10 rounded-xl border border-white/[0.1] bg-black/50 px-3 font-mono text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    value={pfDays}
-                    onChange={(e) => setPfDays(e.target.value)}
-                    placeholder="Срок (дней)"
-                    className="h-10 rounded-xl border border-white/[0.1] bg-black/50 px-3 font-mono text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                  />
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Название клиента *</label>
+                    <input
+                      type="text"
+                      value={pfClient}
+                      onChange={(e) => setPfClient(e.target.value)}
+                      placeholder="Например: Детейлинг Гранит"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Ссылка на сайт *</label>
+                    <input
+                      type="text"
+                      value={pfUrl}
+                      onChange={(e) => {
+                        setPfUrl(e.target.value);
+                        if (pfError) setPfError(null);
+                      }}
+                      placeholder="https://client-site.ru"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Город</label>
+                    <input
+                      type="text"
+                      value={pfCity}
+                      onChange={(e) => setPfCity(e.target.value)}
+                      placeholder="Москва"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Ниша</label>
+                    <input
+                      type="text"
+                      list="vesper-portfolio-niches"
+                      value={pfNiche}
+                      onChange={(e) => setPfNiche(e.target.value)}
+                      placeholder="Например: Авто и детейлинг"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+                    />
+                    <datalist id="vesper-portfolio-niches">
+                      {CATALOG_NICHES.filter((n) => n.id !== 'all').map((niche) => (
+                        <option key={niche.id} value={niche.label} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Итоговый чек (₽)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={500}
+                      value={pfAmount}
+                      onChange={(e) => setPfAmount(e.target.value)}
+                      placeholder="10000"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Срок (дней)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={pfDays}
+                      onChange={(e) => setPfDays(e.target.value)}
+                      placeholder="5"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
                 </div>
+
+                {/* Screenshot Upload to Cloud Storage (`avatars` bucket) */}
+                <div className="mt-3 rounded-xl border border-[#27272a] bg-[#09090b] p-3.5">
+                  <input
+                    ref={pfPreviewInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadCaseScreenshot(e.target.files?.[0], 'portfolio');
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[12.5px] font-medium text-neutral-200">
+                        Скриншот готового сайта (для визитки и витрины)
+                      </p>
+                      <p className="mt-0.5 text-[11.5px] text-neutral-500">
+                        PNG, JPG или WebP до 4 МБ — загружается в облако платформы
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={uploadingPfPreview}
+                        onClick={() => pfPreviewInputRef.current?.click()}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#121212] px-3.5 text-[12.5px] font-medium text-white transition-colors hover:border-white/25 disabled:opacity-50"
+                      >
+                        {uploadingPfPreview ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {uploadingPfPreview
+                            ? 'Загружаем...'
+                            : pfPreviewUrl
+                              ? 'Заменить скриншот'
+                              : 'Загрузить скриншот'}
+                        </span>
+                      </button>
+                      {pfPreviewUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setPfPreviewUrl('')}
+                          className="h-9 rounded-xl border border-[#27272a] px-3 text-[12px] text-neutral-400 hover:text-white"
+                        >
+                          Сброс
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {pfPreviewUrl && (
+                    <div className="mt-3 overflow-hidden rounded-xl border border-white/10">
+                      <img
+                        src={pfPreviewUrl}
+                        alt="Предпросмотр скриншота сайта"
+                        className="aspect-[16/9] max-h-52 w-full object-cover"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <input
                   type="text"
                   value={pfNote}
                   onChange={(e) => setPfNote(e.target.value)}
-                  placeholder="Кратко: что сделали"
-                  className="mt-3 h-10 w-full rounded-xl border border-white/[0.1] bg-black/50 px-3 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+                  placeholder="Кратко: что сделали и какой результат получил клиент"
+                  className="mt-3 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
                 />
                 {pfError && <p className="mt-2.5 text-[12.5px] text-rose-400">{pfError}</p>}
                 <div className="mt-4 flex items-center gap-2">
                   <button
                     type="submit"
-                    disabled={verifying}
-                    className="inline-flex h-9 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-60"
+                    disabled={verifying || uploadingPfPreview}
+                    className="inline-flex h-9.5 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-60"
                   >
                     {verifying ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Проверяем...
+                        Сохраняем...
                       </>
                     ) : (
                       <>
                         <ShieldCheck className="h-4 w-4" />
-                        Подтвердить (+{XP_PER_VERIFIED_SITE} XP)
+                        Опубликовать (+{XP_PER_VERIFIED_SITE} XP)
                       </>
                     )}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowAddPortfolio(false)}
-                    className="h-9 px-3 text-[12.5px] text-neutral-400 hover:text-white"
+                    className="h-9.5 px-3 text-[12.5px] text-neutral-400 hover:text-white"
                   >
                     Отмена
                   </button>
@@ -1371,46 +1669,81 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </form>
             )}
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {completedPortfolio.map((proj) => (
-                <div key={proj.businessId} className="vesper-glass vesper-glass-hover rounded-2xl p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="font-display text-[16px] font-semibold text-white">
-                        {proj.clientName}
-                      </h3>
-                      <p className="text-[12.5px] text-neutral-400">
-                        {proj.city} · {proj.nicheLabel}
-                      </p>
-                    </div>
-                    <span className="inline-flex items-center gap-1 font-mono text-[12px] font-semibold text-emerald-300">
-                      <ShieldCheck className="h-3.5 w-3.5" />+
-                      {proj.xpAwarded ?? XP_PER_VERIFIED_SITE} XP
-                    </span>
-                  </div>
-                  {proj.note && (
-                    <p className="mt-2.5 text-[13.5px] leading-relaxed text-neutral-300">
-                      {proj.note}
-                    </p>
-                  )}
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
-                    <a
-                      href={proj.liveUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-mono text-[12px] text-neutral-300 hover:text-white"
+            {completedPortfolio.length === 0 ? (
+              <div className="rounded-2xl border border-[#27272a] bg-[#121212]/80 p-10 text-center">
+                <p className="font-display text-[16px] font-semibold text-white">
+                  В портфолио пока нет сданных проектов
+                </p>
+                <p className="mt-1 text-[13px] text-neutral-400">
+                  Нажмите «Сдать проект», чтобы добавить первую работу со скриншотом — она сразу попадёт в визитку и витрину VesperX.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {completedPortfolio.map((proj) => {
+                  const matchedCase = allCases.find(
+                    (c) =>
+                      c.liveUrl &&
+                      proj.liveUrl &&
+                      c.liveUrl.toLowerCase() === proj.liveUrl.toLowerCase()
+                  );
+                  const thumb = proj.previewImage || matchedCase?.previewImage;
+                  return (
+                    <div
+                      key={proj.businessId}
+                      className="vesper-glass vesper-glass-hover overflow-hidden rounded-2xl"
                     >
-                      <Link2 className="h-3.5 w-3.5" />
-                      {proj.liveUrl?.replace(/^https?:\/\//, '')}
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </a>
-                    <span className="font-mono text-[13px] font-semibold text-white">
-                      {formatRub(proj.amount)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
+                      {thumb && (
+                        <div className="aspect-[16/9] w-full overflow-hidden border-b border-white/[0.07] bg-[#09090b]">
+                          <img
+                            src={thumb}
+                            alt={proj.clientName}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="p-5">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <h3 className="font-display text-[16px] font-semibold text-white">
+                              {proj.clientName}
+                            </h3>
+                            <p className="text-[12.5px] text-neutral-400">
+                              {proj.city} · {proj.nicheLabel}
+                            </p>
+                          </div>
+                          <span className="inline-flex items-center gap-1 font-mono text-[12px] font-semibold text-emerald-300">
+                            <ShieldCheck className="h-3.5 w-3.5" />+
+                            {proj.xpAwarded ?? XP_PER_VERIFIED_SITE} XP
+                          </span>
+                        </div>
+                        {proj.note && (
+                          <p className="mt-2.5 text-[13.5px] leading-relaxed text-neutral-300">
+                            {proj.note}
+                          </p>
+                        )}
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
+                          <a
+                            href={proj.liveUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-mono text-[12px] text-neutral-300 hover:text-white"
+                          >
+                            <Link2 className="h-3.5 w-3.5" />
+                            {proj.liveUrl?.replace(/^https?:\/\//, '')}
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </a>
+                          <span className="font-mono text-[13px] font-semibold text-white">
+                            {formatRub(proj.amount)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -1425,7 +1758,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           />
         )}
 
-        {/* 6. КАЛЬКУЛЯТОР КП */}
+        {/* 6. КАЛЬКУЛЯТОР ЦЕНЫ */}
         {activeTab === 'calculator' && (
           <ProfileCalculatorTab profile={profile} onNotify={onNotify} />
         )}
@@ -1436,242 +1769,466 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             profile={profile}
             rankInfo={rankInfo}
             completedPortfolio={completedPortfolio}
+            userCases={allCases.filter(
+              (c) =>
+                !c.isHidden &&
+                (c.authorId === profile.id ||
+                  normalizeUsername(c.authorUsername) === normalizeUsername(profile.username))
+            )}
             onOpenPublicCard={onOpenPublicCard}
             onNotify={onNotify}
           />
         )}
 
-        {/* 8. НАСТРОЙКИ (Two-Column Discord Layout with Photo/GIF Upload + Live Preview) */}
+        {/* 8. НАСТРОЙКИ — 3 ЧЁТКИХ БЛОКА */}
         {activeTab === 'settings' && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,380px)] lg:items-start">
-            {/* LEFT COLUMN: Editing Form */}
-            <form onSubmit={handleSaveSettings} className="vesper-glass rounded-3xl p-6 space-y-5">
-              <div>
-                <h2 className="font-display text-[18px] font-bold text-white">
-                  Профиль и оформление
-                </h2>
-                <p className="mt-0.5 text-[13px] text-neutral-400">
-                  Загрузите фото или GIF для аватара и баннера напрямую с устройства — всё открыто бесплатно.
-                </p>
-              </div>
+            {/* LEFT COLUMN: 3 Structured Settings Blocks */}
+            <div className="space-y-5">
+              {/* BLOCK 1: Профиль и визитка */}
+              <form
+                onSubmit={handleSaveSettings}
+                className="rounded-3xl border border-[#27272a] bg-[#121212]/90 p-6 backdrop-blur-2xl space-y-5"
+              >
+                <div>
+                  <h2 className="font-display text-[17px] font-bold text-white">
+                    {copy.settings.blockProfileTitle}
+                  </h2>
+                  <p className="mt-0.5 text-[13px] text-neutral-400">
+                    {copy.settings.blockProfileDesc}
+                  </p>
+                </div>
 
-              {/* Hidden File Inputs */}
-              <input
-                ref={avatarInputRef}
-                type="file"
-                accept="image/*,.gif"
-                className="hidden"
-                onChange={(e) => {
-                  void handleUploadMediaFile(e.target.files?.[0], 'avatar');
-                  e.target.value = '';
-                }}
-              />
-              <input
-                ref={bannerInputRef}
-                type="file"
-                accept="image/*,.gif"
-                className="hidden"
-                onChange={(e) => {
-                  void handleUploadMediaFile(e.target.files?.[0], 'banner');
-                  e.target.value = '';
-                }}
-              />
+                {/* Hidden File Inputs */}
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*,.gif"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleUploadMediaFile(e.target.files?.[0], 'avatar');
+                    e.target.value = '';
+                  }}
+                />
+                <input
+                  ref={bannerInputRef}
+                  type="file"
+                  accept="image/*,.gif"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleUploadMediaFile(e.target.files?.[0], 'banner');
+                    e.target.value = '';
+                  }}
+                />
 
-              {/* Media Uploads: Photo/GIF Avatar & Banner */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-2xl border border-white/[0.08] bg-black/45 p-3.5">
-                  <p className="text-[12px] font-medium text-neutral-300">Аватар (Фото / GIF)</p>
-                  <div className="mt-2.5 flex items-center gap-3">
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.15] bg-neutral-900 font-display text-[14px] font-bold text-white">
-                      {formAvatar ? (
-                        <img src={formAvatar} alt="Аватар" className="h-full w-full object-cover" />
-                      ) : (
-                        previewInitials
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        disabled={uploadingMedia !== null}
-                        onClick={() => avatarInputRef.current?.click()}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[12px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-60"
-                      >
-                        {uploadingMedia === 'avatar' ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {/* Media Uploads: Cloud Avatar & Banner */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-2xl border border-[#27272a] bg-[#09090b] p-3.5">
+                    <p className="text-[12px] font-medium text-neutral-300">Аватар (Фото / GIF)</p>
+                    <div className="mt-2.5 flex items-center gap-3">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.15] bg-neutral-900 font-display text-[14px] font-bold text-white">
+                        {formAvatar ? (
+                          <img src={formAvatar} alt="Аватар" className="h-full w-full object-cover" />
                         ) : (
-                          <Camera className="h-3.5 w-3.5" />
+                          previewInitials
                         )}
-                        {uploadingMedia === 'avatar' ? 'Загрузка...' : 'Загрузить'}
-                      </button>
-                      {formAvatar && (
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
                         <button
                           type="button"
                           disabled={uploadingMedia !== null}
-                          onClick={() => {
-                            setFormAvatar('');
-                            void onUpdateProfile({ avatarUrl: '' });
-                          }}
-                          className="h-8 rounded-lg border border-white/[0.1] px-2 text-[11.5px] text-neutral-400 hover:text-white"
+                          onClick={() => avatarInputRef.current?.click()}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[12px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-60"
                         >
-                          Сброс
+                          {uploadingMedia === 'avatar' ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Camera className="h-3.5 w-3.5" />
+                          )}
+                          {uploadingMedia === 'avatar' ? 'Загрузка...' : 'Загрузить'}
                         </button>
-                      )}
+                        {formAvatar && (
+                          <button
+                            type="button"
+                            disabled={uploadingMedia !== null}
+                            onClick={() => {
+                              setFormAvatar('');
+                              void onUpdateProfile({ avatarUrl: '' });
+                            }}
+                            className="h-8 rounded-lg border border-[#27272a] px-2 text-[11.5px] text-neutral-400 hover:text-white"
+                          >
+                            Сброс
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-[#27272a] bg-[#09090b] p-3.5">
+                    <p className="text-[12px] font-medium text-neutral-300">Баннер (Фото / GIF)</p>
+                    <div className="mt-2.5 flex items-center gap-3">
+                      <div className="flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/[0.15] bg-neutral-900 text-neutral-500">
+                        {formBanner ? (
+                          <img src={formBanner} alt="Баннер" className="h-full w-full object-cover" />
+                        ) : (
+                          <ImageIcon className="h-4 w-4" />
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={uploadingMedia !== null}
+                          onClick={() => bannerInputRef.current?.click()}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[12px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-60"
+                        >
+                          {uploadingMedia === 'banner' ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ImageIcon className="h-3.5 w-3.5" />
+                          )}
+                          {uploadingMedia === 'banner' ? 'Загрузка...' : 'Загрузить'}
+                        </button>
+                        {formBanner && (
+                          <button
+                            type="button"
+                            disabled={uploadingMedia !== null}
+                            onClick={() => {
+                              setFormBanner('');
+                              void onUpdateProfile({ bannerUrl: '' });
+                            }}
+                            className="h-8 rounded-lg border border-[#27272a] px-2 text-[11.5px] text-neutral-400 hover:text-white"
+                          >
+                            Сброс
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-white/[0.08] bg-black/45 p-3.5">
-                  <p className="text-[12px] font-medium text-neutral-300">Баннер (Фото / GIF)</p>
-                  <div className="mt-2.5 flex items-center gap-3">
-                    <div className="flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/[0.15] bg-neutral-900 text-neutral-500">
-                      {formBanner ? (
-                        <img src={formBanner} alt="Баннер" className="h-full w-full object-cover" />
-                      ) : (
-                        <ImageIcon className="h-4 w-4" />
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        disabled={uploadingMedia !== null}
-                        onClick={() => bannerInputRef.current?.click()}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-[12px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-60"
-                      >
-                        {uploadingMedia === 'banner' ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <ImageIcon className="h-3.5 w-3.5" />
-                        )}
-                        {uploadingMedia === 'banner' ? 'Загрузка...' : 'Загрузить'}
-                      </button>
-                      {formBanner && (
-                        <button
-                          type="button"
-                          disabled={uploadingMedia !== null}
-                          onClick={() => {
-                            setFormBanner('');
-                            void onUpdateProfile({ bannerUrl: '' });
-                          }}
-                          className="h-8 rounded-lg border border-white/[0.1] px-2 text-[11.5px] text-neutral-400 hover:text-white"
-                        >
-                          Сброс
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Fields */}
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label className="text-[12px] text-neutral-400">Имя и фамилия</label>
-                  <input
-                    type="text"
-                    value={formName}
-                    onChange={(e) => setFormName(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13.5px] text-white focus:border-white/30 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[12px] text-neutral-400">Никнейм (@username)</label>
-                  <div className="relative mt-1">
-                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-neutral-500">
-                      @
-                    </span>
+                {/* Fields */}
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[12px] text-neutral-400">Имя и фамилия</label>
                     <input
                       type="text"
-                      value={formUsername}
-                      onChange={(e) =>
-                        setFormUsername(
-                          e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24)
-                        )
-                      }
-                      className="h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 pl-7 pr-3 font-mono text-[13.5px] text-white focus:border-white/30 focus:outline-none"
+                      value={formName}
+                      onChange={(e) => setFormName(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[12px] text-neutral-400">Никнейм (@username)</label>
+                    <div className="relative mt-1">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-neutral-500">
+                        @
+                      </span>
+                      <input
+                        type="text"
+                        value={formUsername}
+                        onChange={(e) =>
+                          setFormUsername(
+                            e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24)
+                          )
+                        }
+                        className="h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] pl-7 pr-3 font-mono text-[13.5px] text-white focus:border-white/30 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[12px] text-neutral-400">Город</label>
+                    <input
+                      type="text"
+                      value={formCity}
+                      onChange={(e) => setFormCity(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[12px] text-neutral-400">Специализация</label>
+                    <input
+                      type="text"
+                      value={formRole}
+                      onChange={(e) => setFormRole(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white focus:border-white/30 focus:outline-none"
                     />
                   </div>
                 </div>
-                <div>
-                  <label className="text-[12px] text-neutral-400">Город</label>
-                  <input
-                    type="text"
-                    value={formCity}
-                    onChange={(e) => setFormCity(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13.5px] text-white focus:border-white/30 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[12px] text-neutral-400">Специализация</label>
-                  <input
-                    type="text"
-                    value={formRole}
-                    onChange={(e) => setFormRole(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13.5px] text-white focus:border-white/30 focus:outline-none"
-                  />
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label className="text-[12px] text-neutral-400">Ссылка на Telegram</label>
-                  <input
-                    type="text"
-                    value={formTelegram}
-                    onChange={(e) => setFormTelegram(e.target.value)}
-                    placeholder="https://t.me/username или @username"
-                    className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                  />
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[12px] text-neutral-400">Ссылка на Telegram</label>
+                    <input
+                      type="text"
+                      value={formTelegram}
+                      onChange={(e) => setFormTelegram(e.target.value)}
+                      placeholder="https://t.me/username или @username"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-[12px] text-neutral-400">Ссылка на портфолио</label>
+                    <input
+                      type="text"
+                      value={formPortfolio}
+                      onChange={(e) => setFormPortfolio(e.target.value)}
+                      placeholder="https://my-portfolio.ru"
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div>
-                  <label className="text-[12px] text-neutral-400">Ссылка на портфолио</label>
-                  <input
-                    type="text"
-                    value={formPortfolio}
-                    onChange={(e) => setFormPortfolio(e.target.value)}
-                    placeholder="https://my-portfolio.ru"
-                    className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  <label className="text-[12px] text-neutral-400">О себе (отображается в карточке и визитке)</label>
+                  <textarea
+                    rows={3}
+                    value={formBio}
+                    onChange={(e) => setFormBio(e.target.value)}
+                    placeholder="Расскажите, какие сайты и продукты создаёте..."
+                    className="mt-1 w-full resize-none rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                   />
                 </div>
-              </div>
 
-              <div>
-                <label className="text-[12px] text-neutral-400">О себе (отображается в карточке)</label>
-                <textarea
-                  rows={3}
-                  value={formBio}
-                  onChange={(e) => setFormBio(e.target.value)}
-                  placeholder="Расскажите, какие сайты и продукты создаёте..."
-                  className="mt-1 w-full resize-none rounded-xl border border-white/[0.1] bg-black/55 p-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
-
-              {settingsError && (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-[12.5px] text-rose-200">
-                  {settingsError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-white px-5 text-[13.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
-              >
-                {savingSettings ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Сохраняем...</span>
-                  </>
-                ) : savedNotice ? (
-                  <>
-                    <Check className="h-4 w-4 text-emerald-700" />
-                    <span>Сохранено в облаке</span>
-                  </>
-                ) : (
-                  <span>Сохранить изменения</span>
+                {settingsError && (
+                  <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-[12.5px] text-rose-200">
+                    {settingsError}
+                  </div>
                 )}
-              </button>
-            </form>
+
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="inline-flex h-10.5 items-center gap-2 rounded-xl bg-white px-5 text-[13.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+                >
+                  {savingSettings ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Сохраняем...</span>
+                    </>
+                  ) : savedNotice ? (
+                    <>
+                      <Check className="h-4 w-4 text-emerald-700" />
+                      <span>Сохранено в облаке</span>
+                    </>
+                  ) : (
+                    <span>Сохранить профиль и визитку</span>
+                  )}
+                </button>
+              </form>
+
+              {/* BLOCK 2: Параметры работы */}
+              <form
+                onSubmit={handleSaveWorkPrefs}
+                className="rounded-3xl border border-[#27272a] bg-[#121212]/90 p-6 backdrop-blur-2xl space-y-4"
+              >
+                <div className="flex items-start gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-neutral-300">
+                    <SlidersHorizontal className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-[17px] font-bold text-white">
+                      {copy.settings.blockWorkTitle}
+                    </h2>
+                    <p className="mt-0.5 text-[13px] text-neutral-400">
+                      {copy.settings.blockWorkDesc}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[12px] text-neutral-400">
+                      {copy.settings.defaultCityLabel}
+                    </label>
+                    <select
+                      value={
+                        (CATALOG_CITIES as readonly string[]).includes(workDefaultCity)
+                          ? workDefaultCity
+                          : 'Все города'
+                      }
+                      onChange={(e) => setWorkDefaultCity(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white focus:border-white/30 focus:outline-none"
+                    >
+                      {CATALOG_CITIES.map((city) => (
+                        <option key={city} value={city} className="bg-[#09090b]">
+                          {city}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[12px] text-neutral-400">
+                      {copy.settings.defaultNicheLabel}
+                    </label>
+                    <select
+                      value={workDefaultNiche}
+                      onChange={(e) => setWorkDefaultNiche(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white focus:border-white/30 focus:outline-none"
+                    >
+                      {CATALOG_NICHES.map((niche) => (
+                        <option key={niche.id} value={niche.id} className="bg-[#09090b]">
+                          {niche.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#27272a] bg-[#09090b] px-4 py-3">
+                  <div>
+                    <p className="text-[13px] font-medium text-white">
+                      {copy.settings.languageLabel}
+                    </p>
+                    <p className="text-[11.5px] text-neutral-500">
+                      RU / EN
+                    </p>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Переключатель языка интерфейса"
+                    className="inline-flex rounded-xl border border-[#27272a] bg-[#121212] p-1"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleSwitchLanguage('ru')}
+                      className={`rounded-lg px-3.5 py-1.5 text-[12px] font-semibold transition-colors ${
+                        workLanguage === 'ru'
+                          ? 'bg-white text-black'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      RU
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSwitchLanguage('en')}
+                      className={`rounded-lg px-3.5 py-1.5 text-[12px] font-semibold transition-colors ${
+                        workLanguage === 'en'
+                          ? 'bg-white text-black'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      EN
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingWorkPrefs}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/[0.08] px-4.5 text-[13px] font-semibold text-white transition-colors hover:bg-white/[0.14] active:scale-[0.98] disabled:opacity-50"
+                >
+                  {savingWorkPrefs ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Сохраняем...</span>
+                    </>
+                  ) : savedWorkNotice ? (
+                    <>
+                      <Check className="h-4 w-4 text-emerald-400" />
+                      <span>Параметры сохранены</span>
+                    </>
+                  ) : (
+                    <span>{copy.settings.saveWorkBtn}</span>
+                  )}
+                </button>
+              </form>
+
+              {/* BLOCK 3: Безопасность */}
+              <div className="rounded-3xl border border-[#27272a] bg-[#121212]/90 p-6 backdrop-blur-2xl space-y-5">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-neutral-300">
+                    <KeyRound className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-[17px] font-bold text-white">
+                      {copy.settings.blockSecurityTitle}
+                    </h2>
+                    <p className="mt-0.5 text-[13px] text-neutral-400">
+                      {copy.settings.blockSecurityDesc}
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleChangePasswordSubmit} className="space-y-3.5">
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                    <div>
+                      <label className="text-[12px] text-neutral-400">
+                        {copy.settings.newPasswordLabel}
+                      </label>
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        minLength={6}
+                        value={newPassword}
+                        onChange={(e) => {
+                          setNewPassword(e.target.value);
+                          if (passwordError) setPasswordError(null);
+                        }}
+                        placeholder="Минимум 6 символов"
+                        className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[12px] text-neutral-400">
+                        {copy.settings.confirmPasswordLabel}
+                      </label>
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        minLength={6}
+                        value={confirmPassword}
+                        onChange={(e) => {
+                          setConfirmPassword(e.target.value);
+                          if (passwordError) setPasswordError(null);
+                        }}
+                        placeholder="Повторите пароль"
+                        className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {passwordError && (
+                    <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-[12.5px] text-rose-200">
+                      {passwordError}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <button
+                      type="submit"
+                      disabled={savingPassword || !newPassword || !confirmPassword}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/[0.08] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-white/[0.15] active:scale-[0.98] disabled:opacity-45"
+                    >
+                      {savingPassword ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Обновляем...</span>
+                        </>
+                      ) : passwordSaved ? (
+                        <>
+                          <Check className="h-4 w-4 text-emerald-400" />
+                          <span>Пароль обновлён</span>
+                        </>
+                      ) : (
+                        <span>{copy.settings.updatePasswordBtn}</span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onSignOut}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 text-[13px] font-semibold text-rose-200 transition-colors hover:border-rose-500/50 hover:bg-rose-500/20 active:scale-[0.98]"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      <span>{copy.settings.signOutBtn}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
 
             {/* RIGHT COLUMN: Live Profile Preview */}
             <aside className="lg:sticky lg:top-20">
@@ -1784,6 +2341,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             businesses={businesses}
             cases={allCases}
             siteReports={siteReports}
+            supportTickets={supportTickets}
             activeDealsCount={activeDealsCount}
             defaultCity={profile.city}
             onAdminUpdateUser={onAdminUpdateUser}
@@ -1793,6 +2351,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onBulkInsertCompanies={onBulkInsertCompanies}
             onAdminToggleCaseHidden={onAdminToggleCaseHidden}
             onModerateSiteReport={onModerateSiteReport}
+            onRefreshSupportTickets={onRefreshSupportTickets}
+            onUpdateSupportTicketStatus={onUpdateSupportTicketStatus}
             onPublishCase={onPublishCase}
             onRefreshProfiles={onRefreshProfiles}
             onNotify={onNotify}

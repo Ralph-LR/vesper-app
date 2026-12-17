@@ -15,6 +15,7 @@ import {
   Hammer,
   Heart,
   HeartPulse,
+  Image as ImageIcon,
   LayoutGrid,
   Loader2,
   MapPin,
@@ -26,6 +27,7 @@ import {
   Scissors,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Star,
   UserCheck,
   UserPlus,
@@ -34,6 +36,7 @@ import {
 } from 'lucide-react';
 import {
   Business,
+  CaseStudy,
   CommunityScript,
   ContactQuotaSummary,
   CrowdLeadInput,
@@ -51,6 +54,7 @@ import { fillScriptTemplate } from '../data/offers';
 import {
   CATALOG_CITIES,
   CATALOG_NICHES,
+  generateAllSixOffers,
   generateUniqueOffer,
   matchesCityFilter,
   matchesNicheFilter,
@@ -65,14 +69,16 @@ import {
 } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
 import {
-  buildCompanyMapUrl,
+  buildCompanyMapLinks,
   formatPhoneDigitsForLink,
   isDirectTelegramUsername,
+  safeHref,
 } from '../lib/supabase';
 import {
   BONUS_REVEALS_LEAD,
   BONUS_REVEALS_SITE_REPORT,
   formatLeadFreshness,
+  formatRub,
   maskPhoneDisplay,
 } from '../utils/vesperHelpers';
 
@@ -114,6 +120,8 @@ interface SearchWorkspaceViewProps {
   favorites: string[];
   friendUsernames: string[];
   deals: Record<string, DealRecord>;
+  cases?: CaseStudy[];
+  onOpenCasesShowcase?: () => void;
   customScripts: CustomScript[];
   communityScripts: CommunityScript[];
   profile: UserProfile;
@@ -283,6 +291,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   favorites,
   friendUsernames,
   deals,
+  cases = [],
+  onOpenCasesShowcase,
   customScripts,
   profile,
   contactQuota,
@@ -298,8 +308,16 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   onNotify,
 }) => {
   const [query, setQuery] = useState('');
-  const [selectedCity, setSelectedCity] = useState<string>('Все города');
-  const [selectedNiche, setSelectedNiche] = useState<NicheFilterId>('all');
+  const [selectedCity, setSelectedCity] = useState<string>(() =>
+    profile.city && (CATALOG_CITIES as readonly string[]).includes(profile.city)
+      ? profile.city
+      : 'Все города'
+  );
+  const [selectedNiche, setSelectedNiche] = useState<NicheFilterId>(() => {
+    const raw = profile.defaultNiche as NicheFilterId | undefined;
+    return raw && CATALOG_NICHES.some((n) => n.id === raw) ? raw : 'all';
+  });
+  const appliedProfileDefaultsRef = useRef<string>('');
   const [onlyNoSite, setOnlyNoSite] = useState<boolean>(true);
   const [onlyBrokenSite, setOnlyBrokenSite] = useState<boolean>(false);
   const [onlyWithTelegram, setOnlyWithTelegram] = useState<boolean>(false);
@@ -310,6 +328,23 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const [openMenu, setOpenMenu] = useState<OpenFilterMenu>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [selectedId, setSelectedId] = useState<string>('');
+
+  // Sync default city & niche from user's Workspace Preferences when saved/loaded
+  useEffect(() => {
+    const nextCity =
+      profile.city && (CATALOG_CITIES as readonly string[]).includes(profile.city)
+        ? profile.city
+        : 'Все города';
+    const nextNiche =
+      profile.defaultNiche && CATALOG_NICHES.some((n) => n.id === profile.defaultNiche)
+        ? (profile.defaultNiche as NicheFilterId)
+        : 'all';
+    const key = `${profile.id}::${nextCity}::${nextNiche}`;
+    if (appliedProfileDefaultsRef.current === key) return;
+    appliedProfileDefaultsRef.current = key;
+    setSelectedCity(nextCity);
+    setSelectedNiche(nextNiche);
+  }, [profile.id, profile.city, profile.defaultNiche]);
 
   useEffect(() => {
     if (!initialFocusCompany) return;
@@ -352,6 +387,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const [copiedOffer, setCopiedOffer] = useState<boolean>(false);
   const [copiedPhone, setCopiedPhone] = useState<boolean>(false);
   const [isSpinningRefresh, setIsSpinningRefresh] = useState<boolean>(false);
+  const [showAllSixOffers, setShowAllSixOffers] = useState<boolean>(false);
+  const [copiedStyleId, setCopiedStyleId] = useState<OfferAgentStyle | null>(null);
 
   // Crowd-Radar: Add Lead (+50 XP) modal state
   const [addLeadOpen, setAddLeadOpen] = useState<boolean>(false);
@@ -813,6 +850,19 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     listScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleCopySingleVariant = async (styleId: OfferAgentStyle, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedStyleId(styleId);
+      onNotify('Вариант сообщения скопирован');
+      window.setTimeout(() => {
+        setCopiedStyleId((prev) => (prev === styleId ? null : prev));
+      }, 1800);
+    } catch {
+      onNotify('Не удалось скопировать текст');
+    }
+  };
+
   const activeDeal = selectedBusiness ? deals[selectedBusiness.id] : undefined;
   const selectedTelegramUrl = selectedBusiness
     ? getDirectTelegramUrl(selectedBusiness)
@@ -823,15 +873,32 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   const selectedPhoneDigits = selectedBusiness
     ? getDirectPhoneDigits(selectedBusiness)
     : '';
-  const selectedMapUrl = selectedBusiness ? buildCompanyMapUrl(selectedBusiness) : null;
+  const selectedMapLinks = selectedBusiness
+    ? buildCompanyMapLinks(selectedBusiness)
+    : null;
   const isContactUnlocked = Boolean(
     !contactQuota ||
       contactQuota.isUnlimited ||
       (selectedBusiness && contactQuota.unlockedIds.includes(selectedBusiness.id))
   );
   const selectedFreshness = selectedBusiness
-    ? formatLeadFreshness(selectedBusiness.createdAt, selectedBusiness.verifiedAt)
+    ? formatLeadFreshness(
+        selectedBusiness.createdAt,
+        selectedBusiness.verifiedAt,
+        selectedBusiness.updatedAt
+      )
     : null;
+  const allSixOffers = useMemo(
+    () =>
+      selectedBusiness
+        ? generateAllSixOffers(selectedBusiness, profile, offerVariant)
+        : [],
+    [selectedBusiness, profile, offerVariant]
+  );
+  const activeOfferStyleMeta = useMemo(
+    () => OFFER_AGENT_STYLES.find((s) => s.id === offerStyle) ?? OFFER_AGENT_STYLES[0],
+    [offerStyle]
+  );
 
   const listAnimationKey = `${selectedCity}-${selectedNiche}-${onlyNoSite ? 'ns' : 'a'}-${onlyBrokenSite ? 'br' : 'a'}-${onlyWithTelegram ? 'tg' : 'a'}-${onlyWithWhatsapp ? 'wa' : 'a'}-${onlyWithMobilePhone ? 'mob' : 'a'}-${minRating}-${minReviews50 ? '50' : '0'}-${safePage}`;
   const selectedNicheOption =
@@ -1514,6 +1581,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 const hasTg = Boolean(getDirectTelegramUrl(biz));
                 const hasWa = Boolean(getDirectWhatsappUrl(biz));
                 const hasPhone = Boolean(getDirectPhoneDigits(biz));
+                const bizFreshness = formatLeadFreshness(
+                  biz.createdAt,
+                  biz.verifiedAt,
+                  biz.updatedAt
+                );
 
                 return (
                   <motion.button
@@ -1543,7 +1615,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       size="sm"
                     />
 
-                    {/* Middle: Name + City · Niche */}
+                    {/* Middle: Name + City · Niche · Freshness */}
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-display text-[14px] font-semibold tracking-[-0.01em] text-white">
                         {biz.name}
@@ -1554,6 +1626,17 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           ·
                         </span>
                         <span className="truncate text-neutral-500">{biz.nicheLabel}</span>
+                        <span aria-hidden="true" className="text-neutral-700">
+                          ·
+                        </span>
+                        <span
+                          title={bizFreshness.label}
+                          className={`shrink-0 font-mono text-[11px] tabular-nums ${
+                            bizFreshness.isFresh ? 'text-emerald-400/90' : 'text-neutral-500'
+                          }`}
+                        >
+                          {bizFreshness.shortLabel}
+                        </span>
                         {deal && (
                           <>
                             <span aria-hidden="true" className="text-neutral-700">
@@ -1954,17 +2037,65 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           </div>
                         )}
 
-                        {selectedMapUrl && (
-                          <a
-                            href={selectedMapUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3.5 text-[13px] font-medium text-neutral-100 whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/25 hover:bg-white/[0.11] hover:text-white"
-                          >
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
-                            <span>Открыть на карте</span>
-                            <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
-                          </a>
+                        {selectedMapLinks && (
+                          <>
+                            {selectedMapLinks.primarySource === 'map' && (
+                              <a
+                                href={selectedMapLinks.primaryUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.16] bg-white/[0.08] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/30 hover:bg-white/[0.14]"
+                              >
+                                <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-200" />
+                                <span>{selectedMapLinks.primaryLabel}</span>
+                                <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
+                              </a>
+                            )}
+
+                            <a
+                              href={selectedMapLinks.yandexUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={
+                                selectedMapLinks.hasExplicitMapUrl &&
+                                selectedMapLinks.primarySource === 'yandex'
+                                  ? 'Прямая ссылка на карточку (map_url)'
+                                  : 'Открыть карточку в Яндекс Картах'
+                              }
+                              className={`inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-[13px] font-medium whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] ${
+                                selectedMapLinks.hasExplicitMapUrl &&
+                                selectedMapLinks.primarySource === 'yandex'
+                                  ? 'border-rose-400/30 bg-rose-500/10 text-rose-100 hover:border-rose-400/50 hover:bg-rose-500/20'
+                                  : 'border-white/[0.12] bg-white/[0.05] text-neutral-100 hover:border-white/25 hover:bg-white/[0.11] hover:text-white'
+                              }`}
+                            >
+                              <MapPin className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                              <span>Яндекс Карты</span>
+                              <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
+                            </a>
+
+                            <a
+                              href={selectedMapLinks.twoGisUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={
+                                selectedMapLinks.hasExplicitMapUrl &&
+                                selectedMapLinks.primarySource === '2gis'
+                                  ? 'Прямая ссылка на карточку (map_url)'
+                                  : 'Открыть карточку в 2ГИС'
+                              }
+                              className={`inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-[13px] font-medium whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] ${
+                                selectedMapLinks.hasExplicitMapUrl &&
+                                selectedMapLinks.primarySource === '2gis'
+                                  ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100 hover:border-emerald-400/50 hover:bg-emerald-500/20'
+                                  : 'border-white/[0.12] bg-white/[0.05] text-neutral-100 hover:border-white/25 hover:bg-white/[0.11] hover:text-white'
+                              }`}
+                            >
+                              <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                              <span>2ГИС</span>
+                              <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
+                            </a>
+                          </>
                         )}
                       </div>
 
@@ -2058,124 +2189,207 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       <span className="text-[13.5px] font-semibold text-white">
                         Оффер-агент · Первое сообщение
                       </span>
-                      <button
-                        type="button"
-                        onClick={handleRegenerateOffer}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b0b0d]/90 px-2.5 text-[12px] font-medium text-neutral-300 whitespace-nowrap transition-all duration-200 hover:border-white/20 hover:text-white active:scale-[0.97]"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 transition-transform duration-300 ${
-                            isSpinningRefresh ? 'rotate-180' : ''
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowAllSixOffers((v) => !v)}
+                          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium whitespace-nowrap transition-colors ${
+                            showAllSixOffers
+                              ? 'border-white bg-white text-black'
+                              : 'border-white/[0.08] bg-[#0b0b0d]/90 text-neutral-300 hover:border-white/20 hover:text-white'
                           }`}
-                        />
-                        <span>Сгенерировать другой вариант</span>
-                      </button>
-                    </div>
-
-                    {/* 3 Style Tabs — crisp high-contrast white active tab */}
-                    <div
-                      role="tablist"
-                      aria-label="Стиль сообщения"
-                      className="mt-3 grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#0b0b0d]/90 p-1"
-                    >
-                      {OFFER_AGENT_STYLES.map((styleOpt) => {
-                        const isActive =
-                          !selectedCustomScriptId && offerStyle === styleOpt.id;
-                        return (
-                          <button
-                            key={styleOpt.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={isActive}
-                            onClick={() => {
-                              setSelectedCustomScriptId(null);
-                              setOfferStyle(styleOpt.id);
-                              setOfferVariant(0);
-                            }}
-                            className={`rounded-lg px-2 py-1.5 text-[12px] whitespace-nowrap transition-all duration-200 ${
-                              isActive
-                                ? 'bg-white font-semibold text-black shadow-sm'
-                                : 'font-medium text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-100'
+                        >
+                          <LayoutGrid className="h-3.5 w-3.5" />
+                          <span>{showAllSixOffers ? 'Редактор' : 'Все 6 вариантов'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRegenerateOffer}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b0b0d]/90 px-2.5 text-[12px] font-medium text-neutral-300 whitespace-nowrap transition-all duration-200 hover:border-white/20 hover:text-white active:scale-[0.97]"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 transition-transform duration-300 ${
+                              isSpinningRefresh ? 'rotate-180' : ''
                             }`}
-                          >
-                            {styleOpt.label}
-                          </button>
-                        );
-                      })}
+                          />
+                          <span>Обновить формулировки</span>
+                        </button>
+                      </div>
                     </div>
 
-                    {/* Saved «Мои скрипты» quick switcher */}
-                    {customScripts.length > 0 && (
-                      <div className="no-scrollbar mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                        <span className="shrink-0 text-[11.5px] text-neutral-500">
-                          Мои скрипты:
-                        </span>
-                        {customScripts.map((script) => {
-                          const isActive = selectedCustomScriptId === script.id;
+                    {showAllSixOffers ? (
+                      <div className="mt-3 space-y-2.5">
+                        {allSixOffers.map((variant, vIdx) => {
+                          const isVarCopied = copiedStyleId === variant.id;
                           return (
-                            <button
-                              key={script.id}
-                              type="button"
-                              onClick={() => setSelectedCustomScriptId(script.id)}
-                              className={`max-w-[200px] shrink-0 truncate rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                                isActive
-                                  ? 'border-white bg-white text-black'
-                                  : 'border-white/[0.08] bg-[#0b0b0d]/90 text-neutral-400 hover:border-white/20 hover:text-neutral-200'
-                              }`}
+                            <div
+                              key={variant.id}
+                              className="rounded-xl border border-white/[0.08] bg-[#0b0b0d]/90 p-3.5 transition-colors hover:border-white/[0.16]"
                             >
-                              {script.title}
-                            </button>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-[12.5px] font-semibold text-white">
+                                    {vIdx + 1}. {variant.label}
+                                  </p>
+                                  <p className="text-[11.5px] text-neutral-500">
+                                    {variant.hint}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedCustomScriptId(null);
+                                      setOfferStyle(variant.id);
+                                      setShowAllSixOffers(false);
+                                    }}
+                                    className="inline-flex h-7.5 items-center rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[11.5px] font-medium text-neutral-300 whitespace-nowrap transition-colors hover:border-white/20 hover:text-white"
+                                  >
+                                    Редактировать
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleCopySingleVariant(variant.id, variant.text)
+                                    }
+                                    className="inline-flex h-7.5 items-center gap-1 rounded-lg bg-white px-2.5 text-[11.5px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200"
+                                  >
+                                    {isVarCopied ? (
+                                      <>
+                                        <Check className="h-3 w-3 text-emerald-600" />
+                                        <span>Скопировано</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="h-3 w-3" />
+                                        <span>Копировать</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+                              <p className="mt-2 whitespace-pre-line text-[12.5px] leading-[1.55] text-neutral-300">
+                                {variant.text}
+                              </p>
+                            </div>
                           );
                         })}
                       </div>
+                    ) : (
+                      <>
+                        {/* 6 Situation Tabs — crisp high-contrast white active tab */}
+                        <div
+                          role="tablist"
+                          aria-label="Ситуация для первого сообщения"
+                          className="mt-3 grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-[#0b0b0d]/90 p-1 sm:grid-cols-3"
+                        >
+                          {OFFER_AGENT_STYLES.map((styleOpt) => {
+                            const isActive =
+                              !selectedCustomScriptId && offerStyle === styleOpt.id;
+                            return (
+                              <button
+                                key={styleOpt.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={isActive}
+                                title={styleOpt.hint}
+                                onClick={() => {
+                                  setSelectedCustomScriptId(null);
+                                  setOfferStyle(styleOpt.id);
+                                  setOfferVariant(0);
+                                }}
+                                className={`truncate rounded-lg px-2 py-1.5 text-[12px] whitespace-nowrap transition-all duration-200 ${
+                                  isActive
+                                    ? 'bg-white font-semibold text-black shadow-sm'
+                                    : 'font-medium text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-100'
+                                }`}
+                              >
+                                {styleOpt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {!selectedCustomScriptId && (
+                          <p className="mt-2 text-[11.5px] text-neutral-500">
+                            Ситуация: <span className="text-neutral-300">{activeOfferStyleMeta.hint}</span>
+                          </p>
+                        )}
+
+                        {/* Saved «Мои скрипты» quick switcher */}
+                        {customScripts.length > 0 && (
+                          <div className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                            <span className="shrink-0 text-[11.5px] text-neutral-500">
+                              Мои скрипты:
+                            </span>
+                            {customScripts.map((script) => {
+                              const isActive = selectedCustomScriptId === script.id;
+                              return (
+                                <button
+                                  key={script.id}
+                                  type="button"
+                                  onClick={() => setSelectedCustomScriptId(script.id)}
+                                  className={`max-w-[200px] shrink-0 truncate rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                                    isActive
+                                      ? 'border-white bg-white text-black'
+                                      : 'border-white/[0.08] bg-[#0b0b0d]/90 text-neutral-400 hover:border-white/20 hover:text-neutral-200'
+                                  }`}
+                                >
+                                  {script.title}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Stretches dynamically to fill full card height */}
+                        <textarea
+                          value={messageDraft}
+                          onChange={(e) => setMessageDraft(e.target.value)}
+                          aria-label="Текст первого сообщения"
+                          className="mt-2.5 min-h-[145px] w-full flex-1 resize-none rounded-xl border border-white/[0.07] bg-[#0b0b0d]/85 p-3.5 text-[13.5px] leading-[1.6] text-neutral-100 transition-colors focus:border-white/25 focus:outline-none"
+                        />
+
+                        {/* Action buttons footer pinned cleanly to bottom */}
+                        <div className="mt-auto flex flex-wrap items-center justify-between gap-2.5 pt-3.5">
+                          <button
+                            type="button"
+                            onClick={handleCopyOffer}
+                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-zinc-800/60 px-4 text-[13px] font-medium text-neutral-100 whitespace-nowrap transition-all duration-200 hover:border-white/25 hover:bg-zinc-700/80 active:scale-[0.98]"
+                          >
+                            {copiedOffer ? (
+                              <>
+                                <Check className="h-4 w-4 text-emerald-400" />
+                                <span>Скопировано</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-4 w-4 text-neutral-300" />
+                                <span>Скопировать текст</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleAddToDealsClick}
+                            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-white px-5 text-[13px] font-semibold text-black whitespace-nowrap shadow-[0_8px_28px_rgba(255,255,255,0.2)] transition-all duration-200 hover:-translate-y-[1px] hover:bg-neutral-100 hover:shadow-[0_10px_32px_rgba(255,255,255,0.28)] active:scale-[0.98]"
+                          >
+                            {activeDeal ? (
+                              <>
+                                <Briefcase className="h-4 w-4" />
+                                <span>В сделках · Обновить оффер</span>
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="h-4 w-4" />
+                                <span>Добавить в сделки</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </>
                     )}
-
-                    {/* Stretches dynamically to fill full card height */}
-                    <textarea
-                      value={messageDraft}
-                      onChange={(e) => setMessageDraft(e.target.value)}
-                      aria-label="Текст первого сообщения"
-                      className="mt-3 min-h-[145px] w-full flex-1 resize-none rounded-xl border border-white/[0.07] bg-[#0b0b0d]/85 p-3.5 text-[13.5px] leading-[1.6] text-neutral-100 transition-colors focus:border-white/25 focus:outline-none"
-                    />
-
-                    {/* Action buttons footer pinned cleanly to bottom */}
-                    <div className="mt-auto flex flex-wrap items-center justify-between gap-2.5 pt-3.5">
-                      <button
-                        type="button"
-                        onClick={handleCopyOffer}
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-zinc-800/60 px-4 text-[13px] font-medium text-neutral-100 whitespace-nowrap transition-all duration-200 hover:border-white/25 hover:bg-zinc-700/80 active:scale-[0.98]"
-                      >
-                        {copiedOffer ? (
-                          <>
-                            <Check className="h-4 w-4 text-emerald-400" />
-                            <span>Скопировано</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-4 w-4 text-neutral-300" />
-                            <span>Скопировать текст</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleAddToDealsClick}
-                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-white px-5 text-[13px] font-semibold text-black whitespace-nowrap shadow-[0_8px_28px_rgba(255,255,255,0.2)] transition-all duration-200 hover:-translate-y-[1px] hover:bg-neutral-100 hover:shadow-[0_10px_32px_rgba(255,255,255,0.28)] active:scale-[0.98]"
-                      >
-                        {activeDeal ? (
-                          <>
-                            <Briefcase className="h-4 w-4" />
-                            <span>В сделках · Обновить оффер</span>
-                          </>
-                        ) : (
-                          <>
-                            <Plus className="h-4 w-4" />
-                            <span>Добавить в сделки</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
                   </div>
                 </motion.div>
               </AnimatePresence>
@@ -2183,6 +2397,116 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
           )}
         </div>
       ) : null}
+
+      {/* 3. BEST WORKS SHOWCASE ON MAIN VESPERX SCREEN */}
+      {cases.filter((c) => !c.isHidden).length > 0 && (
+        <section
+          aria-label="Лучшие работы сообщества VesperX"
+          className="mt-6 rounded-2xl border border-[#27272a] bg-[#111113]/85 p-4 backdrop-blur-xl sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#09090b] text-white">
+                <Sparkles className="h-3.5 w-3.5" />
+              </span>
+              <div>
+                <h2 className="font-display text-[15px] font-semibold text-white">
+                  {profile.language === 'en' ? 'Best Community Works' : 'Лучшие работы сообщества'}
+                </h2>
+                <p className="text-[12px] text-neutral-400">
+                  {profile.language === 'en'
+                    ? 'Verified websites built by VesperX members'
+                    : 'Сданные сайты участников со скриншотами, нишей и чеком'}
+                </p>
+              </div>
+            </div>
+
+            {onOpenCasesShowcase && (
+              <button
+                type="button"
+                onClick={onOpenCasesShowcase}
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12px] font-medium text-neutral-200 transition-colors hover:border-white/25 hover:text-white"
+              >
+                <span>{profile.language === 'en' ? 'All works' : 'Вся витрина'}</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {[...cases]
+              .filter((c) => !c.isHidden)
+              .sort((a, b) => {
+                const aImg = a.previewImage ? 1 : 0;
+                const bImg = b.previewImage ? 1 : 0;
+                if (bImg !== aImg) return bImg - aImg;
+                return (b.checkAmount || 0) - (a.checkAmount || 0);
+              })
+              .slice(0, 4)
+              .map((item) => {
+                const href = safeHref(item.liveUrl);
+                return (
+                  <article
+                    key={item.id}
+                    className="group flex flex-col overflow-hidden rounded-xl border border-[#27272a] bg-[#09090b]/90 transition-colors hover:border-white/20"
+                  >
+                    <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/[0.07] bg-[#121212]">
+                      {item.previewImage ? (
+                        <img
+                          src={item.previewImage}
+                          alt={item.clientName}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-neutral-600">
+                          <ImageIcon className="h-5 w-5" />
+                        </div>
+                      )}
+                      {item.checkAmount > 0 && (
+                        <span className="absolute right-2 top-2 rounded-md border border-white/15 bg-black/75 px-2 py-0.5 font-mono text-[11px] font-semibold text-white backdrop-blur-md">
+                          {formatRub(item.checkAmount)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-1 flex-col justify-between p-3">
+                      <div>
+                        <p className="truncate text-[11px] text-neutral-500">
+                          {item.nicheLabel} · {item.city}
+                        </p>
+                        <h3 className="mt-0.5 truncate font-display text-[13.5px] font-semibold text-white">
+                          {item.clientName}
+                        </h3>
+                      </div>
+
+                      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[11.5px]">
+                        <button
+                          type="button"
+                          onClick={() => onOpenUserProfile(item.authorUsername)}
+                          className="truncate font-mono text-neutral-400 hover:text-white"
+                        >
+                          @{item.authorUsername}
+                        </button>
+                        {href && (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex shrink-0 items-center gap-1 font-medium text-neutral-200 hover:text-white"
+                          >
+                            <span>Сайт</span>
+                            <ArrowUpRight className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+          </div>
+        </section>
+      )}
       </div>
 
       {/* Modal: Crowd-Radar Add Lead (+50 XP) */}

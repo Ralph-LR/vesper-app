@@ -18,40 +18,77 @@ export function getLocalDateKey(date = new Date()): string {
 
 export function formatLeadFreshness(
   createdAt?: string,
-  verifiedAt?: string
-): { label: string; isFresh: boolean } {
-  const raw = createdAt || verifiedAt;
-  if (!raw) {
-    return { label: 'Свежий лид · в базе VesperX', isFresh: false };
+  verifiedAt?: string,
+  updatedAt?: string
+): { label: string; shortLabel: string; isFresh: boolean } {
+  const candidates: { date: Date; kind: 'updated' | 'added' }[] = [];
+  const pushCandidate = (raw: string | undefined, kind: 'updated' | 'added') => {
+    if (!raw) return;
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) {
+      candidates.push({ date: d, kind });
+    }
+  };
+
+  pushCandidate(updatedAt, 'updated');
+  pushCandidate(verifiedAt, 'updated');
+  pushCandidate(createdAt, 'added');
+
+  if (candidates.length === 0) {
+    return { label: 'Проверен в базе', shortLabel: 'В базе', isFresh: false };
   }
-  const parsed = new Date(raw);
-  if (Number.isNaN(parsed.getTime())) {
-    return { label: 'Свежий лид · в базе VesperX', isFresh: false };
-  }
+
+  candidates.sort((a, b) => b.date.getTime() - a.date.getTime());
+  const latest = candidates[0];
+  const createdCandidate = candidates.find((c) => c.kind === 'added');
+  const isActuallyUpdated =
+    latest.kind === 'updated' &&
+    (!createdCandidate ||
+      latest.date.getTime() - createdCandidate.date.getTime() > 30 * 60 * 1000);
+  const verb = isActuallyUpdated ? 'обновлён' : 'добавлен';
+  const verbCap = isActuallyUpdated ? 'Обновлён' : 'Добавлен';
 
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const targetStart = new Date(
-    parsed.getFullYear(),
-    parsed.getMonth(),
-    parsed.getDate()
+    latest.date.getFullYear(),
+    latest.date.getMonth(),
+    latest.date.getDate()
   ).getTime();
   const diffDays = Math.max(0, Math.round((todayStart - targetStart) / 86400000));
 
   if (diffDays === 0) {
-    return { label: 'Свежий лид · добавлен сегодня', isFresh: true };
+    return {
+      label: `Свежий лид · ${verb} сегодня`,
+      shortLabel: 'Сегодня',
+      isFresh: true,
+    };
   }
   if (diffDays === 1) {
-    return { label: 'Свежий лид · добавлен вчера', isFresh: true };
+    return {
+      label: `Свежий лид · ${verb} вчера`,
+      shortLabel: 'Вчера',
+      isFresh: true,
+    };
   }
   if (diffDays <= 7) {
-    return { label: `Свежий лид · ${diffDays} дн. назад`, isFresh: true };
+    return {
+      label: `Свежий лид · ${verb} ${diffDays} дн. назад`,
+      shortLabel: `${diffDays} дн.`,
+      isFresh: true,
+    };
   }
-  const formatted = parsed.toLocaleDateString('ru-RU', {
-    day: 'numeric',
-    month: 'short',
-  });
-  return { label: `Добавлен ${formatted}`, isFresh: false };
+  const formatted = latest.date
+    .toLocaleDateString('ru-RU', {
+      day: 'numeric',
+      month: 'short',
+    })
+    .replace(/\.$/, '');
+  return {
+    label: `${verbCap} ${formatted}`,
+    shortLabel: formatted,
+    isFresh: false,
+  };
 }
 
 export function maskPhoneDisplay(phone?: string): string {

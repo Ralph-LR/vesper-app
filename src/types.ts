@@ -62,6 +62,7 @@ export interface Business {
   lon?: number;
   inWorkCount: number;
   createdAt?: string;
+  updatedAt?: string;
   verifiedAt?: string;
   auroraColors: [string, string];
 }
@@ -182,6 +183,7 @@ export interface DealRecord {
   reminderDate?: string;
   note?: string;
   liveUrl?: string;
+  previewImage?: string;
   completedAt?: string;
   durationDays?: number;
   xpAwarded?: number;

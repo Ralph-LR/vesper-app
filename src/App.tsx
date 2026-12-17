@@ -439,6 +439,8 @@ export default function App() {
         unreadNewsCount={unreadNewsCount}
         onMarkNewsRead={store.markAllNewsRead}
         onOpenSupportChat={handleOpenSupportChat}
+        onSubmitSupportTicket={store.submitSupportTicket}
+        onNotify={notify}
         onOpenWelcome={() => setWelcomeOpen(true)}
         onOpenFounderCard={() => setFounderCardOpen(true)}
       />
@@ -465,6 +467,8 @@ export default function App() {
                 favorites={store.favorites}
                 friendUsernames={store.friendUsernames}
                 deals={store.deals}
+                cases={visibleCases}
+                onOpenCasesShowcase={() => handleSelectTab('cases')}
                 customScripts={store.customScripts}
                 communityScripts={store.communityScripts}
                 profile={store.profile}
@@ -546,6 +550,7 @@ export default function App() {
                 onCompleteDealVerified={store.completeDealVerified}
                 onRemoveDeal={store.removeDeal}
                 onUpdateProfile={store.updateProfile}
+                onChangePassword={store.changePassword}
                 onRefreshProfiles={store.refreshProfiles}
                 onAdminUpdateUser={store.adminUpdateUser}
                 onAdminCreateCompany={store.adminCreateCompany}
@@ -554,6 +559,9 @@ export default function App() {
                 onBulkInsertCompanies={store.bulkInsertCompanies}
                 siteReports={store.siteReports}
                 onModerateSiteReport={store.adminModerateSiteReport}
+                supportTickets={store.supportTickets}
+                onRefreshSupportTickets={store.refreshSupportTickets}
+                onUpdateSupportTicketStatus={store.adminUpdateSupportTicketStatus}
                 onAdminToggleCaseHidden={store.adminToggleCaseHidden}
                 onPublishCase={store.publishCase}
                 onOpenPublicCard={handleOpenPublicCard}
@@ -569,6 +577,7 @@ export default function App() {
                   businesses={store.companies}
                   cases={store.allCases}
                   siteReports={store.siteReports}
+                  supportTickets={store.supportTickets}
                   activeDealsCount={activeDealsCount}
                   defaultCity={store.profile.city}
                   onAdminUpdateUser={store.adminUpdateUser}
@@ -577,6 +586,8 @@ export default function App() {
                   onAdminDeleteCompany={store.adminDeleteCompany}
                   onBulkInsertCompanies={store.bulkInsertCompanies}
                   onModerateSiteReport={store.adminModerateSiteReport}
+                  onRefreshSupportTickets={store.refreshSupportTickets}
+                  onUpdateSupportTicketStatus={store.adminUpdateSupportTicketStatus}
                   onAdminToggleCaseHidden={store.adminToggleCaseHidden}
                   onPublishCase={store.publishCase}
                   onRefreshProfiles={store.refreshProfiles}
@@ -590,12 +601,17 @@ export default function App() {
 
       <Footer
         activeTab={activeTab}
+        language={store.profile.language}
         onSelectTab={handleSelectTab}
         onOpenLegal={(doc) => setLegalDoc(doc)}
         onOpenFounderCard={() => setFounderCardOpen(true)}
       />
 
-      <MobileTabBar activeTab={activeTab} onSelectTab={handleSelectTab} />
+      <MobileTabBar
+        activeTab={activeTab}
+        language={store.profile.language}
+        onSelectTab={handleSelectTab}
+      />
 
       <UserProfileModal
         user={activeModalUser}

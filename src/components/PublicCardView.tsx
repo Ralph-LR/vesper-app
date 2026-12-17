@@ -162,6 +162,8 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
             city: d.city,
             nicheLabel: d.nicheLabel,
             liveUrl: d.liveUrl,
+            previewImage: d.previewImage,
+            checkAmount: d.amount,
             note: d.note,
             durationLabel: `${d.durationDays ?? 14} дн.`,
           })
@@ -185,6 +187,8 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
         city: c.city,
         nicheLabel: c.nicheLabel,
         liveUrl: c.liveUrl,
+        previewImage: c.previewImage,
+        checkAmount: c.checkAmount,
         note: c.resultMetric || c.format,
         durationLabel: c.duration,
       })

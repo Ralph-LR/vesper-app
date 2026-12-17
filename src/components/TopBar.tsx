@@ -14,7 +14,15 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { ActiveTab, DealRecord, DealStage, NewsItem, UserProfile } from '../types';
+import {
+  ActiveTab,
+  DealRecord,
+  DealStage,
+  NewsItem,
+  SupportTicketCategory,
+  UserProfile,
+} from '../types';
+import { getUiCopy } from '../utils/i18n';
 import { VesperLogo } from './VesperLogo';
 
 interface TopBarProps {
@@ -31,6 +39,12 @@ interface TopBarProps {
   unreadNewsCount: number;
   onMarkNewsRead: (ids: string[]) => void;
   onOpenSupportChat?: () => void;
+  onSubmitSupportTicket?: (params: {
+    category: SupportTicketCategory;
+    subject: string;
+    message: string;
+  }) => Promise<{ error?: string }>;
+  onNotify?: (message: string) => void;
   onOpenWelcome: () => void;
   onOpenFounderCard: () => void;
 }
@@ -46,13 +60,6 @@ interface EventNotification {
   timeLabel: string;
   targetTab: ActiveTab;
 }
-
-const NAV_ITEMS: { id: ActiveTab; label: string }[] = [
-  { id: 'search', label: 'Поиск' },
-  { id: 'scripts', label: 'Скрипты' },
-  { id: 'articles', label: 'Документы' },
-  { id: 'chats', label: 'Чаты' },
-];
 
 const DEAL_STAGE_LABELS: Record<DealStage, string> = {
   new: 'Новый лид',
@@ -98,11 +105,29 @@ export const TopBar: React.FC<TopBarProps> = ({
   readNotificationIds = [],
   onMarkNewsRead,
   onOpenSupportChat,
+  onSubmitSupportTicket,
+  onNotify,
   onOpenWelcome,
   onOpenFounderCard,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('events');
+  const [ticketModalOpen, setTicketModalOpen] = useState(false);
+  const [ticketCategory, setTicketCategory] = useState<SupportTicketCategory>('bug');
+  const [ticketSubject, setTicketSubject] = useState('');
+  const [ticketMessage, setTicketMessage] = useState('');
+  const [ticketSubmitting, setTicketSubmitting] = useState(false);
+  const [ticketError, setTicketError] = useState<string | null>(null);
+  const copy = useMemo(() => getUiCopy(profile.language), [profile.language]);
+  const localizedNavItems = useMemo<{ id: ActiveTab; label: string }[]>(
+    () => [
+      { id: 'search', label: copy.nav.search },
+      { id: 'scripts', label: copy.nav.scripts },
+      { id: 'articles', label: copy.nav.documents },
+      { id: 'chats', label: copy.nav.chats },
+    ],
+    [copy]
+  );
 
   const firstName = profile.name.trim().split(/\s+/)[0] || 'Профиль';
   const initials = profile.name
@@ -244,11 +269,37 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const handleOpenIdeaOrBug = () => {
     setDrawerOpen(false);
-    if (onOpenSupportChat) {
+    if (onSubmitSupportTicket) {
+      setTicketError(null);
+      setTicketModalOpen(true);
+    } else if (onOpenSupportChat) {
       onOpenSupportChat();
     } else {
       onSelectTab('chats');
     }
+  };
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSubmitSupportTicket) return;
+    setTicketError(null);
+    setTicketSubmitting(true);
+    const res = await onSubmitSupportTicket({
+      category: ticketCategory,
+      subject: ticketSubject,
+      message: ticketMessage,
+    });
+    setTicketSubmitting(false);
+
+    if (res.error) {
+      setTicketError(res.error);
+      return;
+    }
+
+    setTicketModalOpen(false);
+    setTicketSubject('');
+    setTicketMessage('');
+    onNotify?.('Обращение отправлено команде VesperX');
   };
 
   return (
@@ -283,7 +334,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {/* Center: Core Working Sections + My Deals Shortcut */}
           <nav aria-label="Основная навигация" className="hidden items-center gap-1 md:flex">
-            {NAV_ITEMS.map((item) => {
+            {localizedNavItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
                 <button
@@ -313,7 +364,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               }`}
             >
               <Briefcase className="h-3.5 w-3.5" />
-              <span>Мои сделки</span>
+              <span>{copy.nav.deals}</span>
               {activeDealsCount > 0 && (
                 <span
                   className={`ml-0.5 rounded px-1.5 py-0.5 font-mono text-[10.5px] leading-none ${
@@ -390,7 +441,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 )}
               </span>
               <span className="max-w-[96px] truncate text-[12.5px] font-medium">{firstName}</span>
-              <span className="font-mono text-[11px] text-neutral-400">Ур. {level}</span>
+              <span className="font-mono text-[11px] text-neutral-400">{copy.nav.levelShort} {level}</span>
             </button>
 
             {isAdmin && (
@@ -405,7 +456,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 }`}
               >
                 <Shield className="h-3.5 w-3.5" />
-                <span>Админ</span>
+                <span>{copy.nav.admin}</span>
               </button>
             )}
           </div>
@@ -651,7 +702,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 )}
               </div>
 
-              {/* Drawer Footer: Idea / Bug Feedback Button -> Support Chat */}
+              {/* Drawer Footer: Idea / Bug Feedback Button -> Support Ticket */}
               <div className="border-t border-[#27272a] bg-[#09090b] px-5 py-3.5">
                 <button
                   type="button"
@@ -666,6 +717,128 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </button>
               </div>
             </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Support Ticket Modal (Bug / Idea / Question -> support_tickets) */}
+      <AnimatePresence>
+        {ticketModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Обращение в поддержку VesperX"
+            className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            onClick={() => setTicketModalOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 6 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[480px] rounded-2xl border border-[#27272a] bg-[#121212] p-5 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-[#27272a] pb-3.5">
+                <div>
+                  <h2 className="font-display text-[17px] font-bold text-white">
+                    Идея или сообщение о баге
+                  </h2>
+                  <p className="mt-0.5 text-[12.5px] text-neutral-400">
+                    Заявка сразу попадёт в раздел обращений команды VesperX.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTicketModalOpen(false)}
+                  aria-label="Закрыть окно обращения"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleSubmitTicket(e)} className="mt-4 space-y-3.5">
+                <div>
+                  <label className="text-[12px] text-neutral-400">Тип обращения</label>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] p-1">
+                    {(
+                      [
+                        { id: 'bug', label: 'Баг / ошибка' },
+                        { id: 'idea', label: 'Идея' },
+                        { id: 'question', label: 'Вопрос' },
+                      ] as const
+                    ).map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setTicketCategory(cat.id)}
+                        className={`rounded-lg py-1.5 text-[12.5px] font-medium transition-colors ${
+                          ticketCategory === cat.id
+                            ? 'bg-white text-black'
+                            : 'text-neutral-400 hover:text-white'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[12px] text-neutral-400">Тема *</label>
+                  <input
+                    type="text"
+                    required
+                    value={ticketSubject}
+                    onChange={(e) => setTicketSubject(e.target.value)}
+                    placeholder="Например: не открывается ссылка на карту у компании"
+                    className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[12px] text-neutral-400">Подробности *</label>
+                  <textarea
+                    required
+                    rows={4}
+                    value={ticketMessage}
+                    onChange={(e) => setTicketMessage(e.target.value)}
+                    placeholder="Опишите, что произошло или какую функцию хотите видеть..."
+                    className="mt-1 w-full resize-none rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
+
+                {ticketError && (
+                  <p className="text-[12.5px] text-rose-400">{ticketError}</p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {onOpenSupportChat ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTicketModalOpen(false);
+                        onOpenSupportChat();
+                      }}
+                      className="text-[12.5px] text-neutral-400 underline decoration-white/20 underline-offset-4 hover:text-white"
+                    >
+                      Написать в общий чат
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={ticketSubmitting}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
+                  >
+                    {ticketSubmitting ? 'Отправляем...' : 'Отправить заявку'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
           </div>
         )}
       </AnimatePresence>

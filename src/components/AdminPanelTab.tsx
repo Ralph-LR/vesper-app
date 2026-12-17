@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Briefcase,
+  Bug,
   Building2,
   Check,
   Code2,
@@ -10,8 +11,8 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Flag,
-  FolderCheck,
   Globe,
   Loader2,
   MapPin,
@@ -35,6 +36,9 @@ import {
   PlatformUser,
   SiteReport,
   SiteStatus,
+  SupportTicket,
+  SupportTicketCategory,
+  SupportTicketStatus,
 } from '../types';
 import { STATUS_META } from '../data/businesses';
 import { formatRub } from '../utils/vesperHelpers';
@@ -48,6 +52,7 @@ interface AdminPanelTabProps {
   businesses: Business[];
   cases: CaseStudy[];
   siteReports?: SiteReport[];
+  supportTickets?: SupportTicket[];
   activeDealsCount: number;
   defaultCity?: string;
   onAdminUpdateUser: (
@@ -79,6 +84,7 @@ interface AdminPanelTabProps {
       rating?: number;
       websiteStatus?: SiteStatus;
       logoUrl?: string;
+      mapUrl?: string;
     }
   ) => Promise<{ error?: string }>;
   onAdminDeleteCompany: (companyId: string) => Promise<{ error?: string }>;
@@ -89,6 +95,11 @@ interface AdminPanelTabProps {
   onModerateSiteReport?: (
     reportId: string,
     action: 'approve' | 'reject'
+  ) => Promise<{ error?: string }>;
+  onRefreshSupportTickets?: () => Promise<{ count: number; error?: string }>;
+  onUpdateSupportTicketStatus?: (
+    ticketId: string,
+    status: SupportTicketStatus
   ) => Promise<{ error?: string }>;
   onPublishCase: (params: {
     clientName: string;
@@ -136,11 +147,36 @@ function normalizePhoneDigits(phone: string): string {
   return digits.length >= 10 ? digits.slice(-10) : '';
 }
 
+const TICKET_STATUS_META: Record<
+  SupportTicketStatus,
+  { label: string; badgeCls: string }
+> = {
+  new: {
+    label: 'Новая',
+    badgeCls: 'border-amber-400/30 bg-amber-500/15 text-amber-300',
+  },
+  in_progress: {
+    label: 'В работе',
+    badgeCls: 'border-sky-400/30 bg-sky-500/15 text-sky-300',
+  },
+  resolved: {
+    label: 'Решено',
+    badgeCls: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300',
+  },
+};
+
+const TICKET_CATEGORY_LABELS: Record<SupportTicketCategory, string> = {
+  bug: 'Баг / ошибка',
+  idea: 'Идея',
+  question: 'Вопрос',
+};
+
 export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   platformUsers,
   businesses,
   cases,
   siteReports = [],
+  supportTickets = [],
   activeDealsCount,
   defaultCity = 'Москва',
   onAdminUpdateUser,
@@ -150,17 +186,31 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   onBulkInsertCompanies,
   onAdminToggleCaseHidden,
   onModerateSiteReport,
+  onRefreshSupportTickets,
+  onUpdateSupportTicketStatus,
   onPublishCase,
   onRefreshProfiles,
   onNotify,
 }) => {
-  const [subTab, setSubTab] = useState<'companies' | 'autoflow' | 'reports' | 'cases' | 'members'>('companies');
+  const [subTab, setSubTab] = useState<
+    'companies' | 'autoflow' | 'reports' | 'tickets' | 'cases' | 'members'
+  >('companies');
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
   const [refreshingUsers, setRefreshingUsers] = useState(false);
+
+  // Support tickets state
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<'all' | SupportTicketStatus>('all');
+  const [refreshingTickets, setRefreshingTickets] = useState(false);
+  const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
 
   const pendingReportsCount = useMemo(
     () => siteReports.filter((r) => r.status === 'pending').length,
     [siteReports]
+  );
+
+  const newTicketsCount = useMemo(
+    () => supportTickets.filter((t) => t.status === 'new').length,
+    [supportTickets]
   );
 
   // Members state
@@ -168,11 +218,13 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!onRefreshProfiles) return;
-    if (subTab === 'members' || subTab === 'companies') {
+    if (onRefreshProfiles && (subTab === 'members' || subTab === 'companies')) {
       void onRefreshProfiles();
     }
-  }, [subTab, onRefreshProfiles]);
+    if (onRefreshSupportTickets && subTab === 'tickets') {
+      void onRefreshSupportTickets();
+    }
+  }, [subTab, onRefreshProfiles, onRefreshSupportTickets]);
 
   const handleManualRefreshUsers = async () => {
     if (!onRefreshProfiles || refreshingUsers) return;
@@ -186,9 +238,22 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     }
   };
 
+  const handleManualRefreshTickets = async () => {
+    if (!onRefreshSupportTickets || refreshingTickets) return;
+    setRefreshingTickets(true);
+    const res = await onRefreshSupportTickets();
+    setRefreshingTickets(false);
+    if (res.error) {
+      onNotify(res.error);
+    } else {
+      onNotify(`Обращения обновлены: ${res.count}`);
+    }
+  };
+
   // Companies state
   const [companyQuery, setCompanyQuery] = useState('');
   const [onlyDuplicates, setOnlyDuplicates] = useState(false);
+  const [showAddCompanyForm, setShowAddCompanyForm] = useState(false);
   const [companyPage, setCompanyPage] = useState(1);
   const companiesListTopRef = useRef<HTMLDivElement | null>(null);
 
@@ -211,11 +276,12 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   const [editTelegram, setEditTelegram] = useState('');
   const [editRating, setEditRating] = useState('');
   const [editLogoUrl, setEditLogoUrl] = useState('');
+  const [editMapUrl, setEditMapUrl] = useState('');
   const [editStatus, setEditStatus] = useState<SiteStatus>('no_site');
   const [savingCompanyId, setSavingCompanyId] = useState<string | null>(null);
   const [deletingCompanyId, setDeletingCompanyId] = useState<string | null>(null);
 
-  // Cases management state
+  // Documents & templates / cases management state
   const [caseClient, setCaseClient] = useState('');
   const [caseCity, setCaseCity] = useState(defaultCity);
   const [caseNiche, setCaseNiche] = useState('');
@@ -378,6 +444,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     setEditTelegram(company.telegramHandle ? `@${company.telegramHandle}` : '');
     setEditRating(String(company.rating || ''));
     setEditLogoUrl(company.logoUrl || '');
+    setEditMapUrl(company.mapUrl || '');
     setEditStatus(company.status);
   };
 
@@ -389,6 +456,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       telegram: editTelegram,
       rating: Number.isFinite(parsedRating) && editRating.trim() !== '' ? parsedRating : undefined,
       logoUrl: editLogoUrl,
+      mapUrl: editMapUrl,
       websiteStatus: editStatus,
     });
     setSavingCompanyId(null);
@@ -449,7 +517,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     setCaseNiche('');
     setCaseResult('');
     setCaseUrl('');
-    onNotify('Кейс опубликован');
+    onNotify('Материал добавлен в раздел «Документы и шаблоны»');
   };
 
   const handleToggleCaseVisibility = async (item: CaseStudy) => {
@@ -461,13 +529,22 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       onNotify(res.error);
       return;
     }
-    onNotify(nextHidden ? 'Кейс скрыт из вкладки «Кейсы»' : 'Кейс снова отображается в «Кейсах»');
+    onNotify(
+      nextHidden
+        ? 'Материал скрыт из раздела «Документы и шаблоны»'
+        : 'Материал снова отображается'
+    );
   };
 
   const hiddenCasesCount = useMemo(
     () => cases.filter((c) => Boolean(c.isHidden)).length,
     [cases]
   );
+
+  const filteredTickets = useMemo(() => {
+    if (ticketStatusFilter === 'all') return supportTickets;
+    return supportTickets.filter((t) => t.status === ticketStatusFilter);
+  }, [supportTickets, ticketStatusFilter]);
 
   return (
     <div className="space-y-5">
@@ -522,18 +599,47 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         </div>
       </div>
 
-      {/* Header + 3 Sub-Tabs Switcher */}
-      <div className="vesper-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 sm:p-5">
-        <div>
-          <div className="inline-flex items-center gap-2">
-            <Shield className="h-4.5 w-4.5 text-white" />
-            <h2 className="font-display text-[17px] font-bold text-white">
-              Админ-панель VesperX
-            </h2>
+      {/* Header + Quick Company Search + Sub-Tabs Switcher */}
+      <div className="vesper-glass space-y-3.5 rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="inline-flex items-center gap-2">
+              <Shield className="h-4.5 w-4.5 text-white" />
+              <h2 className="font-display text-[17px] font-bold text-white">
+                Админ-панель VesperX
+              </h2>
+            </div>
+            <p className="mt-0.5 text-[12.5px] text-neutral-400">
+              Быстрое управление базой компаний, обращениями, документами и участниками.
+            </p>
           </div>
-          <p className="mt-0.5 text-[12.5px] text-neutral-400">
-            Управление базой компаний, кейсами и участниками в реальном времени.
-          </p>
+
+          {/* Global Quick Search by Companies directly inside Admin Header */}
+          <div className="relative w-full lg:w-[360px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
+            <input
+              type="text"
+              value={companyQuery}
+              onChange={(e) => {
+                setCompanyQuery(e.target.value);
+                if (subTab !== 'companies' && e.target.value.trim()) {
+                  setSubTab('companies');
+                }
+              }}
+              placeholder="Быстрый поиск компании в базе..."
+              className="h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] pl-9.5 pr-9 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+            />
+            {companyQuery && (
+              <button
+                type="button"
+                onClick={() => setCompanyQuery('')}
+                aria-label="Очистить поиск компаний"
+                className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-neutral-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.1] bg-black/55 p-1">
@@ -604,6 +710,34 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
           <button
             type="button"
+            onClick={() => setSubTab('tickets')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+              subTab === 'tickets'
+                ? 'bg-white text-black'
+                : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            <Bug
+              className={`h-3.5 w-3.5 ${
+                subTab === 'tickets' ? 'text-rose-700' : 'text-rose-400'
+              }`}
+            />
+            Обращения и баги
+            {newTicketsCount > 0 && (
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-bold tabular-nums ${
+                  subTab === 'tickets'
+                    ? 'bg-black/15 text-black'
+                    : 'bg-rose-500/20 text-rose-300'
+                }`}
+              >
+                {newTicketsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSubTab('cases')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
               subTab === 'cases'
@@ -611,8 +745,8 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
-            <FolderCheck className="h-3.5 w-3.5" />
-            Кейсы
+            <FileText className="h-3.5 w-3.5" />
+            Документы и шаблоны
             <span
               className={`font-mono text-[11px] tabular-nums ${
                 subTab === 'cases' ? 'text-neutral-700' : 'text-neutral-500'
@@ -655,20 +789,42 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
       {/* SUB-TAB 1: БАЗА КОМПАНИЙ */}
       {subTab === 'companies' && (
-        <div className="space-y-5">
-          {/* Quick Manual Add Company Form */}
-          <form
-            onSubmit={handleCreateCompany}
-            className="vesper-glass rounded-2xl p-5 space-y-4"
-          >
-            <div>
-              <h3 className="font-display text-[15.5px] font-semibold text-white">
-                Быстро добавить компанию
-              </h3>
-              <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                Запись сразу попадёт в облачную базу и появится в разделе «Поиск».
-              </p>
+        <div className="space-y-4">
+          {/* Quick Toggle to Add Company Manually without blocking quick search */}
+          <div className="vesper-glass rounded-2xl p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-[15px] font-semibold text-white">
+                  Ручное добавление компании
+                </h3>
+                <p className="mt-0.5 text-[12.5px] text-neutral-400">
+                  Запись сразу попадёт в облачную базу и появится в разделе «Поиск».
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddCompanyForm((v) => !v)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.06] px-3.5 text-[12.5px] font-medium text-white transition-colors hover:border-white/25 hover:bg-white/[0.12]"
+              >
+                {showAddCompanyForm ? (
+                  <>
+                    <X className="h-3.5 w-3.5" />
+                    <span>Свернуть форму</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Добавить компанию</span>
+                  </>
+                )}
+              </button>
             </div>
+
+            {showAddCompanyForm && (
+              <form
+                onSubmit={handleCreateCompany}
+                className="mt-4 space-y-4 border-t border-white/[0.08] pt-4"
+              >
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
@@ -784,24 +940,26 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
               <p className="text-[12.5px] text-rose-400">{companyFormError}</p>
             )}
 
-            <button
-              type="submit"
-              disabled={creatingCompany}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
-            >
-              {creatingCompany ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Добавляем...
-                </>
-              ) : (
-                <>
-                  <Plus className="h-4 w-4" />
-                  Добавить в базу
-                </>
-              )}
-            </button>
-          </form>
+                <button
+                  type="submit"
+                  disabled={creatingCompany}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+                >
+                  {creatingCompany ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Добавляем...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="h-4 w-4" />
+                      Добавить в базу
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+          </div>
 
           {/* Companies Search, Duplicate Filter, Inline Edit & 1-Click Delete */}
           <div ref={companiesListTopRef} className="scroll-mt-20 space-y-3">
@@ -1022,7 +1180,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                             </select>
                           </div>
 
-                          <div className="sm:col-span-2 lg:col-span-4">
+                          <div className="sm:col-span-2 lg:col-span-2">
                             <label className="text-[11px] text-neutral-500">
                               Ссылка на логотип (logo_url)
                             </label>
@@ -1031,6 +1189,19 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                               value={editLogoUrl}
                               onChange={(e) => setEditLogoUrl(e.target.value)}
                               placeholder="https://example.com/logo.png"
+                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2 lg:col-span-2">
+                            <label className="text-[11px] text-neutral-500">
+                              Карточка на карте (map_url)
+                            </label>
+                            <input
+                              type="text"
+                              value={editMapUrl}
+                              onChange={(e) => setEditMapUrl(e.target.value)}
+                              placeholder="https://yandex.ru/maps/... или https://2gis.ru/..."
                               className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                             />
                           </div>
@@ -1068,17 +1239,17 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB 2: КЕЙСЫ */}
+      {/* SUB-TAB 2: ДОКУМЕНТЫ И ШАБЛОНЫ */}
       {subTab === 'cases' && (
         <div className="space-y-5">
-          {/* Quick-Add Case Form */}
+          {/* Quick-Add Material / Case Form */}
           <form onSubmit={handleCreateCase} className="vesper-glass rounded-2xl p-5 space-y-4">
             <div>
               <h3 className="font-display text-[15.5px] font-semibold text-white">
-                Добавить новый кейс
+                Добавить материал в «Документы и шаблоны»
               </h3>
               <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                Кейс сразу появится в разделе «Кейсы» и сохранится в облаке.
+                Публикация сохраняется в облаке и сразу доступна участникам платформы.
               </p>
             </div>
 
@@ -1201,7 +1372,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[13px] font-medium text-neutral-300">
-                Проекты в разделе «Кейсы»{' '}
+                Материалы раздела «Документы и шаблоны»{' '}
                 <span className="font-mono text-neutral-500">
                   ({cases.length - hiddenCasesCount} видимых · {hiddenCasesCount} скрыто)
                 </span>
@@ -1210,7 +1381,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
             {cases.length === 0 ? (
               <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13px] text-neutral-400">
-                Кейсов пока нет.
+                Материалов пока нет.
               </div>
             ) : (
               <div className="space-y-2">
@@ -1429,6 +1600,170 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                           <X className="h-3.5 w-3.5" />
                           <span>Отклонить</span>
                         </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUB-TAB: ОБРАЩЕНИЯ И БАГИ (public.support_tickets) */}
+      {subTab === 'tickets' && (
+        <div className="space-y-3.5">
+          <div className="vesper-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3.5">
+            <div>
+              <h3 className="font-display text-[15px] font-semibold text-white">
+                Обращения и баги ({supportTickets.length})
+              </h3>
+              <p className="mt-0.5 text-[12px] text-neutral-400">
+                Заявки из формы «Предложить идею или сообщить о баге» в таблице support_tickets.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#09090b] p-1">
+                {(
+                  [
+                    { id: 'all', label: 'Все' },
+                    { id: 'new', label: `Новые (${newTicketsCount})` },
+                    { id: 'in_progress', label: 'В работе' },
+                    { id: 'resolved', label: 'Решено' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setTicketStatusFilter(f.id)}
+                    className={`rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                      ticketStatusFilter === f.id
+                        ? 'bg-white text-black'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              {onRefreshSupportTickets && (
+                <button
+                  type="button"
+                  disabled={refreshingTickets}
+                  onClick={() => void handleManualRefreshTickets()}
+                  className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[12px] font-medium text-neutral-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${refreshingTickets ? 'animate-spin' : ''}`}
+                  />
+                  <span>Обновить список</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {filteredTickets.length === 0 ? (
+            <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13.5px] text-neutral-400">
+              {ticketStatusFilter === 'all'
+                ? 'Обращений и баг-репортов пока нет.'
+                : 'Заявок с выбранным статусом не найдено.'}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {filteredTickets.map((ticket) => {
+                const statusMeta = TICKET_STATUS_META[ticket.status];
+                const isBusy = busyTicketId === ticket.id;
+
+                return (
+                  <div
+                    key={ticket.id}
+                    className="vesper-glass flex flex-col justify-between gap-3.5 rounded-2xl p-4 sm:flex-row sm:items-start"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-neutral-200">
+                          {TICKET_CATEGORY_LABELS[ticket.category]}
+                        </span>
+                        <span
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium ${statusMeta.badgeCls}`}
+                        >
+                          {statusMeta.label}
+                        </span>
+                        <h4 className="font-display text-[14.5px] font-semibold text-white">
+                          {ticket.subject}
+                        </h4>
+                      </div>
+
+                      {ticket.message && (
+                        <p className="whitespace-pre-line text-[13px] leading-relaxed text-neutral-300">
+                          {ticket.message}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px] text-neutral-500">
+                        <span className="text-neutral-300">{ticket.userName}</span>
+                        <span>·</span>
+                        <span className="font-mono text-neutral-400">
+                          @{ticket.userUsername}
+                        </span>
+                        {ticket.userEmail && (
+                          <>
+                            <span>·</span>
+                            <span className="font-mono">{ticket.userEmail}</span>
+                          </>
+                        )}
+                        <span>·</span>
+                        <span className="font-mono tabular-nums">
+                          {new Date(ticket.createdAt).toLocaleDateString('ru-RU', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    </div>
+
+                    {onUpdateSupportTicketStatus && (
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'new', label: 'Новая' },
+                            { id: 'in_progress', label: 'В работе' },
+                            { id: 'resolved', label: 'Решено' },
+                          ] as const
+                        ).map((opt) => {
+                          const isCurrent = ticket.status === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={isBusy || isCurrent}
+                              onClick={async () => {
+                                setBusyTicketId(ticket.id);
+                                const res = await onUpdateSupportTicketStatus(
+                                  ticket.id,
+                                  opt.id
+                                );
+                                setBusyTicketId(null);
+                                if (res.error) onNotify(res.error);
+                                else onNotify(`Статус заявки обновлён: ${opt.label}`);
+                              }}
+                              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-60 ${
+                                isCurrent
+                                  ? 'border-white bg-white font-semibold text-black'
+                                  : 'border-white/[0.1] bg-white/[0.03] text-neutral-300 hover:border-white/25 hover:text-white'
+                              }`}
+                            >
+                              {isBusy && isCurrent && (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              )}
+                              <span>{opt.label}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

@@ -1,13 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
   ExternalLink,
   Globe,
   Link2,
+  RotateCcw,
   Target,
 } from 'lucide-react';
-import { DealRecord, DealStage, UserProfile } from '../types';
+import { CaseStudy, DealRecord, DealStage, UserProfile } from '../types';
+import {
+  CALCULATOR_ADDONS,
+  CalculatorMode,
+  getDefaultCalculatorState,
+  getServicePackagesForCard,
+  getTierBasePrice,
+  getTierDays,
+  loadSavedCalculatorState,
+  PROJECT_TIERS,
+  ProjectTierId,
+  saveCalculatorState,
+} from '../utils/calculatorPrefs';
 import { formatRub, RankProgress } from '../utils/vesperHelpers';
 import { VesperIdCard, VesperIdProject } from './VesperIdCard';
 
@@ -274,7 +287,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
 };
 
 /* -------------------------------------------------------------------------- */
-/* 2. КАЛЬКУЛЯТОР КП                                                          */
+/* 2. КАЛЬКУЛЯТОР ЦЕНЫ                                                        */
 /* -------------------------------------------------------------------------- */
 
 interface ProfileCalculatorTabProps {
@@ -282,94 +295,95 @@ interface ProfileCalculatorTabProps {
   onNotify: (message: string) => void;
 }
 
-interface ProjectTypeOption {
-  id: 'landing' | 'multipage' | 'catalog';
-  title: string;
-  subtitle: string;
-  price: number;
-  days: number;
-}
-
-interface AddonModule {
-  id: string;
-  label: string;
-  detail: string;
-  price: number;
-  days: number;
-}
-
-const PROJECT_TYPES: ProjectTypeOption[] = [
-  {
-    id: 'landing',
-    title: 'Лендинг',
-    subtitle: 'Продающая посадочная страница под одну ключевую услугу или акцию',
-    price: 90000,
-    days: 7,
-  },
-  {
-    id: 'multipage',
-    title: 'Многостраничный сайт',
-    subtitle: 'Главная, услуги, кейсы, команда, контакты и удобная запись',
-    price: 170000,
-    days: 15,
-  },
-  {
-    id: 'catalog',
-    title: 'Каталог / Интернет-магазин',
-    subtitle: 'Фильтры, карточки товаров, корзина и онлайн-заявка',
-    price: 260000,
-    days: 22,
-  },
-];
-
-const ADDON_MODULES: AddonModule[] = [
-  {
-    id: 'quiz',
-    label: 'Квиз-форма расчёта стоимости',
-    detail: 'Интерактивный подбор услуги и сбор горячих контактов',
-    price: 25000,
-    days: 2,
-  },
-  {
-    id: 'crm_wa',
-    label: 'Интеграция с WhatsApp и CRM',
-    detail: 'Мгновенная отправка заявок в WhatsApp, Telegram, amoCRM / Битрикс24',
-    price: 30000,
-    days: 3,
-  },
-  {
-    id: 'seo',
-    label: 'Адаптив + базовое SEO',
-    detail: 'Мобильная оптимизация, мета-теги, Яндекс.Метрика и скорость загрузки',
-    price: 20000,
-    days: 2,
-  },
-  {
-    id: 'copywriting',
-    label: 'Структура и тексты под ключ',
-    detail: 'Интервью, прототип смыслов и редактура офферов на основе отзывов',
-    price: 25000,
-    days: 3,
-  },
-];
-
 export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
   profile,
   onNotify,
 }) => {
-  const [clientName, setClientName] = useState('');
-  const [selectedTypeId, setSelectedTypeId] = useState<ProjectTypeOption['id']>('landing');
-  const [selectedAddons, setSelectedAddons] = useState<string[]>(['quiz', 'crm_wa', 'seo']);
+  const [initialState] = useState(() => loadSavedCalculatorState(profile.id));
+  const [mode, setMode] = useState<CalculatorMode>(initialState.mode);
+  const [clientName, setClientName] = useState<string>(initialState.clientName);
+  const [selectedTypeId, setSelectedTypeId] = useState<ProjectTierId>(initialState.selectedTypeId);
+  const [customBasePrices, setCustomBasePrices] = useState<Partial<Record<ProjectTierId, number>>>(
+    initialState.customBasePrices
+  );
+  const [selectedAddons, setSelectedAddons] = useState<string[]>(initialState.selectedAddons);
   const [copiedQuote, setCopiedQuote] = useState(false);
 
-  const projectType = PROJECT_TYPES.find((p) => p.id === selectedTypeId) ?? PROJECT_TYPES[0];
-  const activeAddons = ADDON_MODULES.filter((a) => selectedAddons.includes(a.id));
+  // Sync from localStorage if profile.id settles after initial render
+  useEffect(() => {
+    if (!profile.id) return;
+    const loaded = loadSavedCalculatorState(profile.id);
+    setMode(loaded.mode);
+    setClientName(loaded.clientName);
+    setSelectedTypeId(loaded.selectedTypeId);
+    setCustomBasePrices(loaded.customBasePrices);
+    setSelectedAddons(loaded.selectedAddons);
+  }, [profile.id]);
 
-  const totalPrice =
-    projectType.price + activeAddons.reduce((sum, mod) => sum + mod.price, 0);
-  const totalDays =
-    projectType.days + activeAddons.reduce((sum, mod) => sum + mod.days, 0);
+  // Auto-persist every change in localStorage
+  useEffect(() => {
+    saveCalculatorState(profile.id, {
+      mode,
+      selectedTypeId,
+      customBasePrices,
+      selectedAddons,
+      clientName,
+    });
+  }, [profile.id, mode, selectedTypeId, customBasePrices, selectedAddons, clientName]);
+
+  const projectTier = PROJECT_TIERS.find((p) => p.id === selectedTypeId) ?? PROJECT_TIERS[0];
+  const presetPrice = getTierBasePrice(projectTier, mode);
+  const basePrice =
+    typeof customBasePrices[selectedTypeId] === 'number'
+      ? (customBasePrices[selectedTypeId] as number)
+      : presetPrice;
+  const baseDays = getTierDays(projectTier, mode);
+
+  const activeAddons = CALCULATOR_ADDONS.filter((a) => selectedAddons.includes(a.id)).map(
+    (mod) => ({
+      ...mod,
+      price: mode === 'experienced' ? mod.experiencedPrice : mod.startPrice,
+    })
+  );
+
+  const addonsSum = activeAddons.reduce((sum, mod) => sum + mod.price, 0);
+  const totalPrice = basePrice + addonsSum;
+  const totalDays = baseDays + activeAddons.reduce((sum, mod) => sum + mod.days, 0);
   const prepay = Math.round(totalPrice * 0.5);
+
+  const handleModeSwitch = (nextMode: CalculatorMode) => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    // Reset custom price overrides when intentionally switching Start <-> Experienced tiers
+    setCustomBasePrices({});
+  };
+
+  const handleBasePriceInput = (raw: string) => {
+    const cleaned = raw.replace(/[^\d]/g, '');
+    const numeric = cleaned === '' ? 0 : Math.max(0, Math.min(5000000, Number(cleaned)));
+    setCustomBasePrices((prev) => ({
+      ...prev,
+      [selectedTypeId]: numeric,
+    }));
+  };
+
+  const handleResetBasePrice = () => {
+    setCustomBasePrices((prev) => {
+      const next = { ...prev };
+      delete next[selectedTypeId];
+      return next;
+    });
+  };
+
+  const handleResetAll = () => {
+    const def = getDefaultCalculatorState();
+    setMode(def.mode);
+    setSelectedTypeId(def.selectedTypeId);
+    setCustomBasePrices({});
+    setSelectedAddons(def.selectedAddons);
+    setClientName('');
+    onNotify('Калькулятор цены сброшен к стартовым чекам');
+  };
 
   const toggleAddon = (id: string) => {
     setSelectedAddons((prev) =>
@@ -379,13 +393,13 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
 
   const handleCopyProposal = async () => {
     const header = clientName.trim()
-      ? `Предварительная смета для «${clientName.trim()}»`
-      : 'Предварительная смета на разработку сайта';
+      ? `Расчёт стоимости для «${clientName.trim()}»`
+      : 'Предварительный расчёт стоимости сайта';
 
     const lines = [
       header,
       '',
-      `Формат проекта: ${projectType.title} — ${formatRub(projectType.price)} (${projectType.days} р.д.)`,
+      `Формат проекта: ${projectTier.title} — ${formatRub(basePrice)} (${baseDays} р.д.)`,
       ...(activeAddons.length > 0
         ? [
             'Дополнительные модули:',
@@ -405,10 +419,10 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       setCopiedQuote(true);
-      onNotify('Смета скопирована — можно отправлять клиенту');
+      onNotify('Расчёт цены скопирован — можно отправлять клиенту');
       window.setTimeout(() => setCopiedQuote(false), 1800);
     } catch {
-      onNotify('Не удалось скопировать смету');
+      onNotify('Не удалось скопировать расчёт');
     }
   };
 
@@ -416,6 +430,57 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.25fr_0.95fr] lg:items-start">
       {/* Left: Configurator */}
       <div className="vesper-glass space-y-5 rounded-3xl p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+          <div>
+            <h2 className="font-display text-[17px] font-bold text-white">
+              Калькулятор цены
+            </h2>
+            <p className="mt-0.5 text-[12.5px] text-neutral-400">
+              Редактируйте базовый чек под свой опыт — числа сохраняются автоматически.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-label="Уровень цен"
+              className="inline-flex rounded-xl border border-[#27272a] bg-[#09090b] p-1"
+            >
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('start')}
+                className={`rounded-lg px-3 py-1 text-[12px] font-medium transition-colors ${
+                  mode === 'start'
+                    ? 'bg-white font-semibold text-black'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Старт
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('experienced')}
+                className={`rounded-lg px-3 py-1 text-[12px] font-medium transition-colors ${
+                  mode === 'experienced'
+                    ? 'bg-white font-semibold text-black'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Опытный
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleResetAll}
+              title="Сбросить расчёт"
+              className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-neutral-400 transition-colors hover:border-white/25 hover:text-white"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
         <div>
           <label className="block text-[12px] font-medium text-neutral-400">
             Клиент (необязательно — подставится в заголовок сметы)
@@ -429,12 +494,18 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
           />
         </div>
 
-        {/* Project Type */}
+        {/* Project Type (4 accessible tiers) */}
         <div>
           <p className="text-[12px] font-medium text-neutral-400">1. Тип проекта</p>
-          <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            {PROJECT_TYPES.map((option) => {
+          <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {PROJECT_TIERS.map((option) => {
               const active = option.id === selectedTypeId;
+              const tierPreset = getTierBasePrice(option, mode);
+              const tierPrice =
+                typeof customBasePrices[option.id] === 'number'
+                  ? (customBasePrices[option.id] as number)
+                  : tierPreset;
+              const tierDays = getTierDays(option, mode);
               return (
                 <button
                   key={option.id}
@@ -456,10 +527,10 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
                       {option.subtitle}
                     </p>
                   </div>
-                  <div className="mt-4 flex items-center justify-between font-mono text-[12px] tabular-nums">
-                    <span className="font-semibold">{formatRub(option.price)}</span>
+                  <div className="mt-4 flex items-center justify-between font-mono text-[12.5px] tabular-nums">
+                    <span className="font-semibold">{formatRub(tierPrice)}</span>
                     <span className={active ? 'text-neutral-700' : 'text-neutral-500'}>
-                      {option.days} дн.
+                      {tierDays} дн.
                     </span>
                   </div>
                 </button>
@@ -468,12 +539,65 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
           </div>
         </div>
 
+        {/* Editable Base Price Field */}
+        <div className="rounded-2xl border border-[#27272a] bg-[#09090b]/85 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="calc-base-price"
+              className="text-[12.5px] font-medium text-neutral-300"
+            >
+              Базовая цена за «{projectTier.title}»
+            </label>
+            {typeof customBasePrices[selectedTypeId] === 'number' &&
+              customBasePrices[selectedTypeId] !== presetPrice && (
+                <button
+                  type="button"
+                  onClick={handleResetBasePrice}
+                  className="text-[11.5px] text-neutral-400 underline decoration-white/20 underline-offset-4 hover:text-white"
+                >
+                  Вернуть {formatRub(presetPrice)}
+                </button>
+              )}
+          </div>
+          <div className="mt-2 flex items-center gap-2 rounded-xl border border-white/[0.1] bg-[#121212] px-3.5 py-2 focus-within:border-white/30">
+            <input
+              id="calc-base-price"
+              type="number"
+              min={0}
+              step={500}
+              value={basePrice}
+              onChange={(e) => handleBasePriceInput(e.target.value)}
+              className="w-full bg-transparent font-mono text-[16px] font-bold tabular-nums text-white focus:outline-none"
+            />
+            <span className="font-mono text-[14px] text-neutral-400">₽</span>
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {[5000, 10000, 25000, 45000, 65000].map((quick) => (
+              <button
+                key={quick}
+                type="button"
+                onClick={() =>
+                  setCustomBasePrices((prev) => ({ ...prev, [selectedTypeId]: quick }))
+                }
+                className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] tabular-nums transition-colors ${
+                  basePrice === quick
+                    ? 'border-white/35 bg-white font-semibold text-black'
+                    : 'border-[#27272a] bg-[#121212] text-neutral-400 hover:border-white/20 hover:text-white'
+                }`}
+              >
+                {formatRub(quick)}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Addon Modules */}
         <div>
           <p className="text-[12px] font-medium text-neutral-400">2. Дополнительные модули</p>
           <div className="mt-2.5 space-y-2">
-            {ADDON_MODULES.map((mod) => {
+            {CALCULATOR_ADDONS.map((mod) => {
               const checked = selectedAddons.includes(mod.id);
+              const modPrice = mode === 'experienced' ? mod.experiencedPrice : mod.startPrice;
               return (
                 <button
                   key={mod.id}
@@ -502,7 +626,7 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
                   </div>
 
                   <div className="shrink-0 text-right font-mono text-[12.5px] tabular-nums">
-                    <p className="font-medium text-white">+{formatRub(mod.price)}</p>
+                    <p className="font-medium text-white">+{formatRub(modPrice)}</p>
                     <p className="text-[11px] text-neutral-500">+{mod.days} дн.</p>
                   </div>
                 </button>
@@ -515,7 +639,12 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
       {/* Right: Client Proposal Card */}
       <aside className="vesper-glass rounded-3xl p-6 lg:sticky lg:top-20">
         <div className="border-b border-white/[0.08] pb-4">
-          <p className="text-[11.5px] text-neutral-400">Коммерческое предложение</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11.5px] text-neutral-400">Расчёт стоимости</p>
+            <span className="rounded-md border border-[#27272a] bg-[#09090b] px-2 py-0.5 text-[10.5px] font-medium text-neutral-300">
+              Режим: {mode === 'start' ? 'Старт' : 'Опытный'}
+            </span>
+          </div>
           <h3 className="mt-1 font-display text-[19px] font-bold text-white">
             {clientName.trim() ? `Смета для «${clientName.trim()}»` : 'Расчёт проекта'}
           </h3>
@@ -523,9 +652,9 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
 
         <div className="mt-4 divide-y divide-white/[0.07] text-[13.5px]">
           <div className="flex items-center justify-between gap-2 py-2.5">
-            <span className="text-neutral-200">{projectType.title}</span>
+            <span className="text-neutral-200">{projectTier.title}</span>
             <span className="font-mono tabular-nums text-white">
-              {formatRub(projectType.price)}
+              {formatRub(basePrice)}
             </span>
           </div>
           {activeAddons.map((mod) => (
@@ -572,7 +701,7 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
           ) : (
             <>
               <Copy className="h-4 w-4" />
-              Скопировать смету для клиента
+              Скопировать расчёт для клиента
             </>
           )}
         </button>
@@ -589,6 +718,7 @@ interface ProfileBusinessCardTabProps {
   profile: UserProfile;
   rankInfo: RankProgress;
   completedPortfolio: DealRecord[];
+  userCases?: CaseStudy[];
   onOpenPublicCard?: (username: string) => void;
   onNotify: (message: string) => void;
 }
@@ -597,6 +727,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
   profile,
   rankInfo,
   completedPortfolio,
+  userCases = [],
   onOpenPublicCard,
   onNotify,
 }) => {
@@ -609,19 +740,50 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
       ? `${window.location.origin}/@${cleanUsername}`
       : cardUrl;
 
-  const projects = useMemo<VesperIdProject[]>(
-    () =>
-      completedPortfolio.map((proj) => ({
+  const projects = useMemo<VesperIdProject[]>(() => {
+    const out: VesperIdProject[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (item: VesperIdProject) => {
+      const key = `${item.clientName.toLowerCase()}::${(item.liveUrl ?? '').toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(item);
+    };
+
+    completedPortfolio.forEach((proj) =>
+      pushUnique({
         id: proj.businessId,
         clientName: proj.clientName,
         city: proj.city,
         nicheLabel: proj.nicheLabel,
         liveUrl: proj.liveUrl,
+        previewImage: proj.previewImage,
+        checkAmount: proj.amount,
         note: proj.note,
         durationLabel: `${proj.durationDays ?? 14} дн.`,
-      })),
-    [completedPortfolio]
-  );
+      })
+    );
+
+    userCases
+      .filter((c) => !c.isHidden)
+      .forEach((c) =>
+        pushUnique({
+          id: `case-${c.id}`,
+          clientName: c.clientName,
+          city: c.city,
+          nicheLabel: c.nicheLabel,
+          liveUrl: c.liveUrl,
+          previewImage: c.previewImage,
+          checkAmount: c.checkAmount,
+          note: c.resultMetric || c.format,
+          durationLabel: c.duration,
+        })
+      );
+
+    return out;
+  }, [completedPortfolio, userCases]);
+
+  const services = useMemo(() => getServicePackagesForCard(profile.id), [profile.id]);
 
   const handleCopyCardLink = async () => {
     try {
@@ -639,7 +801,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[13.5px] text-neutral-400">
-            Превью вашей публичной страницы-визитки для отправки клиентам в мессенджерах.
+            Превью вашей публичной страницы-визитки для отправки клиентам в Telegram.
           </p>
         </div>
 
@@ -707,6 +869,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
             isVerified: Boolean(profile.isVerified ?? profile.badges?.includes('verified')),
             isPro: Boolean(profile.isPro),
             customBadge: profile.customBadge,
+            services,
           }}
           projects={projects}
           cardUrl={shareUrl}

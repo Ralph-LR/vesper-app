@@ -11,15 +11,16 @@ export type OfferAgentStyle =
 export interface OfferAgentStyleOption {
   id: OfferAgentStyle;
   label: string;
+  hint: string;
 }
 
 export const OFFER_AGENT_STYLES: OfferAgentStyleOption[] = [
-  { id: 'short_question', label: 'Короткий вопрос' },
-  { id: 'lost_leads', label: 'Потеря заявок' },
-  { id: 'card_audit', label: 'Аудит карточки' },
-  { id: 'competitor_gap', label: 'Отрыв от конкурентов' },
-  { id: 'mobile_trust', label: 'Трафик с телефона' },
-  { id: 'quick_concept', label: 'Быстрый концепт' },
+  { id: 'short_question', label: 'Короткий вопрос', hint: 'Быстрый старт диалога без длинного текста' },
+  { id: 'lost_leads', label: 'Потеря заявок', hint: 'Почему часть клиентов уходит к конкурентам' },
+  { id: 'card_audit', label: 'Аудит карточки', hint: 'Плюсы на картах и главная точка роста' },
+  { id: 'competitor_gap', label: 'Отрыв от конкурентов', hint: 'Как обойти соседние компании в поиске' },
+  { id: 'mobile_trust', label: 'Трафик с телефона', hint: 'Удобный прайс и запись со смартфона' },
+  { id: 'quick_concept', label: 'Быстрый концепт', hint: 'Бесплатный макет 1-го экрана без ТЗ' },
 ];
 
 export const CATALOG_CITIES = [
@@ -389,6 +390,19 @@ export function generateUniqueOffer(
 
   const signOff = signature ? `\n\n${signature}` : '';
   return `${greeting}\n\n${pick(auditIntros, s2)}\n\n${pick(auditBullets, s3)}\n\n${pick(auditCtas, s4)}${signOff}`;
+}
+
+export function generateAllSixOffers(
+  business: Business,
+  profile: UserProfile,
+  variantIndex: number
+): { id: OfferAgentStyle; label: string; hint: string; text: string }[] {
+  return OFFER_AGENT_STYLES.map((opt) => ({
+    id: opt.id,
+    label: opt.label,
+    hint: opt.hint,
+    text: generateUniqueOffer(business, opt.id, profile, variantIndex),
+  }));
 }
 
 export function formatVerifiedDate(raw?: string): string {

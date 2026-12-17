@@ -21,6 +21,9 @@ import {
   SiteStatus,
   SupportAttachment,
   SupportMessage,
+  SupportTicket,
+  SupportTicketCategory,
+  SupportTicketStatus,
   UserProfile,
 } from '../types';
 import {
@@ -47,12 +50,14 @@ import {
   mapCompanyRow,
   mapMessageRow,
   mapProfileRow,
+  mapSupportTicketRow,
   normalizeTelegramUrl,
   normalizeUsername,
   safeHref,
   safeMediaUrl,
   supabase,
   uploadMediaOrFallback,
+  uploadProfileMediaToAvatars,
   validateReportWebsiteDomain,
 } from '../lib/supabase';
 
@@ -217,6 +222,13 @@ function buildFallbackProfileFromAuth(user: User): UserProfile {
   const rawGoal = Number(meta.monthly_goal ?? 0);
   const resolvedGoal =
     Number.isFinite(rawGoal) && rawGoal >= 50000 ? Math.round(rawGoal) : 300000;
+  const rawLang = String(meta.language ?? meta.locale ?? '').trim().toLowerCase();
+  const language: 'ru' | 'en' | undefined =
+    rawLang === 'en' ? 'en' : rawLang === 'ru' ? 'ru' : undefined;
+  const defaultNiche =
+    typeof meta.default_niche === 'string' && meta.default_niche.trim()
+      ? meta.default_niche.trim()
+      : undefined;
 
   return {
     id: user.id,
@@ -239,6 +251,8 @@ function buildFallbackProfileFromAuth(user: User): UserProfile {
     telegramUrl: normalizeTelegramUrl(meta.telegram_url ?? meta.telegram) ?? '',
     bio: String(meta.bio ?? ''),
     monthlyGoal: resolvedGoal,
+    defaultNiche,
+    language,
   };
 }
 
@@ -259,6 +273,8 @@ async function upsertProfileResilient(params: {
   telegramUrl?: string;
   bio?: string;
   monthlyGoal?: number;
+  defaultNiche?: string;
+  language?: 'ru' | 'en';
   level?: number;
 }): Promise<{ error?: string }> {
   const safeGoal =
@@ -288,6 +304,8 @@ async function upsertProfileResilient(params: {
       telegram_url: params.telegramUrl || null,
       bio: params.bio || null,
       ...(safeGoal !== undefined ? { monthly_goal: safeGoal } : {}),
+      ...(params.defaultNiche !== undefined ? { default_niche: params.defaultNiche || null } : {}),
+      ...(params.language !== undefined ? { language: params.language } : {}),
       level: params.level ?? 1,
     },
     {
@@ -493,6 +511,7 @@ export function useVesperStore() {
   const [rawArticles, setRawArticles] = useState<Record<string, unknown>[]>([]);
   const [rawMessages, setRawMessages] = useState<Record<string, unknown>[]>([]);
   const [rawSiteReports, setRawSiteReports] = useState<Record<string, unknown>[]>([]);
+  const [rawSupportTickets, setRawSupportTickets] = useState<Record<string, unknown>[]>([]);
 
   const [communityScripts, setCommunityScripts] = useState<CommunityScript[]>(() =>
     readJsonStorage<CommunityScript[]>(SHARED_SCRIPTS_KEY, [])
@@ -745,6 +764,18 @@ export function useVesperStore() {
         return ordered;
       };
 
+      const fetchSupportTicketsQuery = async () => {
+        const ordered = await supabase
+          .from('support_tickets')
+          .select('*')
+          .order('created_at', { ascending: false });
+        if (!ordered.error) return ordered;
+        if (isSchemaColumnError(ordered.error)) {
+          return supabase.from('support_tickets').select('*');
+        }
+        return ordered;
+      };
+
       const [
         companiesRes,
         profilesRes,
@@ -756,6 +787,7 @@ export function useVesperStore() {
         groupsRes,
         dealsRes,
         siteReportsRes,
+        supportTicketsRes,
       ] = await Promise.all([
         fetchCompaniesQuery(),
         fetchProfilesQuery(),
@@ -774,6 +806,7 @@ export function useVesperStore() {
         supabase.from('groups').select('*').order('created_at', { ascending: false }),
         supabase.from('deals').select('*').eq('user_id', user.id),
         supabase.from('site_reports').select('*').order('created_at', { ascending: false }),
+        fetchSupportTicketsQuery(),
       ]);
 
       if (!companiesRes.error && Array.isArray(companiesRes.data)) {
@@ -905,6 +938,10 @@ export function useVesperStore() {
 
       if (!siteReportsRes.error && Array.isArray(siteReportsRes.data)) {
         setRawSiteReports(siteReportsRes.data as Record<string, unknown>[]);
+      }
+
+      if (!supportTicketsRes.error && Array.isArray(supportTicketsRes.data)) {
+        setRawSupportTickets(supportTicketsRes.data as Record<string, unknown>[]);
       }
     } finally {
       setDataLoading(false);
@@ -1165,6 +1202,8 @@ export function useVesperStore() {
         portfolioUrl: fb.portfolioUrl || undefined,
         telegramUrl: normalizeTelegramUrl(fb.telegramUrl),
         monthlyGoal: fb.monthlyGoal ?? 300000,
+        defaultNiche: fb.defaultNiche,
+        language: fb.language,
         online: true,
       });
     }
@@ -1200,6 +1239,8 @@ export function useVesperStore() {
         portfolioUrl: '',
         telegramUrl: '',
         monthlyGoal: 300000,
+        defaultNiche: 'all',
+        language: 'ru',
       };
     }
     const cloud = profileMap.get(session.user.id);
@@ -1229,6 +1270,8 @@ export function useVesperStore() {
       telegramUrl: cloud.telegramUrl ?? fallback.telegramUrl ?? '',
       bio: cloud.bio ?? fallback.bio ?? '',
       monthlyGoal: cloud.monthlyGoal ?? fallback.monthlyGoal ?? 300000,
+      defaultNiche: cloud.defaultNiche ?? fallback.defaultNiche ?? 'all',
+      language: cloud.language ?? fallback.language ?? 'ru',
     };
   }, [session, profileMap]);
 
@@ -1336,6 +1379,12 @@ export function useVesperStore() {
       };
     });
   }, [rawSiteReports, companyByIdMap, profileMap]);
+
+  const supportTickets = useMemo<SupportTicket[]>(() => {
+    return rawSupportTickets
+      .map((r) => mapSupportTicketRow(r, profileMap))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [rawSupportTickets, profileMap]);
 
   // Credit +3 bonus contact reveals once whenever user's submitted site report becomes approved
   useEffect(() => {
@@ -1987,7 +2036,8 @@ export function useVesperStore() {
       resultMetric: string;
       liveUrl: string;
       previewFile?: File | null;
-    }): Promise<{ error?: string }> => {
+      previewImageUrl?: string;
+    }): Promise<{ error?: string; previewImageUrl?: string }> => {
       if (!currentUserId) return { error: 'Нужна авторизация' };
 
       const validUrl = safeHref(params.liveUrl);
@@ -1995,17 +2045,27 @@ export function useVesperStore() {
         return { error: 'Укажите корректную ссылку на сайт (https://...).' };
       }
 
-      let previewImage: string | null = null;
-      if (params.previewFile) {
-        try {
-          previewImage = await uploadMediaOrFallback(
-            params.previewFile,
-            `cases/${currentUserId}`,
-            params.previewFile.name,
-            3 * 1024 * 1024
-          );
-        } catch (err) {
-          return { error: err instanceof Error ? err.message : 'Ошибка загрузки превью' };
+      let previewImage: string | null = safeMediaUrl(params.previewImageUrl ?? '') || null;
+      if (!previewImage && params.previewFile) {
+        const avatarBucketRes = await uploadProfileMediaToAvatars(
+          params.previewFile,
+          currentUserId,
+          'case',
+          4 * 1024 * 1024
+        );
+        if (avatarBucketRes.publicUrl) {
+          previewImage = avatarBucketRes.publicUrl;
+        } else {
+          try {
+            previewImage = await uploadMediaOrFallback(
+              params.previewFile,
+              `cases/${currentUserId}`,
+              params.previewFile.name,
+              4 * 1024 * 1024
+            );
+          } catch (err) {
+            return { error: err instanceof Error ? err.message : 'Ошибка загрузки превью' };
+          }
         }
       }
 
@@ -2046,7 +2106,7 @@ export function useVesperStore() {
 
         if (!error && data) {
           setRawCases((prev) => [data as Record<string, unknown>, ...prev]);
-          return {};
+          return { previewImageUrl: previewImage ?? undefined };
         }
         if (error) {
           lastErr = error.message;
@@ -2189,6 +2249,14 @@ export function useVesperStore() {
         patch.monthlyGoal !== undefined
           ? Math.max(50000, Math.round(patch.monthlyGoal))
           : (profile.monthlyGoal ?? 300000);
+      const nextDefaultNiche =
+        patch.defaultNiche !== undefined
+          ? patch.defaultNiche.trim() || 'all'
+          : (profile.defaultNiche ?? 'all');
+      const nextLanguage: 'ru' | 'en' =
+        patch.language !== undefined
+          ? patch.language
+          : (profile.language ?? 'ru');
 
       const res = await upsertProfileResilient({
         id: currentUserId,
@@ -2207,6 +2275,8 @@ export function useVesperStore() {
         telegramUrl: nextTelegram,
         bio: nextBio,
         monthlyGoal: nextMonthlyGoal,
+        defaultNiche: nextDefaultNiche,
+        language: nextLanguage,
         level: rankInfo.level,
       });
 
@@ -2224,6 +2294,8 @@ export function useVesperStore() {
             telegram_url: nextTelegram,
             bio: nextBio ?? '',
             monthly_goal: nextMonthlyGoal,
+            default_niche: nextDefaultNiche,
+            language: nextLanguage,
             ...(nextAvatar.startsWith('http') ? { avatar_url: nextAvatar } : nextAvatar === '' ? { avatar_url: '' } : {}),
             ...(nextBanner.startsWith('http') ? { banner_url: nextBanner } : nextBanner === '' ? { banner_url: '' } : {}),
           },
@@ -2246,6 +2318,8 @@ export function useVesperStore() {
             telegram_url: nextTelegram || null,
             bio: nextBio || null,
             monthly_goal: nextMonthlyGoal,
+            default_niche: nextDefaultNiche,
+            language: nextLanguage,
             level: rankInfo.level,
           };
           if (prev.some((p) => String(p.id) === currentUserId)) {
@@ -2258,6 +2332,21 @@ export function useVesperStore() {
       return res;
     },
     [currentUserId, profile, rankInfo.level]
+  );
+
+  const changePassword = useCallback(
+    async (newPassword: string): Promise<{ error?: string }> => {
+      const clean = newPassword.trim();
+      if (clean.length < 6) {
+        return { error: 'Пароль должен содержать минимум 6 символов.' };
+      }
+      const { error } = await supabase.auth.updateUser({ password: clean });
+      if (error) {
+        return { error: error.message };
+      }
+      return {};
+    },
+    []
   );
 
   // Admin actions strictly gated to ADMIN_EMAIL or profiles.is_admin === true
@@ -2520,6 +2609,7 @@ export function useVesperStore() {
         rating?: number;
         websiteStatus?: SiteStatus;
         logoUrl?: string;
+        mapUrl?: string;
       }
     ): Promise<{ error?: string }> => {
       if (!isAdmin) {
@@ -2545,6 +2635,8 @@ export function useVesperStore() {
       const cleanLogoUrl = hasLogoPatch
         ? (safeMediaUrl(patch.logoUrl ?? '') ?? null)
         : undefined;
+      const hasMapPatch = patch.mapUrl !== undefined;
+      const cleanMapUrl = hasMapPatch ? (safeHref(patch.mapUrl ?? '') ?? null) : undefined;
 
       const payloads: Record<string, unknown>[] = [
         {
@@ -2553,6 +2645,7 @@ export function useVesperStore() {
           ...(cleanRating !== undefined ? { rating: cleanRating } : {}),
           ...(nextStatus !== undefined ? { website_status: nextStatus } : {}),
           ...(hasLogoPatch ? { logo_url: cleanLogoUrl } : {}),
+          ...(hasMapPatch ? { map_url: cleanMapUrl } : {}),
         },
         {
           ...(cleanPhone !== undefined ? { phone: cleanPhone || null } : {}),
@@ -2593,6 +2686,7 @@ export function useVesperStore() {
                 return {
                   ...mapped,
                   ...(hasLogoPatch ? { logoUrl: mapped.logoUrl ?? cleanLogoUrl ?? undefined } : {}),
+                  ...(hasMapPatch ? { mapUrl: mapped.mapUrl ?? cleanMapUrl ?? undefined } : {}),
                 };
               }
               return {
@@ -2602,6 +2696,7 @@ export function useVesperStore() {
                 ...(cleanRating !== undefined ? { rating: cleanRating } : {}),
                 ...(nextStatus !== undefined ? { status: nextStatus } : {}),
                 ...(hasLogoPatch ? { logoUrl: cleanLogoUrl ?? undefined } : {}),
+                ...(hasMapPatch ? { mapUrl: cleanMapUrl ?? undefined } : {}),
               };
             })
           );
@@ -2666,6 +2761,139 @@ export function useVesperStore() {
       if (error && !isSchemaColumnError(error)) {
         return { error: error.message };
       }
+      return {};
+    },
+    [isAdmin]
+  );
+
+  const refreshSupportTickets = useCallback(async (): Promise<{
+    count: number;
+    error?: string;
+  }> => {
+    const ordered = await supabase
+      .from('support_tickets')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    const res =
+      ordered.error && isSchemaColumnError(ordered.error)
+        ? await supabase.from('support_tickets').select('*')
+        : ordered;
+
+    if (res.error) {
+      return { count: 0, error: res.error.message };
+    }
+
+    const rows = Array.isArray(res.data) ? (res.data as Record<string, unknown>[]) : [];
+    setRawSupportTickets(rows);
+    return { count: rows.length };
+  }, []);
+
+  const submitSupportTicket = useCallback(
+    async (params: {
+      category: SupportTicketCategory;
+      subject: string;
+      message: string;
+    }): Promise<{ error?: string }> => {
+      if (!currentUserId) {
+        return { error: 'Войдите в аккаунт, чтобы отправить обращение.' };
+      }
+      const subject = params.subject.trim();
+      const message = params.message.trim();
+      if (subject.length < 3) {
+        return { error: 'Укажите короткую тему обращения (от 3 символов).' };
+      }
+      if (message.length < 5) {
+        return { error: 'Опишите проблему или идею подробнее.' };
+      }
+
+      const payloads: Record<string, unknown>[] = [
+        {
+          user_id: currentUserId,
+          user_name: profile.name,
+          user_username: profile.username,
+          user_email: profile.email || session?.user?.email || null,
+          category: params.category,
+          subject,
+          message,
+          status: 'new',
+        },
+        {
+          user_id: currentUserId,
+          category: params.category,
+          subject,
+          message,
+          status: 'new',
+        },
+        {
+          user_id: currentUserId,
+          category: params.category,
+          title: subject,
+          description: message,
+          status: 'new',
+        },
+      ];
+
+      let lastErr = 'Не удалось отправить обращение.';
+      for (const payload of payloads) {
+        const { data, error } = await supabase
+          .from('support_tickets')
+          .insert(payload)
+          .select('*')
+          .maybeSingle();
+
+        if (!error) {
+          if (data) {
+            setRawSupportTickets((prev) => [data as Record<string, unknown>, ...prev]);
+          } else {
+            setRawSupportTickets((prev) => [
+              {
+                id: `tkt-local-${Date.now()}`,
+                user_id: currentUserId,
+                user_name: profile.name,
+                user_username: profile.username,
+                user_email: profile.email || session?.user?.email,
+                category: params.category,
+                subject,
+                message,
+                status: 'new',
+                created_at: new Date().toISOString(),
+              },
+              ...prev,
+            ]);
+          }
+          return {};
+        }
+
+        lastErr = error.message;
+        if (!isSchemaColumnError(error)) {
+          return { error: error.message };
+        }
+      }
+
+      return { error: lastErr };
+    },
+    [currentUserId, profile.email, profile.name, profile.username, session?.user?.email]
+  );
+
+  const adminUpdateSupportTicketStatus = useCallback(
+    async (ticketId: string, status: SupportTicketStatus): Promise<{ error?: string }> => {
+      if (!isAdmin) {
+        return { error: 'Доступ разрешён только администраторам VesperX.' };
+      }
+
+      const { error } = await supabase
+        .from('support_tickets')
+        .update({ status })
+        .eq('id', ticketId);
+
+      if (error) {
+        return { error: error.message };
+      }
+
+      setRawSupportTickets((prev) =>
+        prev.map((row) => (String(row.id) === ticketId ? { ...row, status } : row))
+      );
       return {};
     },
     [isAdmin]
@@ -3672,8 +3900,11 @@ export function useVesperStore() {
       amount: number;
       durationDays?: number;
       note?: string;
+      previewImageUrl?: string;
+      previewFile?: File | null;
     }) => {
       const now = new Date().toISOString();
+      const safePreview = safeMediaUrl(params.previewImageUrl ?? '') || undefined;
       setWorkspace((prev) => {
         const existing = prev.deals[params.businessId];
         return {
@@ -3689,6 +3920,7 @@ export function useVesperStore() {
               stage: 'completed',
               amount: Math.max(0, Math.round(params.amount)),
               liveUrl: params.liveUrl,
+              previewImage: safePreview ?? existing?.previewImage,
               durationDays: params.durationDays ?? existing?.durationDays ?? 14,
               completedAt: existing?.completedAt ?? now,
               updatedAt: now,
@@ -3708,6 +3940,25 @@ export function useVesperStore() {
         checkAmount: params.amount,
         resultMetric: 'Подтверждённый запуск на домене клиента',
         liveUrl: params.liveUrl,
+        previewFile: params.previewFile,
+        previewImageUrl: safePreview,
+      }).then((res) => {
+        if (res.previewImageUrl) {
+          setWorkspace((prev) => {
+            const target = prev.deals[params.businessId];
+            if (!target) return prev;
+            return {
+              ...prev,
+              deals: {
+                ...prev.deals,
+                [params.businessId]: {
+                  ...target,
+                  previewImage: res.previewImageUrl,
+                },
+              },
+            };
+          });
+        }
       });
     },
     [publishCase]
@@ -3810,6 +4061,7 @@ export function useVesperStore() {
     rankInfo,
     contactQuota,
     siteReports,
+    supportTickets,
     signInWithEmail,
     signUpWithEmail,
     signInWithTelegram,
@@ -3818,6 +4070,8 @@ export function useVesperStore() {
     refreshCloudData: () => refreshCloudData(session),
     refreshCompanies,
     refreshProfiles,
+    refreshSupportTickets,
+    submitSupportTicket,
     toggleFriend,
     createGroupChat,
     leaveGroupChat,
@@ -3827,12 +4081,14 @@ export function useVesperStore() {
     publishCase,
     sendRoomMessage,
     updateProfile,
+    changePassword,
     adminUpdateUser,
     adminCreateCompany,
     adminUpdateCompany,
     adminDeleteCompany,
     adminToggleCaseHidden,
     adminModerateSiteReport,
+    adminUpdateSupportTicketStatus,
     submitCrowdLead,
     reportCompanyWebsite,
     bulkInsertCompanies,

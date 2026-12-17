@@ -366,6 +366,90 @@ export function buildCompanyMapUrl(
   return `https://yandex.ru/maps/?text=${encodeURIComponent(queryText || business.city || business.name)}`;
 }
 
+export interface CompanyMapLinks {
+  primaryUrl: string;
+  primarySource: 'yandex' | '2gis' | 'map';
+  primaryLabel: string;
+  yandexUrl: string;
+  twoGisUrl: string;
+  hasExplicitMapUrl: boolean;
+}
+
+export function buildCompanyMapLinks(
+  business: Pick<
+    Business,
+    'name' | 'city' | 'address' | 'mapUrl' | 'yandexMapsUrl' | 'lat' | 'lon'
+  >
+): CompanyMapLinks {
+  const explicit = safeHref(business.mapUrl ?? '');
+  const validExplicit =
+    explicit && !explicit.includes('yandex.ru/search') ? explicit : '';
+
+  const queryText = [business.name, business.city, business.address]
+    .map((s) => (s ?? '').trim())
+    .filter(Boolean)
+    .join(' ');
+
+  const fallbackYandex =
+    (typeof business.lat === 'number' &&
+    Number.isFinite(business.lat) &&
+    typeof business.lon === 'number' &&
+    Number.isFinite(business.lon)
+      ? `https://yandex.ru/maps/?pt=${business.lon},${business.lat}&z=17&l=map`
+      : `https://yandex.ru/maps/?text=${encodeURIComponent(queryText || business.city || business.name)}`);
+
+  const existingYandex = safeHref(business.yandexMapsUrl ?? '');
+  const baseYandex =
+    existingYandex && !existingYandex.includes('yandex.ru/search')
+      ? existingYandex
+      : fallbackYandex;
+
+  const fallback2Gis = `https://2gis.ru/search/${encodeURIComponent(
+    `${business.name} ${business.city}`.trim()
+  )}`;
+
+  if (validExplicit) {
+    const lower = validExplicit.toLowerCase();
+    if (lower.includes('2gis.')) {
+      return {
+        primaryUrl: validExplicit,
+        primarySource: '2gis',
+        primaryLabel: 'Карточка в 2ГИС',
+        yandexUrl: baseYandex,
+        twoGisUrl: validExplicit,
+        hasExplicitMapUrl: true,
+      };
+    }
+    if (lower.includes('yandex.')) {
+      return {
+        primaryUrl: validExplicit,
+        primarySource: 'yandex',
+        primaryLabel: 'Яндекс Карты',
+        yandexUrl: validExplicit,
+        twoGisUrl: fallback2Gis,
+        hasExplicitMapUrl: true,
+      };
+    }
+    return {
+      primaryUrl: validExplicit,
+      primarySource: 'map',
+      primaryLabel: 'Открыть на карте',
+      yandexUrl: baseYandex,
+      twoGisUrl: fallback2Gis,
+      hasExplicitMapUrl: true,
+    };
+  }
+
+  return {
+    primaryUrl: baseYandex,
+    primarySource: 'yandex',
+    primaryLabel: 'Яндекс Карты',
+    yandexUrl: baseYandex,
+    twoGisUrl: fallback2Gis,
+    hasExplicitMapUrl: false,
+  };
+}
+
 export function isSchemaColumnError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
   const code = error.code ?? '';
@@ -783,6 +867,11 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     typeof rawCreatedAt === 'string' && rawCreatedAt.trim()
       ? rawCreatedAt.trim()
       : undefined;
+  const rawUpdatedAt = row.updated_at ?? row.last_updated_at ?? row.verified_at;
+  const updatedAt =
+    typeof rawUpdatedAt === 'string' && rawUpdatedAt.trim()
+      ? rawUpdatedAt.trim()
+      : undefined;
 
   const latRaw = Number(row.lat ?? row.latitude);
   const lonRaw = Number(row.lon ?? row.lng ?? row.longitude);
@@ -842,6 +931,7 @@ export function mapCompanyRow(row: Record<string, unknown>): Business {
     lon,
     yandexMapsUrl: computedMapUrl,
     createdAt,
+    updatedAt,
     verifiedAt,
     auroraColors: ['#FFFFFF', '#A3A3A3'],
   };
