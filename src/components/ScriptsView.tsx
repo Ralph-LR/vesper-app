@@ -16,6 +16,7 @@ import {
   LIBRARY_SCRIPTS,
   SCRIPT_VARIABLES,
 } from '../data/offers';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface ScriptsViewProps {
   customScripts: CustomScript[];
@@ -83,9 +84,17 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
   onOpenSearch,
   onNotify,
 }) => {
+  const { language, copy } = useLanguage();
   const [activeTab, setActiveTab] = useState<ScriptTab>('all');
   const [livePreview, setLivePreview] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const scriptTabs: { id: ScriptTab; label: string }[] = [
+    { id: 'all', label: copy.scripts.tabAll },
+    { id: 'outreach', label: copy.scripts.tabOutreach },
+    { id: 'objection', label: copy.scripts.tabObjection },
+    { id: 'mine', label: copy.scripts.tabMine },
+  ];
 
   // Add custom script modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -130,7 +139,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
       customId: s.id,
       title: s.title,
       category: s.category,
-      subtitle: 'Мой скрипт',
+      subtitle: copy.scripts.tabMine,
       body: s.body,
       isCustom: true,
     }));
@@ -152,7 +161,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
       return combined.filter((s) => s.category === 'objection');
     }
     return combined;
-  }, [activeTab, customScripts]);
+  }, [activeTab, customScripts, copy.scripts.tabMine]);
 
   const handleCopy = async (script: DisplayScript) => {
     const textToCopy = livePreview ? fillScriptPreview(script.body) : script.body;
@@ -160,13 +169,15 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
       await navigator.clipboard.writeText(textToCopy);
       setCopiedId(script.id);
       onNotify(
-        livePreview
-          ? `Пример текста «${script.title}» скопирован`
-          : `Скрипт «${script.title}» скопирован`
+        language === 'en'
+          ? `Copied "${script.title}"`
+          : livePreview
+            ? `Пример текста «${script.title}» скопирован`
+            : `Скрипт «${script.title}» скопирован`
       );
       window.setTimeout(() => setCopiedId(null), 1600);
     } catch {
-      onNotify('Не удалось скопировать текст');
+      onNotify(language === 'en' ? 'Failed to copy text' : 'Не удалось скопировать текст');
     }
   };
 
@@ -174,14 +185,26 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
     const key = `${script.title.trim().toLowerCase()}::${script.body.trim().toLowerCase()}`;
     if (!script.isCustom && !savedKeys.has(key)) {
       onSaveToMyScripts(script.title, script.category, script.body);
-      onNotify('Сохранено в «Мои скрипты» — доступно в разделе «Поиск»');
+      onNotify(
+        language === 'en'
+          ? 'Saved to My Scripts — available in Search'
+          : 'Сохранено в «Мои скрипты» — доступно в разделе «Поиск»'
+      );
       return;
     }
     if (onOpenSearch) {
-      onNotify(`Скрипт «${script.title}» готов к выбору в карточке компании`);
+      onNotify(
+        language === 'en'
+          ? `"${script.title}" is ready to use in Search`
+          : `Скрипт «${script.title}» готов к выбору в карточке компании`
+      );
       onOpenSearch();
     } else {
-      onNotify('Скрипт уже в «Моих скриптах» и доступен в разделе «Поиск»');
+      onNotify(
+        language === 'en'
+          ? 'Script is already in My Scripts and available in Search'
+          : 'Скрипт уже в «Моих скриптах» и доступен в разделе «Поиск»'
+      );
     }
   };
 
@@ -224,10 +247,10 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div>
               <h1 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white sm:text-[26px]">
-                Скрипты и возражения
+                {copy.scripts.title}
               </h1>
               <p className="mt-1 text-[13px] text-neutral-400">
-                Короткие живые сообщения для Telegram и WhatsApp с автоподстановкой данных компании.
+                {copy.scripts.subtitle}
               </p>
             </div>
 
@@ -237,7 +260,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
               className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 self-start rounded-lg bg-white px-4 text-[13px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200 active:scale-[0.98] sm:self-auto"
             >
               <Plus className="h-4 w-4" />
-              <span>Добавить свой скрипт</span>
+              <span>{copy.scripts.addCustomBtn}</span>
             </button>
           </div>
 
@@ -245,10 +268,10 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <div
               role="tablist"
-              aria-label="Разделы скриптов"
+              aria-label={copy.scripts.title}
               className="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[#27272a] bg-[#121212] p-1"
             >
-              {SCRIPT_TABS.map((tab) => {
+              {scriptTabs.map((tab) => {
                 const isActive = activeTab === tab.id;
                 const count =
                   tab.id === 'mine' ? customScripts.length : undefined;
@@ -280,24 +303,24 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
 
         {/* Compact Live Variable Preview Bar */}
         <section
-          aria-label="Живой предпросмотр переменных"
+          aria-label={copy.scripts.livePreviewTitle}
           className="mt-4 flex flex-col justify-between gap-2.5 rounded-xl border border-[#27272a] bg-[#121212] px-4 py-2.5 sm:flex-row sm:items-center"
         >
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
             <span className="font-medium text-neutral-300">
-              Живой предпросмотр переменных
+              {copy.scripts.livePreviewTitle}
             </span>
             <span aria-hidden="true" className="text-neutral-700">
               ·
             </span>
             <span className="text-neutral-500">
-              Автосервис «Апекс» · Москва · ★ 4.9 · 142 отзыва
+              {copy.scripts.livePreviewSample}
             </span>
           </div>
 
           <div
             role="group"
-            aria-label="Режим отображения переменных"
+            aria-label={copy.scripts.livePreviewTitle}
             className="inline-flex shrink-0 items-center gap-1 self-start rounded-lg border border-[#27272a] bg-[#09090b] p-0.5 sm:self-auto"
           >
             <button
@@ -310,7 +333,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
               }`}
             >
               <Tag className="h-3 w-3" />
-              <span>С тегами [Компания]</span>
+              <span>{copy.scripts.modeTags}</span>
             </button>
             <button
               type="button"
@@ -322,7 +345,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
               }`}
             >
               <Eye className="h-3 w-3" />
-              <span>Подставить пример</span>
+              <span>{copy.scripts.modePreview}</span>
             </button>
           </div>
         </section>
@@ -331,10 +354,10 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
         {unifiedScripts.length === 0 ? (
           <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-[#27272a] bg-[#121212] px-6 py-14 text-center">
             <p className="font-display text-[17px] font-semibold text-white">
-              В «Моих скриптах» пока пусто
+              {copy.scripts.emptyMineTitle}
             </p>
             <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-neutral-400">
-              Добавьте свой шаблон или нажмите «Использовать в поиске» на любом готовом скрипте — он появится здесь и в карточках компаний во вкладке «Поиск».
+              {copy.scripts.emptyMineDesc}
             </p>
             <button
               type="button"
@@ -342,7 +365,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
               className="mt-5 inline-flex h-9.5 items-center gap-1.5 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200"
             >
               <Plus className="h-4 w-4" />
-              <span>Добавить свой скрипт</span>
+              <span>{copy.scripts.addCustomBtn}</span>
             </button>
           </div>
         ) : (
@@ -363,8 +386,8 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                       <div className="flex min-w-0 items-center gap-1.5">
                         <span className="font-medium text-neutral-300">
                           {script.category === 'outreach'
-                            ? 'Первое сообщение'
-                            : 'Возражение'}
+                            ? copy.scripts.tabOutreach
+                            : copy.scripts.tabObjection}
                         </span>
                         <span aria-hidden="true" className="text-neutral-700">
                           ·
@@ -377,10 +400,14 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                           type="button"
                           onClick={() => {
                             onDeleteCustomScript(script.customId!);
-                            onNotify('Скрипт удалён из «Моих скриптов»');
+                            onNotify(
+                              language === 'en'
+                                ? 'Script removed'
+                                : 'Скрипт удалён из «Моих скриптов»'
+                            );
                           }}
-                          title="Удалить скрипт"
-                          aria-label="Удалить скрипт"
+                          title={copy.scripts.deleteBtn}
+                          aria-label={copy.scripts.deleteBtn}
                           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-white/[0.06] hover:text-rose-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -411,12 +438,12 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                       {isSavedInMine ? (
                         <>
                           <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
-                          <span>Использовать в поиске</span>
+                          <span>{copy.scripts.useInSearchBtn}</span>
                         </>
                       ) : (
                         <>
                           <Search className="h-3.5 w-3.5 text-neutral-400" />
-                          <span>Использовать в поиске</span>
+                          <span>{copy.scripts.useInSearchBtn}</span>
                         </>
                       )}
                     </button>
@@ -429,12 +456,12 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                       {isCopied ? (
                         <>
                           <Check className="h-3.5 w-3.5 text-emerald-700" />
-                          <span>Скопировано</span>
+                          <span>{copy.scripts.copiedBtn}</span>
                         </>
                       ) : (
                         <>
                           <Copy className="h-3.5 w-3.5" />
-                          <span>Копировать</span>
+                          <span>{copy.scripts.copyBtn}</span>
                         </>
                       )}
                     </button>
@@ -462,16 +489,16 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
             <div className="flex items-start justify-between gap-3 border-b border-[#27272a] pb-4">
               <div>
                 <h2 className="font-display text-[18px] font-bold text-white">
-                  Добавить свой скрипт
+                  {copy.scripts.modalTitle}
                 </h2>
                 <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                  Сохранится в «Мои скрипты» и станет доступен в разделе «Поиск».
+                  {copy.scripts.emptyMineDesc}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                aria-label="Закрыть окно"
+                aria-label={copy.scripts.modalCancelBtn}
                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 transition-colors hover:text-white"
               >
                 <X className="h-4 w-4" />
@@ -484,7 +511,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                   htmlFor="custom-script-title"
                   className="text-[12px] font-medium text-neutral-300"
                 >
-                  Название скрипта
+                  {copy.scripts.modalNameLabel}
                 </label>
                 <input
                   id="custom-script-title"
@@ -492,14 +519,14 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                   required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Например: Короткий заход для автосервисов"
+                  placeholder={language === 'en' ? 'e.g. Quick intro for auto shops' : 'Например: Короткий заход для автосервисов'}
                   className="mt-1.5 h-10 w-full rounded-lg border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                 />
               </div>
 
               <div>
                 <span className="text-[12px] font-medium text-neutral-300">
-                  Тип сообщения
+                  {copy.scripts.modalCategoryLabel}
                 </span>
                 <div className="mt-1.5 grid grid-cols-2 gap-2">
                   <button
@@ -511,7 +538,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                         : 'border border-[#27272a] bg-[#09090b] text-neutral-400 hover:text-white'
                     }`}
                   >
-                    Первое сообщение
+                    {copy.scripts.tabOutreach}
                   </button>
                   <button
                     type="button"
@@ -522,7 +549,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                         : 'border border-[#27272a] bg-[#09090b] text-neutral-400 hover:text-white'
                     }`}
                   >
-                    Возражение
+                    {copy.scripts.tabObjection}
                   </button>
                 </div>
               </div>
@@ -533,10 +560,10 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                     htmlFor="custom-script-body"
                     className="text-[12px] font-medium text-neutral-300"
                   >
-                    Текст шаблона
+                    {copy.scripts.modalBodyLabel}
                   </label>
                   <span className="text-[11.5px] text-neutral-500">
-                    Нажмите, чтобы вставить тег:
+                    {language === 'en' ? 'Click tag to insert:' : 'Нажмите, чтобы вставить тег:'}
                   </span>
                 </div>
 
@@ -572,7 +599,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                   onClick={() => setModalOpen(false)}
                   className="h-9.5 rounded-lg border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-300 transition-colors hover:border-neutral-500 hover:text-white"
                 >
-                  Отмена
+                  {copy.scripts.modalCancelBtn}
                 </button>
                 <button
                   type="submit"
@@ -580,7 +607,7 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                   className="inline-flex h-9.5 items-center gap-1.5 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-45"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>Сохранить скрипт</span>
+                  <span>{copy.scripts.modalSaveBtn}</span>
                 </button>
               </div>
             </form>

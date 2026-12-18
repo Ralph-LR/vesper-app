@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeft,
   ArrowUpRight,
   BadgeCheck,
+  Check,
   Code2,
   Crown,
   ExternalLink,
@@ -11,6 +13,9 @@ import {
   Link2,
   Loader2,
   MapPin,
+  MessageSquare,
+  Plus,
+  Search,
   Send,
   Sparkles,
   Users,
@@ -18,12 +23,14 @@ import {
 } from 'lucide-react';
 import {
   ChatCompanyCard,
+  ChatRoom,
   PlatformUser,
   RealtimeChatMessage,
   SupportAttachment,
   UserProfile,
 } from '../types';
 import {
+  buildDmRoomId,
   GENERAL_ROOM_ID,
   normalizeTelegramUrl,
   readFileAsDataUrl,
@@ -31,6 +38,8 @@ import {
   safeMediaUrl,
   uploadMediaOrFallback,
 } from '../lib/supabase';
+import { useLanguage } from '../contexts/LanguageContext';
+import { getCityLabel } from '../utils/i18n';
 import { TelegramLogo } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
 
@@ -44,8 +53,14 @@ interface ChatsViewProps {
   initialDraft?: string;
   onConsumeInitialDraft?: () => void;
   platformUsers: PlatformUser[];
+  chatRooms?: ChatRoom[];
   roomMessages: Record<string, RealtimeChatMessage[]>;
   profile: UserProfile;
+  onOpenOrCreateDm?: (targetUser: PlatformUser) => Promise<{ roomId: string; error?: string }>;
+  onCreateGroupRoom?: (params: {
+    name: string;
+    memberIds: string[];
+  }) => Promise<{ roomId?: string; error?: string }>;
   onSendRoomMessage: (params: {
     roomId: string;
     content: string;
@@ -69,9 +84,9 @@ function getInitials(name: string): string {
   );
 }
 
-function formatTime(iso: string): string {
+function formatTime(iso: string, lang: 'ru' | 'en'): string {
   try {
-    return new Date(iso).toLocaleTimeString('ru-RU', {
+    return new Date(iso).toLocaleTimeString(lang === 'en' ? 'en-US' : 'ru-RU', {
       hour: '2-digit',
       minute: '2-digit',
     });
@@ -80,17 +95,22 @@ function formatTime(iso: string): string {
   }
 }
 
-function formatDateBadge(iso: string): string {
+function formatDateBadge(
+  iso: string,
+  lang: 'ru' | 'en',
+  todayLabel: string,
+  yesterdayLabel: string
+): string {
   try {
     const date = new Date(iso);
     const today = new Date();
     const yesterday = new Date(today);
     yesterday.setDate(today.getDate() - 1);
 
-    if (date.toDateString() === today.toDateString()) return 'Сегодня';
-    if (date.toDateString() === yesterday.toDateString()) return 'Вчера';
+    if (date.toDateString() === today.toDateString()) return todayLabel;
+    if (date.toDateString() === yesterday.toDateString()) return yesterdayLabel;
 
-    return date.toLocaleDateString('ru-RU', {
+    return date.toLocaleDateString(lang === 'en' ? 'en-US' : 'ru-RU', {
       day: 'numeric',
       month: 'long',
     });
@@ -140,11 +160,19 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   initialDraft,
   onConsumeInitialDraft,
   platformUsers,
+  chatRooms = [],
   roomMessages,
   profile,
+  onOpenOrCreateDm,
+  onCreateGroupRoom,
   onSendRoomMessage,
   onNotify,
 }) => {
+  const { language, copy } = useLanguage();
+  const [activeRoomId, setActiveRoomId] = useState<string>(GENERAL_ROOM_ID);
+  const [mobileShowFeed, setMobileShowFeed] = useState<boolean>(false);
+  const [sidebarSearch, setSidebarSearch] = useState('');
+
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -156,16 +184,19 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const [selectedUser, setSelectedUser] = useState<PlatformUser | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string } | null>(null);
 
+  // Create group modal state
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [groupNameInput, setGroupNameInput] = useState('');
+  const [groupMemberSearch, setGroupMemberSearch] = useState('');
+  const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const messages = useMemo(
-    () => roomMessages[GENERAL_ROOM_ID] ?? [],
-    [roomMessages]
-  );
-
-  // Merge current profile into known users map so clicks always resolve up-to-date details
+  // Merge current profile into known users map
   const usersMap = useMemo(() => {
     const byId = new Map<string, PlatformUser>();
     const byUsername = new Map<string, PlatformUser>();
@@ -181,13 +212,13 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       id: profile.id,
       username: profile.username,
       name: profile.name,
-      role: profile.senderRole || 'Веб-разработчик',
+      role: profile.senderRole || (language === 'en' ? 'Web Developer' : 'Веб-разработчик'),
       city: profile.city || 'Россия',
       level: byId.get(profile.id)?.level ?? 1,
-      rankTitle: byId.get(profile.id)?.rankTitle ?? 'Участник',
+      rankTitle: byId.get(profile.id)?.rankTitle ?? (language === 'en' ? 'Member' : 'Участник'),
       casesCount: byId.get(profile.id)?.casesCount ?? 0,
       bio: profile.bio ?? '',
-      skills: byId.get(profile.id)?.skills ?? ['Лендинги', 'Редизайн'],
+      skills: byId.get(profile.id)?.skills ?? [],
       avatarUrl: profile.avatarUrl,
       bannerUrl: profile.bannerUrl,
       badges: profile.badges,
@@ -206,7 +237,79 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     }
 
     return { byId, byUsername, list: Array.from(byId.values()) };
-  }, [platformUsers, profile]);
+  }, [platformUsers, profile, language]);
+
+  // Normalized rooms list with fallback General room
+  const rooms = useMemo<ChatRoom[]>(() => {
+    if (chatRooms.length > 0) return chatRooms;
+    return [
+      {
+        id: GENERAL_ROOM_ID,
+        type: 'general',
+        name: copy.chats.generalChatTitle,
+        memberIds: usersMap.list.map((u) => u.id),
+        createdAt: new Date(0).toISOString(),
+      },
+    ];
+  }, [chatRooms, usersMap.list, copy.chats.generalChatTitle]);
+
+  const activeRoom = useMemo<ChatRoom>(
+    () =>
+      rooms.find((r) => r.id === activeRoomId) ??
+      rooms[0] ?? {
+        id: GENERAL_ROOM_ID,
+        type: 'general',
+        name: copy.chats.generalChatTitle,
+        memberIds: usersMap.list.map((u) => u.id),
+        createdAt: new Date(0).toISOString(),
+      },
+    [rooms, activeRoomId, copy.chats.generalChatTitle, usersMap.list]
+  );
+
+  const messages = useMemo(
+    () => roomMessages[activeRoom.id] ?? [],
+    [roomMessages, activeRoom.id]
+  );
+
+  // Filter users for sidebar @username search
+  const matchedSearchUsers = useMemo(() => {
+    const clean = sidebarSearch.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean) return [];
+    return usersMap.list
+      .filter((u) => u.id !== profile.id)
+      .filter(
+        (u) =>
+          u.username.toLowerCase().includes(clean) ||
+          u.name.toLowerCase().includes(clean) ||
+          u.city.toLowerCase().includes(clean)
+      )
+      .slice(0, 12);
+  }, [sidebarSearch, usersMap.list, profile.id]);
+
+  // Filter existing rooms when searching
+  const filteredRooms = useMemo(() => {
+    const clean = sidebarSearch.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean) return rooms;
+    return rooms.filter((r) => {
+      if (r.type === 'general') return true;
+      const roomName = r.name.toLowerCase();
+      const peerUsername = r.peerUser?.username.toLowerCase() ?? '';
+      return roomName.includes(clean) || peerUsername.includes(clean);
+    });
+  }, [rooms, sidebarSearch]);
+
+  const dmRooms = useMemo(
+    () => filteredRooms.filter((r) => r.type === 'dm'),
+    [filteredRooms]
+  );
+  const groupRooms = useMemo(
+    () => filteredRooms.filter((r) => r.type === 'group'),
+    [filteredRooms]
+  );
+  const generalRoom = useMemo(
+    () => filteredRooms.find((r) => r.type === 'general') ?? rooms[0],
+    [filteredRooms, rooms]
+  );
 
   // Consume optional initial draft / DM focus when navigated from another screen
   useEffect(() => {
@@ -221,29 +324,65 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     if (initialTarget?.type === 'dm' && initialTarget.username) {
       const targetUsername = initialTarget.username.replace(/^@/, '').toLowerCase();
       const found = usersMap.byUsername.get(targetUsername);
-      if (found) {
-        setSelectedUser(found);
+      if (found && found.id !== profile.id) {
+        if (onOpenOrCreateDm) {
+          void onOpenOrCreateDm(found).then(({ roomId }) => {
+            setActiveRoomId(roomId);
+            setMobileShowFeed(true);
+          });
+        } else {
+          setActiveRoomId(buildDmRoomId(profile.id, found.id));
+          setMobileShowFeed(true);
+        }
       }
+    } else if (initialTarget?.type === 'general') {
+      setActiveRoomId(GENERAL_ROOM_ID);
     }
-  }, [initialTarget, usersMap.byUsername]);
+  }, [initialTarget, usersMap.byUsername, profile.id, onOpenOrCreateDm]);
 
-  // Smooth scroll to bottom when new messages arrive
+  // Smooth scroll to bottom when new messages arrive or switching room
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [messages.length, activeRoom.id]);
 
-  // Escape closes mini-card or lightbox
+  // Escape closes modals / lightbox
   useEffect(() => {
-    if (!selectedUser && !lightboxImage) return;
+    if (!selectedUser && !lightboxImage && !groupModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (lightboxImage) setLightboxImage(null);
+        else if (groupModalOpen) setGroupModalOpen(false);
         else if (selectedUser) setSelectedUser(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedUser, lightboxImage]);
+  }, [selectedUser, lightboxImage, groupModalOpen]);
+
+  const handleSelectRoom = (roomId: string) => {
+    setActiveRoomId(roomId);
+    setMobileShowFeed(true);
+    setMembersOpen(false);
+    window.requestAnimationFrame(() => composerInputRef.current?.focus());
+  };
+
+  const handleStartDmWithUser = async (targetUser: PlatformUser) => {
+    if (!targetUser || targetUser.id === profile.id) return;
+    if (onOpenOrCreateDm) {
+      const res = await onOpenOrCreateDm(targetUser);
+      if (res.error) {
+        onNotify(res.error);
+        return;
+      }
+      setActiveRoomId(res.roomId);
+    } else {
+      setActiveRoomId(buildDmRoomId(profile.id, targetUser.id));
+    }
+    setSidebarSearch('');
+    setSelectedUser(null);
+    setMobileShowFeed(true);
+    window.requestAnimationFrame(() => composerInputRef.current?.focus());
+  };
 
   const handleResolveMessageUser = (msg: RealtimeChatMessage): PlatformUser => {
     const byId = usersMap.byId.get(msg.senderId);
@@ -256,11 +395,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     return {
       id: msg.senderId,
       username: msg.senderUsername || 'member',
-      name: msg.senderName || 'Участник VesperX',
-      role: msg.senderRole || 'Веб-специалист',
+      name: msg.senderName || 'VesperX',
+      role: msg.senderRole || '',
       city: msg.senderCity || 'Россия',
       level: msg.senderLevel || 1,
-      rankTitle: 'Участник',
+      rankTitle: '',
       casesCount: 0,
       bio: '',
       skills: [],
@@ -276,11 +415,19 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       const nextItems: SupportAttachment[] = [];
       for (const file of Array.from(files).slice(0, 4)) {
         if (!file.type.startsWith('image/')) {
-          onNotify('Можно прикреплять только скриншоты (PNG, JPG, WebP, GIF)');
+          onNotify(
+            language === 'en'
+              ? 'Only images (PNG, JPG, WebP, GIF) are supported'
+              : 'Можно прикреплять только скриншоты (PNG, JPG, WebP, GIF)'
+          );
           continue;
         }
         if (file.size > MAX_SCREENSHOT_BYTES) {
-          onNotify(`Файл «${file.name}» больше 4 МБ`);
+          onNotify(
+            language === 'en'
+              ? `"${file.name}" exceeds 4 MB`
+              : `Файл «${file.name}» больше 4 МБ`
+          );
           continue;
         }
 
@@ -298,8 +445,8 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
         nextItems.push({
           id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: file.name || 'Скриншот.png',
-          sizeLabel: `${Math.max(1, Math.round(file.size / 1024))} КБ`,
+          name: file.name || 'screenshot.png',
+          sizeLabel: `${Math.max(1, Math.round(file.size / 1024))} KB`,
           mimeType: file.type || 'image/png',
           isImage: true,
           dataUrl: mediaUrl,
@@ -318,7 +465,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     e.preventDefault();
     const cleaned = safeHref(projectUrlInput.trim());
     if (!cleaned) {
-      onNotify('Введите корректную ссылку на проект (например, https://example.ru)');
+      onNotify(
+        language === 'en'
+          ? 'Enter a valid project URL (e.g. https://example.com)'
+          : 'Введите корректную ссылку на проект (например, https://example.ru)'
+      );
       return;
     }
 
@@ -328,7 +479,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       {
         id: `link-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         name: label,
-        sizeLabel: 'Проект',
+        sizeLabel: copy.chats.attachProjectBtn,
         mimeType: 'text/uri-list',
         isImage: false,
         dataUrl: cleaned,
@@ -347,7 +498,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
     setSending(true);
     const res = await onSendRoomMessage({
-      roomId: GENERAL_ROOM_ID,
+      roomId: activeRoom.id,
       content: cleanText,
       attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
     });
@@ -364,6 +515,67 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     window.requestAnimationFrame(() => composerInputRef.current?.focus());
   };
 
+  const handleCreateGroupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGroupError(null);
+    const cleanName = groupNameInput.trim();
+    if (cleanName.length < 2) {
+      setGroupError(
+        language === 'en'
+          ? 'Enter a group name (minimum 2 characters).'
+          : 'Укажите название группы (минимум 2 символа).'
+      );
+      return;
+    }
+    if (!onCreateGroupRoom) return;
+
+    setCreatingGroup(true);
+    const res = await onCreateGroupRoom({
+      name: cleanName,
+      memberIds: selectedGroupMemberIds,
+    });
+    setCreatingGroup(false);
+
+    if (res.error) {
+      setGroupError(res.error);
+      return;
+    }
+
+    if (res.roomId) {
+      setActiveRoomId(res.roomId);
+      setMobileShowFeed(true);
+    }
+    setGroupNameInput('');
+    setSelectedGroupMemberIds([]);
+    setGroupMemberSearch('');
+    setGroupModalOpen(false);
+    onNotify(language === 'en' ? 'Group chat created' : 'Групповой чат создан');
+  };
+
+  const toggleGroupMember = (userId: string) => {
+    setSelectedGroupMemberIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
+    );
+  };
+
+  const groupCandidateUsers = useMemo(() => {
+    const clean = groupMemberSearch.trim().replace(/^@+/, '').toLowerCase();
+    return usersMap.list
+      .filter((u) => u.id !== profile.id)
+      .filter(
+        (u) =>
+          !clean ||
+          u.username.toLowerCase().includes(clean) ||
+          u.name.toLowerCase().includes(clean)
+      );
+  }, [usersMap.list, profile.id, groupMemberSearch]);
+
+  const activeRoomParticipants = useMemo(() => {
+    if (activeRoom.type === 'general') return usersMap.list;
+    const setIds = new Set(activeRoom.memberIds);
+    return usersMap.list.filter((u) => setIds.has(u.id));
+  }, [activeRoom, usersMap.list]);
+
   const selectedUserTelegramHref = selectedUser
     ? normalizeTelegramUrl(selectedUser.telegramUrl)
     : undefined;
@@ -371,48 +583,332 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     ? safeHref(selectedUser.portfolioUrl)
     : undefined;
 
+  const composerPlaceholder =
+    activeRoom.type === 'general'
+      ? copy.chats.composerPlaceholderGeneral
+      : activeRoom.type === 'dm'
+        ? copy.chats.composerPlaceholderDm
+        : copy.chats.composerPlaceholderGroup;
+
   return (
-    <div className="mx-auto max-w-[1160px] px-4 pb-24 pt-5 sm:px-6 md:pb-10 lg:px-8">
-      <div className="flex h-[calc(100vh-146px)] min-h-[540px] max-h-[820px] overflow-hidden rounded-2xl border border-[#27272a] bg-[#09090b]/95 shadow-[0_24px_80px_rgba(0,0,0,0.65)] backdrop-blur-xl">
-        {/* MAIN COMMUNITY CHAT AREA */}
-        <div className="flex min-w-0 flex-1 flex-col">
+    <div className="mx-auto max-w-[1280px] px-4 pb-24 pt-5 sm:px-6 md:pb-10 lg:px-8">
+      <div className="flex h-[calc(100vh-146px)] min-h-[560px] max-h-[840px] overflow-hidden rounded-2xl border border-[#27272a] bg-[#09090b]/95 shadow-[0_24px_80px_rgba(0,0,0,0.65)] backdrop-blur-xl">
+        {/* LEFT COLUMN: CHAT LIST & @USERNAME SEARCH */}
+        <aside
+          className={`${
+            mobileShowFeed ? 'hidden md:flex' : 'flex'
+          } w-full shrink-0 flex-col border-r border-[#27272a] bg-[#0c0c10] md:w-[310px] lg:w-[335px]`}
+        >
+          {/* Sidebar Header */}
+          <div className="border-b border-[#27272a] px-4 py-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-[16px] font-bold text-white">
+                {copy.chats.sidebarTitle}
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setGroupError(null);
+                  setGroupModalOpen(true);
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 text-[12px] font-medium text-white transition-colors hover:bg-white/[0.14]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{copy.chats.createGroupBtn.replace(/^\+\s*/, '')}</span>
+              </button>
+            </div>
+
+            {/* Search by @username or name */}
+            <div className="relative mt-3">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
+              <input
+                type="text"
+                value={sidebarSearch}
+                onChange={(e) => setSidebarSearch(e.target.value)}
+                placeholder={copy.chats.searchPlaceholder}
+                className="h-9 w-full rounded-xl border border-[#27272a] bg-[#121212] pl-9 pr-8 text-[12.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+              />
+              {sidebarSearch && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarSearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Scrollable Rooms + Search Results */}
+          <div className="flex-1 space-y-4 overflow-y-auto p-2.5">
+            {/* Search Users Results for Starting DM */}
+            {sidebarSearch.trim().length > 0 && (
+              <div>
+                <p className="px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-neutral-500">
+                  {copy.chats.searchUsersHeading}
+                </p>
+                {matchedSearchUsers.length === 0 ? (
+                  <p className="px-2 py-2 text-[12px] text-neutral-500">
+                    {language === 'en' ? 'No users found' : 'Участники не найдены'}
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    {matchedSearchUsers.map((user) => (
+                      <button
+                        key={user.id}
+                        type="button"
+                        onClick={() => void handleStartDmWithUser(user)}
+                        className="flex w-full items-center gap-2.5 rounded-xl border border-transparent px-2.5 py-2 text-left transition-colors hover:border-[#27272a] hover:bg-white/[0.05]"
+                      >
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#27272a] bg-[#121212] text-[11px] font-bold text-white">
+                          {user.avatarUrl ? (
+                            <img src={user.avatarUrl} alt={user.name} className="h-full w-full object-cover" />
+                          ) : (
+                            getInitials(user.name)
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1">
+                            <span className="truncate text-[13px] font-semibold text-white">
+                              {user.name}
+                            </span>
+                            {(user.isVerified ?? user.badges?.includes('verified')) && (
+                              <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                            )}
+                          </div>
+                          <p className="truncate font-mono text-[11px] text-neutral-400">
+                            @{user.username}
+                          </p>
+                        </div>
+                        <MessageSquare className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Pinned General Community Chat */}
+            {generalRoom && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => handleSelectRoom(generalRoom.id)}
+                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    activeRoom.id === generalRoom.id
+                      ? 'border-white/20 bg-white/[0.09]'
+                      : 'border-transparent hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#121212] text-white">
+                    <Hash className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate text-[13.5px] font-semibold text-white">
+                        {copy.chats.generalChatTitle}
+                      </span>
+                      {generalRoom.lastMessageAt && (roomMessages[generalRoom.id]?.length ?? 0) > 0 && (
+                        <span className="shrink-0 font-mono text-[10px] text-neutral-500">
+                          {formatTime(generalRoom.lastMessageAt, language)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[12px] text-neutral-400">
+                      {generalRoom.lastMessageText || copy.chats.generalChatSubtitle}
+                    </p>
+                  </div>
+                </button>
+              </div>
+            )}
+
+            {/* Direct Messages */}
+            {dmRooms.length > 0 && (
+              <div>
+                <p className="px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-neutral-500">
+                  {copy.chats.dmSectionTitle}
+                </p>
+                <div className="space-y-1">
+                  {dmRooms.map((room) => {
+                    const isSelected = activeRoom.id === room.id;
+                    return (
+                      <button
+                        key={room.id}
+                        type="button"
+                        onClick={() => handleSelectRoom(room.id)}
+                        className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                          isSelected
+                            ? 'border-white/20 bg-white/[0.09]'
+                            : 'border-transparent hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#27272a] bg-[#121212] text-[12px] font-bold text-white">
+                          {room.avatarUrl ? (
+                            <img src={room.avatarUrl} alt={room.name} className="h-full w-full object-cover" />
+                          ) : (
+                            getInitials(room.name)
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-[13.5px] font-semibold text-white">
+                              {room.name}
+                            </span>
+                            {room.lastMessageAt && (roomMessages[room.id]?.length ?? 0) > 0 && (
+                              <span className="shrink-0 font-mono text-[10px] text-neutral-500">
+                                {formatTime(room.lastMessageAt, language)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-[12px] text-neutral-400">
+                            {room.lastMessageText ||
+                              (room.peerUser ? `@${room.peerUser.username}` : copy.chats.dmSubtitle)}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Group Chats */}
+            {groupRooms.length > 0 && (
+              <div>
+                <p className="px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-neutral-500">
+                  {copy.chats.groupsSectionTitle}
+                </p>
+                <div className="space-y-1">
+                  {groupRooms.map((room) => {
+                    const isSelected = activeRoom.id === room.id;
+                    return (
+                      <button
+                        key={room.id}
+                        type="button"
+                        onClick={() => handleSelectRoom(room.id)}
+                        className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                          isSelected
+                            ? 'border-white/20 bg-white/[0.09]'
+                            : 'border-transparent hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#121212] text-neutral-200">
+                          <Users className="h-4.5 w-4.5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-[13.5px] font-semibold text-white">
+                              {room.name}
+                            </span>
+                            {room.lastMessageAt && (roomMessages[room.id]?.length ?? 0) > 0 && (
+                              <span className="shrink-0 font-mono text-[10px] text-neutral-500">
+                                {formatTime(room.lastMessageAt, language)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-[12px] text-neutral-400">
+                            {room.lastMessageText ||
+                              `${room.memberIds.length} ${copy.chats.groupMembersCount}`}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* RIGHT COLUMN: ACTIVE CONVERSATION */}
+        <div
+          className={`${
+            mobileShowFeed ? 'flex' : 'hidden md:flex'
+          } min-w-0 flex-1 flex-col`}
+        >
           {/* Header */}
           <header className="flex items-center justify-between gap-3 border-b border-[#27272a] bg-[#121212]/90 px-4 py-3.5 sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-white">
-                <Hash className="h-4.5 w-4.5" />
-              </div>
+              <button
+                type="button"
+                onClick={() => setMobileShowFeed(false)}
+                aria-label={copy.chats.backToList}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-neutral-300 hover:text-white md:hidden"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+
+              {activeRoom.type === 'dm' ? (
+                <button
+                  type="button"
+                  onClick={() => activeRoom.peerUser && setSelectedUser(activeRoom.peerUser)}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#27272a] bg-[#09090b] text-[12px] font-bold text-white"
+                >
+                  {activeRoom.avatarUrl ? (
+                    <img src={activeRoom.avatarUrl} alt={activeRoom.name} className="h-full w-full object-cover" />
+                  ) : (
+                    getInitials(activeRoom.name)
+                  )}
+                </button>
+              ) : (
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-white">
+                  {activeRoom.type === 'group' ? (
+                    <Users className="h-4.5 w-4.5" />
+                  ) : (
+                    <Hash className="h-4.5 w-4.5" />
+                  )}
+                </div>
+              )}
+
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h1 className="truncate font-display text-[15.5px] font-bold text-white sm:text-[16.5px]">
-                    Общий чат комьюнити
+                    {activeRoom.type === 'general' ? copy.chats.generalChatTitle : activeRoom.name}
                   </h1>
                   <span className="hidden items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 sm:inline-flex">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                    Live
+                    {copy.chats.liveBadge}
                   </span>
                 </div>
                 <p className="truncate text-[12px] text-neutral-400">
-                  Делитесь скриншотами, ссылками на проекты и опытом · клик по участнику открывает профиль
+                  {activeRoom.type === 'general'
+                    ? copy.chats.generalChatSubtitle
+                    : activeRoom.type === 'dm'
+                      ? `${activeRoom.peerUser ? `@${activeRoom.peerUser.username} · ` : ''}${copy.chats.dmSubtitle}`
+                      : `${activeRoomParticipants.length} ${copy.chats.groupMembersCount}`}
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setMembersOpen((prev) => !prev)}
-              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-medium transition-colors ${
-                membersOpen
-                  ? 'border-white/30 bg-white text-black'
-                  : 'border-[#27272a] bg-[#09090b] text-neutral-300 hover:border-neutral-500 hover:text-white'
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Участники</span>
-              <span className="font-mono text-[11.5px] opacity-80">
-                {usersMap.list.length}
-              </span>
-            </button>
+            {activeRoom.type !== 'dm' ? (
+              <button
+                type="button"
+                onClick={() => setMembersOpen((prev) => !prev)}
+                className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-medium transition-colors ${
+                  membersOpen
+                    ? 'border-white/30 bg-white text-black'
+                    : 'border-[#27272a] bg-[#09090b] text-neutral-300 hover:border-neutral-500 hover:text-white'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{copy.chats.membersBtn}</span>
+                <span className="font-mono text-[11.5px] opacity-80">
+                  {activeRoomParticipants.length}
+                </span>
+              </button>
+            ) : (
+              activeRoom.peerUser && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedUser(activeRoom.peerUser!)}
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12.5px] font-medium text-neutral-300 transition-colors hover:border-neutral-500 hover:text-white"
+                >
+                  <span>@{activeRoom.peerUser.username}</span>
+                </button>
+              )
+            )}
           </header>
 
           {/* Message Feed */}
@@ -423,26 +919,36 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   <Sparkles className="h-5 w-5" />
                 </div>
                 <p className="mt-3 font-display text-[15.5px] font-semibold text-white">
-                  Общий чат комьюнити VesperX
+                  {activeRoom.type === 'general' ? copy.chats.generalChatTitle : activeRoom.name}
                 </p>
                 <p className="mt-1 max-w-sm text-[13px] text-neutral-400">
-                  Напишите первое сообщение, прикрепите скриншот или поделитесь ссылкой на свой проект.
+                  {copy.chats.emptyFeedDesc}
                 </p>
               </div>
             ) : (
               messages.map((msg, idx) => {
-                const isOwn =
-                  msg.isCurrentUser || msg.senderId === profile.id;
+                const isOwn = msg.isCurrentUser || msg.senderId === profile.id;
                 const author = handleResolveMessageUser(msg);
                 const prevMsg = idx > 0 ? messages[idx - 1] : null;
-                const currentDay = formatDateBadge(msg.createdAt);
-                const prevDay = prevMsg ? formatDateBadge(prevMsg.createdAt) : '';
+                const currentDay = formatDateBadge(
+                  msg.createdAt,
+                  language,
+                  copy.chats.todayLabel,
+                  copy.chats.yesterdayLabel
+                );
+                const prevDay = prevMsg
+                  ? formatDateBadge(
+                      prevMsg.createdAt,
+                      language,
+                      copy.chats.todayLabel,
+                      copy.chats.yesterdayLabel
+                    )
+                  : '';
                 const showDateSeparator = Boolean(currentDay && currentDay !== prevDay);
                 const isGroupedWithPrev =
                   !showDateSeparator &&
                   prevMsg?.senderId === msg.senderId &&
-                  new Date(msg.createdAt).getTime() -
-                    new Date(prevMsg.createdAt).getTime() <
+                  new Date(msg.createdAt).getTime() - new Date(prevMsg.createdAt).getTime() <
                     4 * 60 * 1000;
 
                 const images = (msg.attachments ?? []).filter(
@@ -473,7 +979,6 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setSelectedUser(author)}
-                              title={`Открыть карточку ${author.name}`}
                               className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border border-[#27272a] bg-[#121212] text-[11px] font-bold text-white transition-transform hover:scale-105 hover:border-white/40"
                             >
                               {author.avatarUrl ? (
@@ -526,14 +1031,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                               : 'rounded-bl-md border-[#27272a] bg-[#121212] text-neutral-100'
                           }`}
                         >
-                          {/* Text */}
                           {msg.content && (
                             <p className="whitespace-pre-wrap break-words">
                               {renderMessageText(msg.content)}
                             </p>
                           )}
 
-                          {/* Screenshots */}
                           {images.length > 0 && (
                             <div
                               className={`${
@@ -564,7 +1067,6 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                             </div>
                           )}
 
-                          {/* Attached Project Links */}
                           {projectLinks.length > 0 && (
                             <div
                               className={`${
@@ -603,7 +1105,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
                           <div className="mt-1 flex items-center justify-end">
                             <span className="font-mono text-[10.5px] text-neutral-500">
-                              {formatTime(msg.createdAt)}
+                              {formatTime(msg.createdAt, language)}
                             </span>
                           </div>
                         </div>
@@ -618,7 +1120,6 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
           {/* Composer Area */}
           <div className="border-t border-[#27272a] bg-[#121212]/90 p-3 sm:px-4 sm:py-3.5">
-            {/* Inline Project Link Form */}
             <AnimatePresence>
               {linkComposerOpen && (
                 <motion.form
@@ -632,12 +1133,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   <div className="flex items-center justify-between gap-2 pb-2">
                     <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-neutral-200">
                       <Link2 className="h-3.5 w-3.5 text-sky-400" />
-                      Прикрепить ссылку на проект
+                      {copy.chats.projectFormTitle}
                     </span>
                     <button
                       type="button"
                       onClick={() => setLinkComposerOpen(false)}
-                      aria-label="Закрыть форму ссылки"
+                      aria-label="Close"
                       className="text-neutral-500 hover:text-white"
                     >
                       <X className="h-4 w-4" />
@@ -649,28 +1150,27 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                       autoFocus
                       value={projectUrlInput}
                       onChange={(e) => setProjectUrlInput(e.target.value)}
-                      placeholder="https://my-project.ru"
+                      placeholder={copy.chats.projectUrlPlaceholder}
                       className="h-9 rounded-lg border border-[#27272a] bg-[#121212] px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                     />
                     <input
                       type="text"
                       value={projectTitleInput}
                       onChange={(e) => setProjectTitleInput(e.target.value)}
-                      placeholder="Название (необязательно)"
+                      placeholder={copy.chats.projectTitlePlaceholder}
                       className="h-9 rounded-lg border border-[#27272a] bg-[#121212] px-3 text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                     />
                     <button
                       type="submit"
                       className="h-9 rounded-lg bg-white px-3.5 text-[12.5px] font-semibold text-black transition-colors hover:bg-neutral-200"
                     >
-                      Добавить
+                      {copy.chats.projectAddBtn}
                     </button>
                   </div>
                 </motion.form>
               )}
             </AnimatePresence>
 
-            {/* Pending Attachments Preview Strip */}
             {pendingAttachments.length > 0 && (
               <div className="mb-2.5 flex flex-wrap items-center gap-2">
                 {pendingAttachments.map((att) => (
@@ -704,7 +1204,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                           prev.filter((item) => item.id !== att.id)
                         )
                       }
-                      aria-label="Убрать вложение"
+                      aria-label="Remove attachment"
                       className="ml-1 flex h-5 w-5 items-center justify-center rounded-full bg-white/[0.08] text-neutral-400 hover:bg-rose-500/20 hover:text-rose-300"
                     >
                       <X className="h-3 w-3" />
@@ -714,7 +1214,6 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               </div>
             )}
 
-            {/* Hidden File Input for Screenshots */}
             <input
               ref={fileInputRef}
               type="file"
@@ -727,14 +1226,13 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               }}
             />
 
-            {/* Main Input Row */}
             <div className="flex items-end gap-2">
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   disabled={uploadingImage}
                   onClick={() => fileInputRef.current?.click()}
-                  title="Прикрепить скриншот"
+                  title={copy.chats.attachScreenshotBtn}
                   className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12.5px] font-medium text-neutral-300 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
                 >
                   {uploadingImage ? (
@@ -742,13 +1240,13 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   ) : (
                     <ImagePlus className="h-4 w-4" />
                   )}
-                  <span className="hidden sm:inline">Скриншот</span>
+                  <span className="hidden sm:inline">{copy.chats.attachScreenshotBtn}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setLinkComposerOpen((prev) => !prev)}
-                  title="Прикрепить ссылку на проект"
+                  title={copy.chats.attachProjectBtn}
                   className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-medium transition-colors ${
                     linkComposerOpen
                       ? 'border-white/30 bg-white text-black'
@@ -756,7 +1254,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   }`}
                 >
                   <Link2 className="h-4 w-4" />
-                  <span className="hidden sm:inline">Проект</span>
+                  <span className="hidden sm:inline">{copy.chats.attachProjectBtn}</span>
                 </button>
               </div>
 
@@ -771,7 +1269,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                     void handleSend();
                   }
                 }}
-                placeholder="Написать в общий чат..."
+                placeholder={composerPlaceholder}
                 className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
               />
 
@@ -783,7 +1281,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   (!draft.trim() && pendingAttachments.length === 0)
                 }
                 onClick={() => void handleSend()}
-                aria-label="Отправить сообщение"
+                aria-label={copy.chats.sendBtn}
                 className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {sending ? (
@@ -791,23 +1289,23 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 ) : (
                   <Send className="h-4 w-4" />
                 )}
-                <span className="hidden sm:inline">Отправить</span>
+                <span className="hidden sm:inline">{copy.chats.sendBtn}</span>
               </button>
             </div>
           </div>
         </div>
 
         {/* TOGGLEABLE PARTICIPANTS SIDEBAR */}
-        {membersOpen && (
-          <aside className="hidden w-64 shrink-0 flex-col border-l border-[#27272a] bg-[#121212]/90 md:flex">
+        {membersOpen && activeRoom.type !== 'dm' && (
+          <aside className="hidden w-60 shrink-0 flex-col border-l border-[#27272a] bg-[#121212]/90 lg:flex">
             <div className="flex items-center justify-between border-b border-[#27272a] px-4 py-3.5">
               <p className="text-[12.5px] font-semibold text-white">
-                Участники ({usersMap.list.length})
+                {copy.chats.membersTitle} ({activeRoomParticipants.length})
               </p>
               <button
                 type="button"
                 onClick={() => setMembersOpen(false)}
-                aria-label="Скрыть список участников"
+                aria-label="Close"
                 className="text-neutral-500 hover:text-white"
               >
                 <X className="h-4 w-4" />
@@ -815,7 +1313,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             </div>
 
             <div className="flex-1 space-y-1 overflow-y-auto p-2.5">
-              {usersMap.list.map((member) => (
+              {activeRoomParticipants.map((member) => (
                 <button
                   key={member.id}
                   type="button"
@@ -843,7 +1341,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                       )}
                     </div>
                     <p className="truncate text-[11px] text-neutral-500">
-                      {member.role} · {member.city}
+                      @{member.username} · {getCityLabel(member.city, language)}
                     </p>
                   </div>
                 </button>
@@ -853,13 +1351,149 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
         )}
       </div>
 
+      {/* CREATE GROUP MODAL */}
+      <AnimatePresence>
+        {groupModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={copy.chats.groupModalTitle}
+            className="fixed inset-0 z-[125] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            onClick={() => setGroupModalOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 6 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[460px] rounded-2xl border border-[#27272a] bg-[#121212] p-5 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-[#27272a] pb-3.5">
+                <div>
+                  <h2 className="font-display text-[17px] font-bold text-white">
+                    {copy.chats.groupModalTitle}
+                  </h2>
+                  <p className="mt-0.5 text-[12.5px] text-neutral-400">
+                    {copy.chats.groupModalSubtitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGroupModalOpen(false)}
+                  aria-label="Close"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleCreateGroupSubmit(e)} className="mt-4 space-y-3.5">
+                <div>
+                  <label className="text-[12px] text-neutral-400">
+                    {copy.chats.groupNameLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={groupNameInput}
+                    onChange={(e) => setGroupNameInput(e.target.value)}
+                    placeholder={copy.chats.groupNamePlaceholder}
+                    className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label className="text-[12px] text-neutral-400">
+                      {copy.chats.groupMembersLabel} ({selectedGroupMemberIds.length})
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    value={groupMemberSearch}
+                    onChange={(e) => setGroupMemberSearch(e.target.value)}
+                    placeholder={copy.chats.searchPlaceholder}
+                    className="mt-1 h-9 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                  />
+
+                  <div className="mt-2 max-h-48 space-y-1 overflow-y-auto rounded-xl border border-[#27272a] bg-[#09090b] p-2">
+                    {groupCandidateUsers.map((user) => {
+                      const checked = selectedGroupMemberIds.includes(user.id);
+                      return (
+                        <button
+                          key={user.id}
+                          type="button"
+                          onClick={() => toggleGroupMember(user.id)}
+                          className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                            checked ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#27272a] bg-[#121212] text-[10px] font-bold text-white">
+                              {user.avatarUrl ? (
+                                <img src={user.avatarUrl} alt={user.name} className="h-full w-full object-cover" />
+                              ) : (
+                                getInitials(user.name)
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate text-[12.5px] font-medium text-white">
+                                {user.name}
+                              </p>
+                              <p className="truncate font-mono text-[11px] text-neutral-500">
+                                @{user.username}
+                              </p>
+                            </div>
+                          </div>
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
+                              checked
+                                ? 'border-white bg-white text-black'
+                                : 'border-[#27272a] bg-[#121212]'
+                            }`}
+                          >
+                            {checked && <Check className="h-3.5 w-3.5" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {groupError && <p className="text-[12.5px] text-rose-400">{groupError}</p>}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setGroupModalOpen(false)}
+                    className="inline-flex h-10 items-center rounded-xl border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-300 hover:text-white"
+                  >
+                    {copy.chats.groupCancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingGroup}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
+                  >
+                    {creatingGroup && <Loader2 className="h-4 w-4 animate-spin" />}
+                    <span>{copy.chats.groupCreateSubmit}</span>
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* DISCORD-STYLE COMPACT PARTICIPANT MINI-CARD MODAL */}
       <AnimatePresence>
         {selectedUser && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={`Профиль ${selectedUser.name}`}
+            aria-label={selectedUser.name}
             className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
             onClick={() => setSelectedUser(null)}
           >
@@ -871,12 +1505,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-[340px] overflow-hidden rounded-2xl border border-[#27272a] bg-[#121212] shadow-[0_28px_80px_rgba(0,0,0,0.9)]"
             >
-              {/* Mini Banner */}
               <div className="relative h-20 w-full overflow-hidden bg-gradient-to-br from-white/[0.12] via-[#18181b] to-[#09090b]">
                 {selectedUser.bannerUrl && (
                   <img
                     src={selectedUser.bannerUrl}
-                    alt="Баннер участника"
+                    alt="Banner"
                     className="h-full w-full object-cover"
                   />
                 )}
@@ -884,14 +1517,13 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedUser(null)}
-                  aria-label="Закрыть карточку"
+                  aria-label="Close"
                   className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-black/65 text-neutral-300 backdrop-blur-md transition-colors hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
 
-              {/* Avatar + Badges */}
               <div className="relative -mt-9 px-5 pb-5">
                 <div className="flex items-end justify-between gap-2">
                   <div className="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border-4 border-[#121212] bg-[#09090b] font-display text-[17px] font-bold text-white shadow-lg">
@@ -906,18 +1538,16 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                     )}
                   </div>
                   <span className="mb-1 rounded-md border border-[#27272a] bg-[#09090b] px-2 py-0.5 font-mono text-[10.5px] text-neutral-300">
-                    Ур. {selectedUser.level}
+                    {copy.nav.levelShort} {selectedUser.level}
                   </span>
                 </div>
 
-                {/* Name & @username */}
                 <div className="mt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <h2 className="font-display text-[17px] font-bold text-white">
                       {selectedUser.name}
                     </h2>
-                    {(selectedUser.isVerified ??
-                      selectedUser.badges?.includes('verified')) && (
+                    {(selectedUser.isVerified ?? selectedUser.badges?.includes('verified')) && (
                       <BadgeCheck className="h-4 w-4 text-sky-400" />
                     )}
                     {selectedUser.isPro && <VesperProBadge size="xs" />}
@@ -937,19 +1567,18 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   </p>
                 </div>
 
-                {/* Niche + City Box */}
                 <div className="mt-3.5 space-y-2 rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-[12.5px]">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-neutral-500">Ниша</span>
+                    <span className="text-neutral-500">{copy.chats.nicheLabel}</span>
                     <span className="text-right font-medium text-neutral-100">
-                      {selectedUser.role || 'Веб-разработка'}
+                      {selectedUser.role}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 border-t border-[#27272a]/70 pt-2">
-                    <span className="text-neutral-500">Город</span>
+                    <span className="text-neutral-500">{copy.chats.cityLabel}</span>
                     <span className="inline-flex items-center gap-1 font-medium text-neutral-200">
                       <MapPin className="h-3 w-3 text-neutral-400" />
-                      {selectedUser.city || 'Россия'}
+                      {getCityLabel(selectedUser.city || 'Россия', language)}
                     </span>
                   </div>
                   {selectedUser.bio && (
@@ -959,8 +1588,18 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   )}
                 </div>
 
-                {/* Actions: Telegram CTA + Optional Portfolio */}
                 <div className="mt-4 flex flex-col gap-2">
+                  {selectedUser.id !== profile.id && (
+                    <button
+                      type="button"
+                      onClick={() => void handleStartDmWithUser(selectedUser)}
+                      className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200"
+                    >
+                      <MessageSquare className="h-4 w-4" />
+                      <span>{copy.chats.writeDmFromCard}</span>
+                    </button>
+                  )}
+
                   {selectedUserTelegramHref ? (
                     <a
                       href={selectedUserTelegramHref}
@@ -969,12 +1608,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                       className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#0088cc]/35 bg-[#0088cc]/20 px-4 text-[13px] font-semibold text-[#38bdf8] transition-colors hover:bg-[#0088cc]/30"
                     >
                       <TelegramLogo className="h-4 w-4 shrink-0 text-[#38bdf8]" />
-                      <span>Написать в Telegram</span>
+                      <span>{copy.chats.writeTelegram}</span>
                     </a>
                   ) : (
                     <div className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#27272a] bg-[#09090b] px-4 text-[12.5px] text-neutral-500">
                       <TelegramLogo className="h-4 w-4 shrink-0 opacity-50" />
-                      <span>Telegram не указан в профиле</span>
+                      <span>{copy.chats.noTelegram}</span>
                     </div>
                   )}
 
@@ -985,7 +1624,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                       rel="noopener noreferrer"
                       className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12px] font-medium text-neutral-300 transition-colors hover:border-white/25 hover:text-white"
                     >
-                      <span>Портфолио</span>
+                      <span>{copy.chats.portfolioBtn}</span>
                       <ExternalLink className="h-3.5 w-3.5" />
                     </a>
                   )}
@@ -1009,7 +1648,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             <button
               type="button"
               onClick={() => setLightboxImage(null)}
-              aria-label="Закрыть просмотр"
+              aria-label="Close"
               className="fixed right-5 top-5 flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-[#121212] text-neutral-300 hover:text-white"
             >
               <X className="h-5 w-5" />

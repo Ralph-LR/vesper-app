@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, ArrowUpRight, Database, Sparkles, X, Zap } from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
 import { VesperLogo } from './VesperLogo';
 
 interface WelcomeModalProps {
@@ -10,18 +11,14 @@ interface WelcomeModalProps {
   onClose: () => void;
 }
 
-const QUICK_START_STEPS = [
-  { num: '01', text: 'Отфильтруй нишу и статус' },
-  { num: '02', text: 'Скопируй персональный оффер' },
-  { num: '03', text: 'Напиши в мессенджер и добавь в сделки' },
-];
-
 export const WelcomeModal: React.FC<WelcomeModalProps> = ({
   open,
   userName,
   companiesCount,
   onClose,
 }) => {
+  const { language } = useLanguage();
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -35,10 +32,27 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
   const greetingName =
     firstName && firstName.toLowerCase() !== 'member' ? `, ${firstName}` : '';
 
+  const isEn = language === 'en';
   const baseCountLabel =
     companiesCount > 0
-      ? `${companiesCount.toLocaleString('ru-RU')}+ компаний в базе`
-      : '1 000+ компаний в базе';
+      ? isEn
+        ? `${companiesCount.toLocaleString('en-US')} companies in catalog`
+        : `${companiesCount.toLocaleString('ru-RU')} компаний в базе`
+      : isEn
+        ? 'Live company catalog'
+        : 'Живая база компаний';
+
+  const quickStartSteps = isEn
+    ? [
+        { num: '01', text: 'Filter by niche & website status' },
+        { num: '02', text: 'Copy a tailored outreach message' },
+        { num: '03', text: 'Message in Telegram & track in Deals' },
+      ]
+    : [
+        { num: '01', text: 'Отфильтруй нишу и статус' },
+        { num: '02', text: 'Скопируй персональный оффер' },
+        { num: '03', text: 'Напиши в мессенджер и добавь в сделки' },
+      ];
 
   return (
     <AnimatePresence>
@@ -46,7 +60,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Добро пожаловать в VesperX"
+          aria-label={isEn ? 'Welcome to VesperX' : 'Добро пожаловать в VesperX'}
           className="fixed inset-0 z-[140] flex items-center justify-center p-4 sm:p-6"
         >
           {/* Deep blurred backdrop */}
@@ -81,7 +95,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Закрыть приветственное окно"
+              aria-label={isEn ? 'Close welcome dialog' : 'Закрыть приветственное окно'}
               className="absolute right-4 top-4 z-20 flex h-8.5 w-8.5 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.04] text-neutral-400 transition-colors hover:border-white/[0.16] hover:bg-white/[0.1] hover:text-white"
             >
               <X className="h-4 w-4" />
@@ -98,10 +112,12 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
 
               {/* Headline & Subtitle */}
               <h2 className="mt-5 font-display text-[25px] font-bold leading-[1.16] tracking-[-0.025em] text-white sm:text-[30px]">
-                Добро пожаловать в VesperX{greetingName}
+                {isEn ? `Welcome to VesperX${greetingName}` : `Добро пожаловать в VesperX${greetingName}`}
               </h2>
               <p className="mt-2.5 max-w-[500px] text-[14px] leading-[1.6] text-neutral-400 sm:text-[14.5px]">
-                Закрытый радар локального бизнеса для поиска клиентов без сайта или со слабым сайтом
+                {isEn
+                  ? 'Private local business radar for finding clients with no website or weak conversion'
+                  : 'Закрытый радар локального бизнеса для поиска клиентов без сайта или со слабым сайтом'}
               </p>
 
               {/* 3 Compact Metric Tiles */}
@@ -109,7 +125,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                 <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-400">
                     <Database className="h-3.5 w-3.5 text-neutral-300" />
-                    <span>Актуальная база</span>
+                    <span>{isEn ? 'Live database' : 'Актуальная база'}</span>
                   </div>
                   <p className="mt-1.5 font-mono text-[13.5px] font-semibold tabular-nums text-white">
                     {baseCountLabel}
@@ -119,35 +135,37 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                 <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-400">
                     <Sparkles className="h-3.5 w-3.5 text-neutral-300" />
-                    <span>Точки роста</span>
+                    <span>{isEn ? 'Growth leads' : 'Точки роста'}</span>
                   </div>
                   <p className="mt-1.5 text-[13px] font-semibold leading-snug text-white">
-                    Высокий рейтинг без сайта
+                    {isEn ? 'High rating, no website' : 'Высокий рейтинг без сайта'}
                   </p>
                 </div>
 
                 <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-3.5 py-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-400">
                     <Zap className="h-3.5 w-3.5 text-neutral-300" />
-                    <span>Скорость</span>
+                    <span>{isEn ? 'Speed' : 'Скорость'}</span>
                   </div>
                   <p className="mt-1.5 text-[13px] font-semibold leading-snug text-white">
-                    Готовые скрипты в 1 клик
+                    {isEn ? '1-click outreach scripts' : 'Готовые скрипты в 1 клик'}
                   </p>
                 </div>
               </div>
 
               {/* Quick Start 3-Step Strip */}
               <div className="mt-5 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4">
-                <p className="text-[11.5px] font-medium text-neutral-400">Быстрый старт</p>
+                <p className="text-[11.5px] font-medium text-neutral-400">
+                  {isEn ? 'Quick start' : 'Быстрый старт'}
+                </p>
                 <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
-                  {QUICK_START_STEPS.map((step, idx) => (
+                  {quickStartSteps.map((step, idx) => (
                     <div key={step.num} className="relative flex items-start gap-2 sm:flex-col sm:gap-1">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-[11.5px] font-semibold tabular-nums text-white/75">
                           {step.num}.
                         </span>
-                        {idx < QUICK_START_STEPS.length - 1 && (
+                        {idx < quickStartSteps.length - 1 && (
                           <span
                             aria-hidden="true"
                             className="hidden text-[11px] text-neutral-600 sm:inline"
@@ -169,7 +187,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                   onClick={onClose}
                   className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-white px-5 font-display text-[14px] font-semibold text-black shadow-[0_6px_24px_rgba(255,255,255,0.14)] transition-all hover:bg-neutral-200 active:scale-[0.98] sm:w-auto"
                 >
-                  <span>Войти в радар</span>
+                  <span>{isEn ? 'Enter the radar' : 'Войти в радар'}</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
 
@@ -179,7 +197,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[12.5px] font-medium text-neutral-400 transition-colors hover:text-white"
                 >
-                  <span>Создано Ralph · Telegram (@ralphnco)</span>
+                  <span>{isEn ? 'Built by Ralph · Telegram (@ralphnco)' : 'Создано Ralph · Telegram (@ralphnco)'}</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
               </div>

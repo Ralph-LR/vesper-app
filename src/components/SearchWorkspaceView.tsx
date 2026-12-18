@@ -81,6 +81,13 @@ import {
   formatRub,
   maskPhoneDisplay,
 } from '../utils/vesperHelpers';
+import { useLanguage } from '../contexts/LanguageContext';
+import {
+  getCityLabel,
+  getNicheLabel,
+  getOfferStyleCopy,
+  getSiteStatusLabel,
+} from '../utils/i18n';
 
 const PAGE_SIZE = 20;
 
@@ -307,6 +314,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
   onReportCompanyWebsite,
   onNotify,
 }) => {
+  const { language, copy } = useLanguage();
   const [query, setQuery] = useState('');
   const [selectedCity, setSelectedCity] = useState<string>(() =>
     profile.city && (CATALOG_CITIES as readonly string[]).includes(profile.city)
@@ -923,7 +931,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               value={query}
               onFocus={() => setOpenMenu(null)}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Поиск по названию, адресу или нише..."
+              placeholder={copy.search.searchPlaceholder}
               className="h-9.5 w-full rounded-xl bg-transparent pl-9.5 pr-14 text-[13.5px] text-white placeholder:text-neutral-500 transition-colors focus:outline-none"
             />
             <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
@@ -931,7 +939,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setQuery('')}
-                  aria-label="Очистить поиск"
+                  aria-label={copy.search.clearSearchAria}
                   className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-white/10 hover:text-white"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -965,7 +973,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               }`}
             >
               <ActiveNicheIcon className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
-              <span className="max-w-[165px] truncate">{selectedNicheOption.label}</span>
+              <span className="max-w-[165px] truncate">
+                {getNicheLabel(selectedNicheOption.id, language)}
+              </span>
               <ChevronDown
                 className={`h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform duration-150 ${
                   openMenu === 'niche' ? 'rotate-180 text-white' : ''
@@ -978,7 +988,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 <motion.div
                   {...DROPDOWN_MOTION}
                   role="listbox"
-                  aria-label="Выбор ниши"
+                  aria-label={copy.search.addLeadNiche}
                   className="absolute left-0 top-[calc(100%+8px)] z-50 w-72 overflow-hidden rounded-xl border border-white/10 bg-[#161618] p-1.5 shadow-2xl shadow-black/80"
                 >
                   {CATALOG_NICHES.map((niche) => {
@@ -1008,7 +1018,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               isSelected ? 'text-white' : 'text-neutral-400'
                             }`}
                           />
-                          <span className="truncate">{niche.label}</span>
+                          <span className="truncate">{getNicheLabel(niche.id, language)}</span>
                         </span>
                         <span className="flex shrink-0 items-center gap-2">
                           <span className="font-mono text-[11.5px] tabular-nums text-neutral-500">
@@ -1040,7 +1050,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               }`}
             >
               <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
-              <span className="max-w-[140px] truncate">{selectedCity}</span>
+              <span className="max-w-[140px] truncate">{getCityLabel(selectedCity, language)}</span>
               <ChevronDown
                 className={`h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform duration-150 ${
                   openMenu === 'city' ? 'rotate-180 text-white' : ''
@@ -1053,7 +1063,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 <motion.div
                   {...DROPDOWN_MOTION}
                   role="listbox"
-                  aria-label="Выбор города"
+                  aria-label={copy.search.addLeadCity}
                   className="absolute left-0 top-[calc(100%+8px)] z-50 w-56 overflow-hidden rounded-xl border border-white/10 bg-[#161618] p-1.5 shadow-2xl shadow-black/80"
                 >
                   {CATALOG_CITIES.map((city) => {
@@ -1074,7 +1084,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             : 'text-neutral-300 hover:bg-white/[0.05] hover:text-white'
                         }`}
                       >
-                        <span className="truncate">{city}</span>
+                        <span className="truncate">{getCityLabel(city, language)}</span>
                         {isSelected && (
                           <Check className="h-3.5 w-3.5 shrink-0 text-white" />
                         )}
@@ -1102,7 +1112,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               }`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-neutral-300" />
-              <span>Фильтры</span>
+              <span>{copy.search.filtersBtn}</span>
               {activePopoverFiltersCount > 0 && (
                 <span className="inline-flex h-4.5 min-w-[18px] items-center justify-center rounded-md bg-white px-1 font-mono text-[11px] font-semibold leading-none tabular-nums text-black">
                   {activePopoverFiltersCount}
@@ -1120,13 +1130,13 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 <motion.div
                   {...DROPDOWN_MOTION}
                   role="dialog"
-                  aria-label="Расширенные фильтры"
+                  aria-label={copy.search.filtersBtn}
                   className="absolute right-0 top-[calc(100%+8px)] z-50 w-72 space-y-4 overflow-hidden rounded-2xl border border-white/10 bg-[#161618]/95 p-4 shadow-2xl shadow-black/85 backdrop-blur-xl"
                 >
                   {/* Group 1: Статус сайта */}
                   <div>
                     <p className="mb-2 text-[11.5px] font-semibold tracking-[0.02em] text-neutral-400">
-                      Статус сайта
+                      {copy.search.siteStatusHeading}
                     </p>
                     <div className="space-y-1">
                       <button
@@ -1136,7 +1146,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         onClick={() => setOnlyNoSite((v) => !v)}
                         className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.06] hover:text-white"
                       >
-                        <span>Только без сайта</span>
+                        <span>{copy.search.onlyNoSite}</span>
                         <span
                           className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
                             onlyNoSite
@@ -1155,7 +1165,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         onClick={() => setOnlyBrokenSite((v) => !v)}
                         className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.06] hover:text-white"
                       >
-                        <span>Сломан сайт / ошибка SSL</span>
+                        <span>{copy.search.onlyBrokenSite}</span>
                         <span
                           className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
                             onlyBrokenSite
@@ -1172,7 +1182,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   {/* Group 2: Каналы связи */}
                   <div className="border-t border-white/[0.07] pt-3.5">
                     <p className="mb-2 text-[11.5px] font-semibold tracking-[0.02em] text-neutral-400">
-                      Каналы связи
+                      {copy.search.channelsHeading}
                     </p>
                     <div className="space-y-1">
                       <button
@@ -1184,7 +1194,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       >
                         <span className="inline-flex items-center gap-2">
                           <TelegramLogo className="h-3.5 w-3.5 text-[#38bdf8]" />
-                          <span>Есть Telegram</span>
+                          <span>{copy.search.onlyTelegram}</span>
                         </span>
                         <span
                           className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
@@ -1206,7 +1216,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       >
                         <span className="inline-flex items-center gap-2">
                           <WhatsAppLogo className="h-3.5 w-3.5 text-[#4ade80]" />
-                          <span>Есть WhatsApp</span>
+                          <span>{copy.search.onlyWhatsapp}</span>
                         </span>
                         <span
                           className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
@@ -1228,7 +1238,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       >
                         <span className="inline-flex items-center gap-2">
                           <Phone className="h-3.5 w-3.5 text-zinc-300" />
-                          <span>Есть прямой мобильный</span>
+                          <span>{copy.search.onlyMobile}</span>
                         </span>
                         <span
                           className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
@@ -1246,19 +1256,19 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   {/* Group 3: Рейтинг и отзывы */}
                   <div className="border-t border-white/[0.07] pt-3.5">
                     <p className="mb-2 text-[11.5px] font-semibold tracking-[0.02em] text-neutral-400">
-                      Рейтинг и отзывы
+                      {copy.search.ratingHeading}
                     </p>
 
                     <div
                       role="radiogroup"
-                      aria-label="Минимальный рейтинг"
+                      aria-label={copy.search.ratingHeading}
                       className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#0e0e11] p-1"
                     >
                       {(
                         [
-                          { value: 0, label: 'Любой' },
-                          { value: 4.2, label: 'От 4.2 ★' },
-                          { value: 4.5, label: 'От 4.5 ★' },
+                          { value: 0, label: copy.search.ratingAny },
+                          { value: 4.2, label: language === 'en' ? '4.2+ ★' : 'От 4.2 ★' },
+                          { value: 4.5, label: language === 'en' ? '4.5+ ★' : 'От 4.5 ★' },
                         ] as const
                       ).map((opt) => {
                         const isActive = minRating === opt.value;
@@ -1288,7 +1298,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       onClick={() => setMinReviews50((v) => !v)}
                       className="mt-2.5 flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left text-[13px] text-neutral-200 transition-colors hover:bg-white/[0.06] hover:text-white"
                     >
-                      <span>От 50+ отзывов</span>
+                      <span>{copy.search.reviews50Plus}</span>
                       <span
                         aria-hidden="true"
                         className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors duration-200 ${
@@ -1313,14 +1323,14 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       onClick={handleResetPopoverFilters}
                       className="text-[12.5px] font-medium text-neutral-400 transition-colors hover:text-white"
                     >
-                      Сбросить все
+                      {copy.search.resetPopoverBtn}
                     </button>
                     <button
                       type="button"
                       onClick={() => setOpenMenu(null)}
                       className="inline-flex h-8 items-center justify-center rounded-lg bg-white px-3.5 text-[12.5px] font-semibold text-black transition-all duration-150 hover:bg-neutral-200 active:scale-[0.97]"
                     >
-                      Применить
+                      {language === 'en' ? 'Apply' : 'Применить'}
                     </button>
                   </div>
                 </motion.div>
@@ -1332,7 +1342,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
           <div className="ml-auto flex shrink-0 items-center gap-1.5 border-l border-white/10 pl-2.5 pr-0.5">
             {!isLoading && !isAtMentionQuery && (
               <span className="px-1 font-mono text-[12px] tabular-nums text-neutral-400 whitespace-nowrap">
-                {pluralizeLeads(results.length)}
+                {language === 'en'
+                  ? `${results.length} ${copy.search.foundLeadsSuffix}`
+                  : pluralizeLeads(results.length)}
               </span>
             )}
 
@@ -1340,8 +1352,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               <button
                 type="button"
                 onClick={handleResetFilters}
-                title="Сбросить фильтры"
-                aria-label="Сбросить фильтры"
+                title={copy.search.resetBtn}
+                aria-label={copy.search.resetBtn}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-neutral-400 transition-all duration-150 hover:border-white/20 hover:text-white active:scale-[0.96]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -1353,8 +1365,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 type="button"
                 disabled={isRefreshing}
                 onClick={() => void onRefreshCompanies()}
-                title="Обновить список компаний"
-                aria-label="Обновить список компаний"
+                title={copy.search.refreshBtn}
+                aria-label={copy.search.refreshBtn}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-neutral-400 transition-all duration-150 hover:border-white/20 hover:text-white active:scale-[0.96] disabled:opacity-50"
               >
                 <RefreshCw
@@ -1373,9 +1385,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 className="inline-flex h-8.5 items-center gap-1.5 rounded-xl bg-white px-3 text-[12px] font-semibold text-black whitespace-nowrap transition-all duration-150 hover:bg-neutral-200 active:scale-[0.97]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Добавить лид</span>
+                <span>{copy.search.addLeadBtn}</span>
                 <span className="rounded-md bg-black/10 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-black">
-                  +{BONUS_REVEALS_LEAD} откр.
+                  +{BONUS_REVEALS_LEAD}
                 </span>
               </button>
             )}
@@ -1385,7 +1397,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
           <div className="mt-2 inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#111113]/85 px-3 py-1.5 text-[12px] text-neutral-300 backdrop-blur-md">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
             <span>
-              Подгружаем свежие компании без сайта для «{selectedNicheOption.label}» ({selectedCity})...
+              {language === 'en'
+                ? `Fetching fresh no-website leads for "${getNicheLabel(selectedNicheOption.id, language)}" (${getCityLabel(selectedCity, language)})...`
+                : `Подгружаем свежие компании без сайта для «${selectedNicheOption.label}» (${selectedCity})...`}
             </span>
           </div>
         )}
@@ -1525,13 +1539,13 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
           </div>
           <p className="mt-4 font-display text-[17px] font-semibold text-white">
             {companiesError
-              ? 'Не удалось загрузить базу компаний'
-              : 'В базе пока нет компаний'}
+              ? (language === 'en' ? 'Failed to load directory' : 'Не удалось загрузить базу компаний')
+              : copy.search.emptyTitle}
           </p>
           <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-neutral-400">
             {companiesError
-              ? `Ответ базы: ${companiesError}. Попробуйте обновить список.`
-              : 'Список компаний пуст. Попробуйте обновить данные или добавить первую запись.'}
+              ? `${companiesError}`
+              : copy.search.emptyDesc}
           </p>
           {onRefreshCompanies && (
             <button
@@ -1541,17 +1555,17 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               className="mt-5 inline-flex h-9.5 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-all duration-200 hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-              <span>{isRefreshing ? 'Обновляем...' : 'Обновить базу'}</span>
+              <span>{isRefreshing ? copy.search.refreshingBtn : copy.search.refreshBtn}</span>
             </button>
           )}
         </div>
       ) : results.length === 0 && !isAtMentionQuery ? (
         <div className="flex min-h-[380px] flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#111113]/85 px-6 py-14 text-center backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
           <p className="font-display text-[17px] font-semibold text-white">
-            По заданным фильтрам компании не найдены
+            {copy.search.emptyTitle}
           </p>
           <p className="mt-1.5 max-w-md text-[13px] text-neutral-400">
-            Попробуйте выбрать другой город, нишу или ослабить ограничения в меню «Фильтры».
+            {copy.search.emptyDesc}
           </p>
           {(hasActiveFilters || onlyNoSite) && (
             <button
@@ -1559,7 +1573,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               onClick={handleClearAllFilters}
               className="mt-5 inline-flex h-9.5 items-center rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-all duration-200 hover:bg-neutral-200 active:scale-[0.98]"
             >
-              Сбросить все фильтры
+              {copy.search.resetPopoverBtn}
             </button>
           )}
         </div>
@@ -1567,7 +1581,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
         <div className="grid grid-cols-1 gap-4 lg:h-[calc(100vh-142px)] lg:min-h-[560px] lg:grid-cols-[minmax(0,42%)_minmax(0,58%)]">
           {/* LEFT COLUMN (~42%): Tactile dimensional company cards with smooth stagger & hover lift */}
           <section
-            aria-label="Список компаний"
+            aria-label={copy.search.companiesWord}
             className="flex flex-col overflow-hidden lg:h-full"
           >
             <div
@@ -1621,7 +1635,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         {biz.name}
                       </p>
                       <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-neutral-400">
-                        <span className="truncate">{biz.city}</span>
+                        <span className="truncate">{getCityLabel(biz.city, language)}</span>
                         <span aria-hidden="true" className="text-neutral-600">
                           ·
                         </span>
@@ -1643,7 +1657,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               ·
                             </span>
                             <span className="shrink-0 font-medium text-neutral-200">
-                              В сделках
+                              {copy.search.inDealsBtn}
                             </span>
                           </>
                         )}
@@ -1662,26 +1676,26 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       <div className="flex items-center gap-2">
                         {biz.status === 'no_site' ? (
                           <span className="rounded-md border border-[#5a232b] bg-[#211114] px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-[#e5929b] whitespace-nowrap">
-                            Нет сайта
+                            {getSiteStatusLabel('no_site', language)}
                           </span>
                         ) : biz.status === 'broken_site' ? (
                           <span className="rounded-md border border-[#4a2b20] bg-[#1d1411] px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-neutral-300 whitespace-nowrap">
-                            Ошибка сайта
+                            {getSiteStatusLabel('broken_site', language)}
                           </span>
                         ) : biz.status === 'weak_site' ? (
                           <span className="text-[11px] text-neutral-500 whitespace-nowrap">
-                            Слабый сайт
+                            {getSiteStatusLabel('weak_site', language)}
                           </span>
                         ) : null}
 
                         {(hasTg || hasWa || hasPhone) && (
                           <span
                             className="inline-flex items-center gap-1.5"
-                            aria-label="Доступные каналы связи"
+                            aria-label={copy.search.channelsHeading}
                           >
                             {hasTg && (
                               <span
-                                title="Есть Telegram"
+                                title={copy.search.onlyTelegram}
                                 className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-[#0088cc]/30 bg-[#0088cc]/15 text-[#38bdf8]"
                               >
                                 <TelegramLogo className="h-3 w-3" />
@@ -1689,7 +1703,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             )}
                             {hasWa && (
                               <span
-                                title="Есть WhatsApp"
+                                title={copy.search.onlyWhatsapp}
                                 className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-[#25d366]/30 bg-[#25d366]/15 text-[#4ade80]"
                               >
                                 <WhatsAppLogo className="h-3 w-3" />
@@ -1697,7 +1711,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             )}
                             {hasPhone && (
                               <span
-                                title="Есть телефон"
+                                title={copy.search.callBtn}
                                 className="inline-flex h-5 w-5 items-center justify-center rounded-md border border-zinc-400/25 bg-zinc-200/10 text-zinc-200"
                               >
                                 <Phone className="h-2.5 w-2.5" />
@@ -1716,11 +1730,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
             {results.length > 0 && (
               <div className="mt-2.5 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#111113]/85 px-3 py-2 text-[12px] text-neutral-400 backdrop-blur-md">
                 <span className="font-mono text-[11.5px] tabular-nums">
-                  Показано{' '}
+                  {copy.search.showingRange}{' '}
                   <span className="font-semibold text-neutral-200">
                     {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, results.length)}
                   </span>{' '}
-                  из <span className="font-semibold text-neutral-200">{results.length}</span>
+                  {copy.search.ofWord} <span className="font-semibold text-neutral-200">{results.length}</span>
                 </span>
 
                 {totalPages > 1 && (
@@ -1729,7 +1743,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       type="button"
                       disabled={safePage <= 1}
                       onClick={() => handlePageChange(safePage - 1)}
-                      aria-label="Предыдущая страница"
+                      aria-label={copy.search.prevPage}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#16161a] text-neutral-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-35"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
@@ -1769,7 +1783,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       type="button"
                       disabled={safePage >= totalPages}
                       onClick={() => handlePageChange(safePage + 1)}
-                      aria-label="Следующая страница"
+                      aria-label={copy.search.nextPage}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-[#16161a] text-neutral-300 transition-colors hover:border-white/20 hover:text-white disabled:opacity-35"
                     >
                       <ChevronRight className="h-3.5 w-3.5" />
@@ -1818,7 +1832,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             </p>
                             {selectedBusiness.status === 'no_site' && (
                               <span className="rounded-md border border-[#5a232b] bg-[#211114] px-2 py-0.5 text-[11px] font-medium leading-none text-[#e5929b]">
-                                Нет сайта
+                                {getSiteStatusLabel('no_site', language)}
                               </span>
                             )}
                           </div>
@@ -1834,8 +1848,8 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         onClick={() => onToggleFavorite(selectedBusiness.id)}
                         aria-label={
                           favorites.includes(selectedBusiness.id)
-                            ? 'Убрать из избранного'
-                            : 'Добавить в избранное'
+                            ? (language === 'en' ? 'Remove from favorites' : 'Убрать из избранного')
+                            : (language === 'en' ? 'Add to favorites' : 'Добавить в избранное')
                         }
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0b0b0d] transition-all duration-200 active:scale-[0.95] ${
                           favorites.includes(selectedBusiness.id)
@@ -1865,7 +1879,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           ? selectedBusiness.rating.toFixed(1)
                           : '—'}
                         <span className="text-neutral-500">
-                          ({pluralizeReviewsShort(selectedBusiness.reviewCount)})
+                          ({selectedBusiness.reviewCount > 0
+                            ? `${selectedBusiness.reviewCount} ${copy.search.reviewsWord}`
+                            : copy.search.noReviews})
                         </span>
                       </span>
                       {selectedFreshness && (
@@ -1885,10 +1901,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         </>
                       )}
                       <span
-                        title="Сколько участников открывали контакты или брали компанию в сделки"
                         className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[11px] font-medium text-neutral-300"
                       >
-                        В работе у {selectedBusiness.inWorkCount} чел.
+                        {selectedBusiness.inWorkCount} {copy.search.inWorkCount}
                       </span>
                       {selectedBusiness.currentUrl && (
                         <>
@@ -1914,7 +1929,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     {/* Compact «Почему им нужен сайт» insight block */}
                     <div className="mt-3.5 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3.5 py-2.5">
                       <p className="text-[11.5px] font-medium text-neutral-400">
-                        Почему им нужен сайт
+                        {copy.search.whyNeedsSiteTitle}
                       </p>
                       <p className="mt-1 text-[13px] leading-[1.5] text-neutral-200">
                         {buildWhyNeedsSiteInsight(selectedBusiness)}
@@ -1926,18 +1941,17 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span className="text-[12px] font-medium text-neutral-400">
-                            Прямая связь
+                            {language === 'en' ? 'Direct outreach' : 'Прямая связь'}
                           </span>
                           {contactQuota && (
                             <span
-                              title="Ежедневный лимит открытия новых контактов"
                               className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 font-mono text-[10.5px] text-neutral-300"
                             >
                               {contactQuota.isUnlimited
-                                ? 'PRO · безлимит'
-                                : `Осталось: ${contactQuota.remainingToday}/${contactQuota.baseLimit}${
+                                ? copy.search.quotaUnlimited
+                                : `${copy.search.quotaRemaining}: ${contactQuota.remainingToday}/${contactQuota.baseLimit}${
                                     contactQuota.bonusAvailable > 0
-                                      ? ` (+${contactQuota.bonusAvailable} бонус)`
+                                      ? ` (+${contactQuota.bonusAvailable})`
                                       : ''
                                   }`}
                             </span>
@@ -1968,7 +1982,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#0088cc]/30 bg-[#0088cc]/15 px-3.5 text-[13px] font-medium text-[#38bdf8] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-[#0088cc]/50 hover:bg-[#0088cc]/25"
                           >
                             <TelegramLogo className="h-4 w-4 shrink-0 text-[#38bdf8]" />
-                            <span>{isContactUnlocked ? 'Telegram' : 'Открыть Telegram'}</span>
+                            <span>{isContactUnlocked ? 'Telegram' : copy.search.writeTelegram}</span>
                             <ExternalLink className="h-3 w-3 opacity-75" />
                           </a>
                         )}
@@ -1988,7 +2002,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             className="inline-flex h-9.5 items-center justify-center gap-2 rounded-xl border border-[#25d366]/30 bg-[#25d366]/15 px-3.5 text-[13px] font-medium text-[#4ade80] whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-[#25d366]/50 hover:bg-[#25d366]/25"
                           >
                             <WhatsAppLogo className="h-4 w-4 shrink-0 text-[#4ade80]" />
-                            <span>{isContactUnlocked ? 'WhatsApp' : 'Открыть WhatsApp'}</span>
+                            <span>{isContactUnlocked ? 'WhatsApp' : copy.search.writeWhatsapp}</span>
                             <ExternalLink className="h-3 w-3 opacity-75" />
                           </a>
                         )}
@@ -2003,34 +2017,24 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                                 }
                               }}
                               className="inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-zinc-100 whitespace-nowrap transition-colors hover:bg-white/[0.1] hover:text-white"
-                              title={
-                                isContactUnlocked
-                                  ? `Позвонить ${selectedBusiness.phone}`
-                                  : 'Открыть номер телефона'
-                              }
                             >
                               <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-200" />
-                              <span>{isContactUnlocked ? 'Телефон' : 'Показать номер'}</span>
+                              <span>{isContactUnlocked ? copy.search.callBtn : copy.search.revealContactBtn}</span>
                             </a>
                             <button
                               type="button"
                               onClick={handleCopyPhone}
                               className="inline-flex items-center gap-1.5 border-l border-zinc-300/20 px-3 text-[12.5px] font-medium text-zinc-200 whitespace-nowrap transition-colors hover:bg-white/[0.1] hover:text-white"
-                              title={
-                                isContactUnlocked
-                                  ? `Скопировать ${selectedBusiness.phone}`
-                                  : 'Открыть и скопировать номер'
-                              }
                             >
                               {copiedPhone ? (
                                 <>
                                   <Check className="h-3.5 w-3.5 text-emerald-400" />
-                                  <span className="text-emerald-300">Скопировано</span>
+                                  <span className="text-emerald-300">{copy.search.copiedLabel}</span>
                                 </>
                               ) : (
                                 <>
                                   <Copy className="h-3.5 w-3.5 text-zinc-300" />
-                                  <span>Копировать</span>
+                                  <span>{copy.search.copyAllBtn}</span>
                                 </>
                               )}
                             </button>
@@ -2047,7 +2051,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                                 className="inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl border border-white/[0.16] bg-white/[0.08] px-3.5 text-[13px] font-medium text-white whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:border-white/30 hover:bg-white/[0.14]"
                               >
                                 <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-200" />
-                                <span>{selectedMapLinks.primaryLabel}</span>
+                                <span>{copy.search.openOnMap}</span>
                                 <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
                               </a>
                             )}
@@ -2056,12 +2060,6 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               href={selectedMapLinks.yandexUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title={
-                                selectedMapLinks.hasExplicitMapUrl &&
-                                selectedMapLinks.primarySource === 'yandex'
-                                  ? 'Прямая ссылка на карточку (map_url)'
-                                  : 'Открыть карточку в Яндекс Картах'
-                              }
                               className={`inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-[13px] font-medium whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] ${
                                 selectedMapLinks.hasExplicitMapUrl &&
                                 selectedMapLinks.primarySource === 'yandex'
@@ -2070,7 +2068,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               }`}
                             >
                               <MapPin className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                              <span>Яндекс Карты</span>
+                              <span>{copy.search.yandexMaps}</span>
                               <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
                             </a>
 
@@ -2078,12 +2076,6 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               href={selectedMapLinks.twoGisUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title={
-                                selectedMapLinks.hasExplicitMapUrl &&
-                                selectedMapLinks.primarySource === '2gis'
-                                  ? 'Прямая ссылка на карточку (map_url)'
-                                  : 'Открыть карточку в 2ГИС'
-                              }
                               className={`inline-flex h-9.5 items-center justify-center gap-1.5 rounded-xl border px-3.5 text-[13px] font-medium whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] ${
                                 selectedMapLinks.hasExplicitMapUrl &&
                                 selectedMapLinks.primarySource === '2gis'
@@ -2092,7 +2084,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               }`}
                             >
                               <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                              <span>2ГИС</span>
+                              <span>{copy.search.twoGis}</span>
                               <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
                             </a>
                           </>
@@ -2110,7 +2102,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b]/90 px-3 text-[12px] font-medium text-neutral-200 whitespace-nowrap transition-colors hover:border-white/25 hover:text-white"
                         >
                           <Search className="h-3.5 w-3.5 text-neutral-400" />
-                          <span>Проверить в Яндексе</span>
+                          <span>{language === 'en' ? 'Check on Yandex' : 'Проверить в Яндексе'}</span>
                           <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
                         </a>
 
@@ -2128,10 +2120,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             }`}
                           >
                             <Flag className="h-3.5 w-3.5 text-amber-300" />
-                            <span>Нашли сайт? Сообщить</span>
-                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-emerald-300">
-                              +{BONUS_REVEALS_SITE_REPORT} откр.
-                            </span>
+                            <span>{copy.search.reportSiteBtn}</span>
                           </button>
                         )}
                       </div>
@@ -2142,14 +2131,16 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           className="mt-2.5 rounded-xl border border-[#27272a] bg-[#09090b] p-3"
                         >
                           <label className="text-[11.5px] text-neutral-400">
-                            Укажите собственный сайт компании (VK, Telegram, 2ГИС и Авито не принимаются). После подтверждения вы получите +{BONUS_REVEALS_SITE_REPORT} открытий контактов.
+                            {language === 'en'
+                              ? `Submit the business's own website (social networks and directories are skipped). You earn +${BONUS_REVEALS_SITE_REPORT} reveals upon confirmation.`
+                              : `Укажите собственный сайт компании (VK, Telegram, 2ГИС и Авито не принимаются). После подтверждения вы получите +${BONUS_REVEALS_SITE_REPORT} открытий контактов.`}
                           </label>
                           <div className="mt-2 flex flex-col gap-2 sm:flex-row">
                             <input
                               type="text"
                               value={reportSiteUrl}
                               onChange={(e) => setReportSiteUrl(e.target.value)}
-                              placeholder="https://company-site.ru"
+                              placeholder={copy.search.reportSitePlaceholder}
                               disabled={reportSiteSubmitting}
                               className="h-9 flex-1 rounded-lg border border-[#27272a] bg-[#121212] px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                             />
@@ -2164,14 +2155,14 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                                 ) : (
                                   <Check className="h-3.5 w-3.5" />
                                 )}
-                                <span>Отправить (+{BONUS_REVEALS_SITE_REPORT} откр.)</span>
+                                <span>{copy.search.reportSiteSubmit}</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setReportSiteOpen(false)}
                                 className="inline-flex h-9 items-center rounded-lg border border-[#27272a] px-2.5 text-[12px] text-neutral-400 hover:text-white"
                               >
-                                Отмена
+                                {copy.search.reportSiteCancel}
                               </button>
                             </div>
                           </div>
@@ -2187,7 +2178,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   <div className="flex flex-1 flex-col rounded-2xl border border-white/[0.08] bg-[#111113]/85 p-4 backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_18px_40px_rgba(0,0,0,0.42)] sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[13.5px] font-semibold text-white">
-                        Оффер-агент · Первое сообщение
+                        {copy.search.offerGeneratorTitle}
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
@@ -2200,7 +2191,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                           }`}
                         >
                           <LayoutGrid className="h-3.5 w-3.5" />
-                          <span>{showAllSixOffers ? 'Редактор' : 'Все 6 вариантов'}</span>
+                          <span>
+                            {showAllSixOffers
+                              ? copy.search.hideSixVariantsBtn
+                              : copy.search.allSixVariantsBtn}
+                          </span>
                         </button>
                         <button
                           type="button"
@@ -2212,7 +2207,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               isSpinningRefresh ? 'rotate-180' : ''
                             }`}
                           />
-                          <span>Обновить формулировки</span>
+                          <span>{copy.search.regenerateBtn}</span>
                         </button>
                       </div>
                     </div>
@@ -2221,6 +2216,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       <div className="mt-3 space-y-2.5">
                         {allSixOffers.map((variant, vIdx) => {
                           const isVarCopied = copiedStyleId === variant.id;
+                          const styleCopy = getOfferStyleCopy(
+                            variant.id,
+                            variant.label,
+                            variant.hint,
+                            language
+                          );
                           return (
                             <div
                               key={variant.id}
@@ -2229,10 +2230,10 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="min-w-0">
                                   <p className="text-[12.5px] font-semibold text-white">
-                                    {vIdx + 1}. {variant.label}
+                                    {vIdx + 1}. {styleCopy.label}
                                   </p>
                                   <p className="text-[11.5px] text-neutral-500">
-                                    {variant.hint}
+                                    {styleCopy.hint}
                                   </p>
                                 </div>
                                 <div className="flex items-center gap-1.5">
@@ -2245,7 +2246,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                                     }}
                                     className="inline-flex h-7.5 items-center rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[11.5px] font-medium text-neutral-300 whitespace-nowrap transition-colors hover:border-white/20 hover:text-white"
                                   >
-                                    Редактировать
+                                    {language === 'en' ? 'Edit' : 'Редактировать'}
                                   </button>
                                   <button
                                     type="button"
@@ -2257,12 +2258,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                                     {isVarCopied ? (
                                       <>
                                         <Check className="h-3 w-3 text-emerald-600" />
-                                        <span>Скопировано</span>
+                                        <span>{copy.search.copiedLabel}</span>
                                       </>
                                     ) : (
                                       <>
                                         <Copy className="h-3 w-3" />
-                                        <span>Копировать</span>
+                                        <span>{copy.search.copyAllBtn}</span>
                                       </>
                                     )}
                                   </button>
@@ -2280,19 +2281,25 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         {/* 6 Situation Tabs — crisp high-contrast white active tab */}
                         <div
                           role="tablist"
-                          aria-label="Ситуация для первого сообщения"
+                          aria-label={copy.search.offerGeneratorTitle}
                           className="mt-3 grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-[#0b0b0d]/90 p-1 sm:grid-cols-3"
                         >
                           {OFFER_AGENT_STYLES.map((styleOpt) => {
                             const isActive =
                               !selectedCustomScriptId && offerStyle === styleOpt.id;
+                            const styleCopy = getOfferStyleCopy(
+                              styleOpt.id,
+                              styleOpt.label,
+                              styleOpt.hint,
+                              language
+                            );
                             return (
                               <button
                                 key={styleOpt.id}
                                 type="button"
                                 role="tab"
                                 aria-selected={isActive}
-                                title={styleOpt.hint}
+                                title={styleCopy.hint}
                                 onClick={() => {
                                   setSelectedCustomScriptId(null);
                                   setOfferStyle(styleOpt.id);
@@ -2304,7 +2311,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                                     : 'font-medium text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-100'
                                 }`}
                               >
-                                {styleOpt.label}
+                                {styleCopy.label}
                               </button>
                             );
                           })}
@@ -2312,7 +2319,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
                         {!selectedCustomScriptId && (
                           <p className="mt-2 text-[11.5px] text-neutral-500">
-                            Ситуация: <span className="text-neutral-300">{activeOfferStyleMeta.hint}</span>
+                            {language === 'en' ? 'Angle:' : 'Ситуация:'}{' '}
+                            <span className="text-neutral-300">
+                              {getOfferStyleCopy(
+                                activeOfferStyleMeta.id,
+                                activeOfferStyleMeta.label,
+                                activeOfferStyleMeta.hint,
+                                language
+                              ).hint}
+                            </span>
                           </p>
                         )}
 
@@ -2320,7 +2335,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         {customScripts.length > 0 && (
                           <div className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
                             <span className="shrink-0 text-[11.5px] text-neutral-500">
-                              Мои скрипты:
+                              {copy.scripts.tabMine}:
                             </span>
                             {customScripts.map((script) => {
                               const isActive = selectedCustomScriptId === script.id;
@@ -2346,7 +2361,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         <textarea
                           value={messageDraft}
                           onChange={(e) => setMessageDraft(e.target.value)}
-                          aria-label="Текст первого сообщения"
+                          aria-label={copy.search.offerGeneratorTitle}
                           className="mt-2.5 min-h-[145px] w-full flex-1 resize-none rounded-xl border border-white/[0.07] bg-[#0b0b0d]/85 p-3.5 text-[13.5px] leading-[1.6] text-neutral-100 transition-colors focus:border-white/25 focus:outline-none"
                         />
 
@@ -2360,12 +2375,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             {copiedOffer ? (
                               <>
                                 <Check className="h-4 w-4 text-emerald-400" />
-                                <span>Скопировано</span>
+                                <span>{copy.search.copiedLabel}</span>
                               </>
                             ) : (
                               <>
                                 <Copy className="h-4 w-4 text-neutral-300" />
-                                <span>Скопировать текст</span>
+                                <span>{copy.search.copyOfferBtn}</span>
                               </>
                             )}
                           </button>
@@ -2378,12 +2393,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             {activeDeal ? (
                               <>
                                 <Briefcase className="h-4 w-4" />
-                                <span>В сделках · Обновить оффер</span>
+                                <span>{copy.search.updateOfferInDealsBtn}</span>
                               </>
                             ) : (
                               <>
                                 <Plus className="h-4 w-4" />
-                                <span>Добавить в сделки</span>
+                                <span>{copy.search.addToDealsBtn}</span>
                               </>
                             )}
                           </button>
@@ -2531,21 +2546,21 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 <div>
                   <div className="flex items-center gap-2">
                     <h3 className="font-display text-[17px] font-bold text-white">
-                      Добавить лид без сайта
+                      {copy.search.addLeadModalTitle}
                     </h3>
                     <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
-                      +{BONUS_REVEALS_LEAD} откр.
+                      +{BONUS_REVEALS_LEAD}
                     </span>
                   </div>
                   <p className="mt-1 text-[12.5px] text-neutral-400">
-                    Запись сохранится в базу платформы после проверки на дубликаты, а вам начислятся +{BONUS_REVEALS_LEAD} бонусных открытий контактов.
+                    {copy.search.addLeadModalDesc}
                   </p>
                 </div>
                 <button
                   type="button"
                   disabled={leadSubmitting}
                   onClick={() => setAddLeadOpen(false)}
-                  aria-label="Закрыть"
+                  aria-label={copy.search.addLeadCancel}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 hover:border-white/25 hover:text-white"
                 >
                   <X className="h-4 w-4" />
@@ -2555,7 +2570,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
               <form onSubmit={(e) => void handleSubmitAddLead(e)} className="mt-4 space-y-3">
                 <div>
                   <label className="text-[11.5px] text-neutral-400">
-                    Название компании *
+                    {copy.search.addLeadName}
                   </label>
                   <input
                     type="text"
@@ -2569,7 +2584,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="text-[11.5px] text-neutral-400">Город *</label>
+                    <label className="text-[11.5px] text-neutral-400">{copy.search.addLeadCity}</label>
                     <select
                       value={leadCity}
                       onChange={(e) => setLeadCity(e.target.value)}
@@ -2577,17 +2592,17 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     >
                       {CATALOG_CITIES.filter((c) => c !== 'Все города').map((city) => (
                         <option key={city} value={city} className="bg-[#09090b]">
-                          {city}
+                          {getCityLabel(city, language)}
                         </option>
                       ))}
                       <option value="__custom__" className="bg-[#09090b]">
-                        Другой город...
+                        {language === 'en' ? 'Other city...' : 'Другой город...'}
                       </option>
                     </select>
                   </div>
 
                   <div>
-                    <label className="text-[11.5px] text-neutral-400">Ниша *</label>
+                    <label className="text-[11.5px] text-neutral-400">{copy.search.addLeadNiche}</label>
                     <select
                       value={leadNiche}
                       onChange={(e) =>
@@ -2597,7 +2612,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     >
                       {CATALOG_NICHES.filter((n) => n.id !== 'all').map((niche) => (
                         <option key={niche.id} value={niche.id} className="bg-[#09090b]">
-                          {niche.label}
+                          {getNicheLabel(niche.id, language)}
                         </option>
                       ))}
                     </select>
@@ -2607,13 +2622,13 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                 {leadCity === '__custom__' && (
                   <div>
                     <label className="text-[11.5px] text-neutral-400">
-                      Название города *
+                      {copy.search.addLeadCity}
                     </label>
                     <input
                       type="text"
                       value={leadCustomCity}
                       onChange={(e) => setLeadCustomCity(e.target.value)}
-                      placeholder="Например: Сочи"
+                      placeholder={language === 'en' ? 'e.g. Sochi' : 'Например: Сочи'}
                       className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                     />
                   </div>
@@ -2621,7 +2636,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
                 <div>
                   <label className="text-[11.5px] text-neutral-400">
-                    Сфера / специализация
+                    {copy.search.addLeadSphere}
                   </label>
                   <input
                     type="text"
@@ -2634,7 +2649,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="text-[11.5px] text-neutral-400">Телефон</label>
+                    <label className="text-[11.5px] text-neutral-400">{copy.search.addLeadPhone}</label>
                     <input
                       type="text"
                       value={leadPhone}
@@ -2645,7 +2660,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-[11.5px] text-neutral-400">Telegram</label>
+                    <label className="text-[11.5px] text-neutral-400">{copy.search.addLeadTelegram}</label>
                     <input
                       type="text"
                       value={leadTelegram}
@@ -2656,7 +2671,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                   </div>
 
                   <div>
-                    <label className="text-[11.5px] text-neutral-400">WhatsApp</label>
+                    <label className="text-[11.5px] text-neutral-400">{copy.search.addLeadWhatsapp}</label>
                     <input
                       type="text"
                       value={leadWhatsapp}
@@ -2669,7 +2684,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
 
                 <div>
                   <label className="text-[11.5px] text-neutral-400">
-                    Ссылка на карту (Яндекс Карты / 2ГИС)
+                    {copy.search.addLeadMapUrl}
                   </label>
                   <input
                     type="text"
@@ -2691,7 +2706,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     onClick={() => setAddLeadOpen(false)}
                     className="h-10 rounded-xl border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-300 hover:border-white/25 hover:text-white"
                   >
-                    Отмена
+                    {copy.search.addLeadCancel}
                   </button>
                   <button
                     type="submit"
@@ -2701,12 +2716,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     {leadSubmitting ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Сохраняем...</span>
+                        <span>{language === 'en' ? 'Saving...' : 'Сохраняем...'}</span>
                       </>
                     ) : (
                       <>
                         <Plus className="h-4 w-4" />
-                        <span>Добавить лид (+{BONUS_REVEALS_LEAD} откр.)</span>
+                        <span>{copy.search.addLeadSubmit} (+{BONUS_REVEALS_LEAD})</span>
                       </>
                     )}
                   </button>

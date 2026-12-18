@@ -3,6 +3,7 @@ import { ArrowLeft, Check, Globe, Link2, Loader2 } from 'lucide-react';
 import { CaseStudy, DealRecord, PlatformUser, UserProfile } from '../types';
 import { mapCaseRow, mapProfileRow, normalizeUsername, supabase } from '../lib/supabase';
 import { RankProgress } from '../utils/vesperHelpers';
+import { useLanguage } from '../contexts/LanguageContext';
 import { VesperLogo } from './VesperLogo';
 import { VesperIdCard, VesperIdCardData, VesperIdProject } from './VesperIdCard';
 
@@ -29,6 +30,7 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
   onBackToApp,
   onNotify,
 }) => {
+  const { language, copy } = useLanguage();
   const cleanTarget = normalizeUsername(username);
   const [loading, setLoading] = useState(false);
   const [remoteUser, setRemoteUser] = useState<PlatformUser | null>(null);
@@ -236,7 +238,15 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
             className="inline-flex items-center gap-2 text-[13px] font-medium text-neutral-300 transition-colors hover:text-white"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>{isAuthenticated ? 'Вернуться в VesperX' : 'Войти в VesperX'}</span>
+            <span>
+              {isAuthenticated
+                ? language === 'en'
+                  ? 'Back to VesperX'
+                  : 'Вернуться в VesperX'
+                : language === 'en'
+                  ? 'Sign in to VesperX'
+                  : 'Войти в VesperX'}
+            </span>
           </button>
 
           <div className="flex items-center gap-2">
@@ -250,15 +260,23 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
         {loading ? (
           <div className="vesper-glass flex min-h-[340px] flex-col items-center justify-center gap-3 rounded-3xl p-10">
             <Loader2 className="h-5 w-5 animate-spin text-white" />
-            <p className="text-[13.5px] text-neutral-400">Загружаем визитку @{cleanTarget}...</p>
+            <p className="text-[13.5px] text-neutral-400">
+              {language === 'en'
+                ? `Loading card @${cleanTarget}...`
+                : `Загружаем визитку @${cleanTarget}...`}
+            </p>
           </div>
         ) : !cardData ? (
           <div className="vesper-glass rounded-3xl p-10 text-center">
             <p className="font-display text-[19px] font-bold text-white">
-              Визитка @{cleanTarget || 'unknown'} не найдена
+              {language === 'en'
+                ? `Card @${cleanTarget || 'unknown'} not found`
+                : `Визитка @${cleanTarget || 'unknown'} не найдена`}
             </p>
             <p className="mt-2 text-[13.5px] text-neutral-400">
-              Проверьте правильность ссылки или вернитесь на главную страницу VesperX.
+              {language === 'en'
+                ? 'Check the URL or return to the VesperX home screen.'
+                : 'Проверьте правильность ссылки или вернитесь на главную страницу VesperX.'}
             </p>
             <button
               type="button"
@@ -266,7 +284,7 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
               className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-white px-5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200"
             >
               <ArrowLeft className="h-4 w-4" />
-              Перейти в VesperX
+              {language === 'en' ? 'Go to VesperX' : 'Перейти в VesperX'}
             </button>
           </div>
         ) : (
@@ -285,12 +303,12 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
                 {copiedLink ? (
                   <>
                     <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    Скопировано
+                    {copy.card.copiedLinkBtn}
                   </>
                 ) : (
                   <>
                     <Link2 className="h-3.5 w-3.5" />
-                    Поделиться визиткой
+                    {language === 'en' ? 'Share card' : 'Поделиться визиткой'}
                   </>
                 )}
               </button>
@@ -301,14 +319,18 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
                 data={cardData}
                 projects={projects}
                 cardUrl={shareUrl}
-                emptyProjectsText="Подтверждённые кейсы специалиста появятся здесь после публикации."
+                emptyProjectsText={
+                  language === 'en'
+                    ? 'Verified case studies will appear here once published.'
+                    : 'Подтверждённые кейсы специалиста появятся здесь после публикации.'
+                }
               />
             </article>
           </div>
         )}
 
         <footer className="mt-10 flex items-center justify-center border-t border-white/[0.06] pt-6 text-[12px] text-neutral-500">
-          <span>VesperX ID · Создано Ralph</span>
+          <span>{language === 'en' ? 'VesperX ID · Built by Ralph' : 'VesperX ID · Создано Ralph'}</span>
         </footer>
       </main>
     </div>

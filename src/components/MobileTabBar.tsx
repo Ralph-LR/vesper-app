@@ -7,7 +7,8 @@ import {
   Search,
 } from 'lucide-react';
 import { ActiveTab } from '../types';
-import { AppLanguage, getUiCopy } from '../utils/i18n';
+import { useLanguage } from '../contexts/LanguageContext';
+import { AppLanguage } from '../utils/i18n';
 
 interface MobileTabBarProps {
   activeTab: ActiveTab;
@@ -17,10 +18,9 @@ interface MobileTabBarProps {
 
 export const MobileTabBar: React.FC<MobileTabBarProps> = ({
   activeTab,
-  language,
   onSelectTab,
 }) => {
-  const copy = getUiCopy(language);
+  const { copy } = useLanguage();
   const mobileTabs: {
     id: ActiveTab;
     label: string;
@@ -35,7 +35,7 @@ export const MobileTabBar: React.FC<MobileTabBarProps> = ({
 
   return (
     <nav
-      aria-label="Мобильная навигация"
+      aria-label="Mobile navigation"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-[#27272a] bg-[#09090b]/95 px-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl md:hidden"
     >
       <div className="mx-auto grid max-w-[480px] grid-cols-5 gap-0.5">
@@ -47,7 +47,7 @@ export const MobileTabBar: React.FC<MobileTabBarProps> = ({
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-1 rounded-lg py-1.5 transition-colors active:scale-95 ${
+              className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg py-1.5 transition-colors active:scale-95 ${
                 isActive
                   ? 'bg-[#1a1a1f] text-white'
                   : 'text-neutral-500 hover:text-neutral-200'

@@ -152,6 +152,7 @@ export interface PlatformUser {
   defaultNiche?: string;
   language?: 'ru' | 'en';
   monthlyGoal?: number;
+  passwordChangedAt?: string;
   online?: boolean;
 }
 
@@ -217,6 +218,23 @@ export interface GroupChat {
   avatarUrl?: string;
   memberIds: string[];
   creatorId: string;
+  createdAt: string;
+}
+
+export type ChatRoomType = 'general' | 'dm' | 'group';
+
+export interface ChatRoom {
+  id: string;
+  type: ChatRoomType;
+  name: string;
+  dmKey?: string;
+  avatarUrl?: string;
+  creatorId?: string;
+  createdBy?: string;
+  peerUser?: PlatformUser;
+  lastMessageText?: string;
+  lastMessageAt?: string;
+  memberIds: string[];
   createdAt: string;
 }
 
@@ -338,4 +356,5 @@ export interface UserProfile {
   monthlyGoal?: number;
   defaultNiche?: string;
   language?: 'ru' | 'en';
+  passwordChangedAt?: string;
 }

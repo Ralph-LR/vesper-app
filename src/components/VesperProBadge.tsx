@@ -23,8 +23,8 @@ const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', { wrap: string; icon: string }> =
 };
 
 /**
- * Luxury dark-graphite metallic VesperX PRO badge with animated diagonal shimmer,
- * champagne-silver rim, micro crown icon, and soft outer glow.
+ * Restrained dark-graphite metallic VesperX PRO badge with animated diagonal sheen,
+ * brushed silver border, and crisp monochrome typography.
  */
 export const VesperProBadge: React.FC<VesperProBadgeProps> = ({
   size = 'sm',
@@ -36,15 +36,15 @@ export const VesperProBadge: React.FC<VesperProBadgeProps> = ({
   return (
     <span
       title="VesperX PRO"
-      className={`vesperx-pro-badge relative inline-flex shrink-0 items-center overflow-hidden border border-[#e7d6ab]/45 bg-gradient-to-br from-[#23242b] via-[#131419] to-[#27262c] font-mono font-bold uppercase text-[#f6ecd0] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_0_16px_rgba(231,214,171,0.22)] ${s.wrap} ${className}`}
+      className={`vesperx-pro-badge relative inline-flex shrink-0 items-center overflow-hidden border border-white/25 bg-gradient-to-br from-[#232327] via-[#121215] to-[#1f1f23] font-mono font-bold uppercase text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_14px_rgba(0,0,0,0.45)] ${s.wrap} ${className}`}
     >
       {/* Animated metallic sheen sweep */}
       <span
         aria-hidden="true"
-        className="vesperx-pro-badge-sheen pointer-events-none absolute inset-y-0 -left-full w-full bg-gradient-to-r from-transparent via-[#fff8df]/40 to-transparent"
+        className="vesperx-pro-badge-sheen pointer-events-none absolute inset-y-0 -left-full w-full bg-gradient-to-r from-transparent via-white/25 to-transparent"
       />
-      <Crown className={`relative z-10 shrink-0 text-[#f3dfa2] drop-shadow-[0_0_6px_rgba(243,223,162,0.55)] ${s.icon}`} />
-      <span className="relative z-10 bg-gradient-to-b from-[#fffdf4] via-[#f5e6bf] to-[#cbb581] bg-clip-text text-transparent">
+      <Crown className={`relative z-10 shrink-0 text-zinc-200 ${s.icon}`} />
+      <span className="relative z-10 bg-gradient-to-b from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
         {label}
       </span>
     </span>

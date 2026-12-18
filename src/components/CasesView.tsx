@@ -13,6 +13,8 @@ import {
 import { CaseStudy } from '../types';
 import { formatRub } from '../utils/vesperHelpers';
 import { safeHref } from '../lib/supabase';
+import { useLanguage } from '../contexts/LanguageContext';
+import { getCityLabel, getNicheLabel } from '../utils/i18n';
 import autoDetailingPreview from '../assets/images/case_auto_detailing_1797366164539.jpg';
 import repairQuizPreview from '../assets/images/case_repair_quiz_1797366165146.jpg';
 import dentalClinicPreview from '../assets/images/case_dental_clinic_1797366164963.jpg';
@@ -159,6 +161,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
   onOpenUserProfile,
   onNotify,
 }) => {
+  const { language } = useLanguage();
   const [nicheFilter, setNicheFilter] = useState<ShowcaseNicheFilter>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
@@ -286,10 +289,12 @@ export const CasesView: React.FC<CasesViewProps> = ({
           <div className="flex flex-col justify-between gap-3.5 sm:flex-row sm:items-end">
             <div>
               <h1 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white sm:text-[26px]">
-                Примеры сайтов по нишам
+                {language === 'en' ? 'Website Examples by Niche' : 'Примеры сайтов по нишам'}
               </h1>
               <p className="mt-1 text-[13.5px] text-neutral-400">
-                Готовые концепты и работы участников, которые можно отправлять клиентам в переписке как референс
+                {language === 'en'
+                  ? 'Ready concepts and community projects you can share with clients as visual references'
+                  : 'Готовые концепты и работы участников, которые можно отправлять клиентам в переписке как референс'}
               </p>
             </div>
 
@@ -299,7 +304,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
               className="inline-flex h-9.5 shrink-0 items-center justify-center gap-1.5 self-start rounded-lg bg-white px-4 text-[13px] font-semibold text-black whitespace-nowrap transition-colors hover:bg-neutral-200 active:scale-[0.98] sm:self-auto"
             >
               <Plus className="h-4 w-4" />
-              <span>Добавить проект</span>
+              <span>{language === 'en' ? 'Add project' : 'Добавить проект'}</span>
             </button>
           </div>
 
@@ -307,11 +312,15 @@ export const CasesView: React.FC<CasesViewProps> = ({
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <div
               role="tablist"
-              aria-label="Фильтр по нишам"
+              aria-label={language === 'en' ? 'Filter by niche' : 'Фильтр по нишам'}
               className="no-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto py-0.5"
             >
               {NICHE_CHIPS.map((chip) => {
                 const isActive = nicheFilter === chip.id;
+                const chipLabel =
+                  chip.id === 'all' || chip.id === 'auto' || chip.id === 'repair' || chip.id === 'medical' || chip.id === 'food'
+                    ? getNicheLabel(chip.id, language)
+                    : chip.label;
                 return (
                   <button
                     key={chip.id}
@@ -325,7 +334,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                         : 'border-[#27272a] bg-[#121212] text-neutral-400 hover:border-[#3a3a3f] hover:text-neutral-200'
                     }`}
                   >
-                    {chip.label}
+                    {chipLabel}
                   </button>
                 );
               })}
@@ -333,11 +342,15 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
             <span className="hidden font-mono text-[12px] tabular-nums text-neutral-500 sm:inline">
               {filteredItems.length}{' '}
-              {filteredItems.length === 1
-                ? 'проект'
-                : filteredItems.length >= 2 && filteredItems.length <= 4
-                  ? 'проекта'
-                  : 'проектов'}
+              {language === 'en'
+                ? filteredItems.length === 1
+                  ? 'project'
+                  : 'projects'
+                : filteredItems.length === 1
+                  ? 'проект'
+                  : filteredItems.length >= 2 && filteredItems.length <= 4
+                    ? 'проекта'
+                    : 'проектов'}
             </span>
           </div>
         </header>
@@ -346,10 +359,12 @@ export const CasesView: React.FC<CasesViewProps> = ({
         {filteredItems.length === 0 ? (
           <div className="mt-6 flex flex-col items-center justify-center rounded-xl border border-[#27272a] bg-[#121212] px-6 py-14 text-center">
             <p className="font-display text-[17px] font-semibold text-white">
-              В этой нише пока нет примеров
+              {language === 'en' ? 'No examples in this niche yet' : 'В этой нише пока нет примеров'}
             </p>
             <p className="mt-1.5 max-w-md text-[13px] text-neutral-400">
-              Переключите фильтр на «Все ниши» или добавьте свой проект, чтобы показывать его клиентам.
+              {language === 'en'
+                ? 'Switch the filter to "All niches" or add your own project to showcase it to clients.'
+                : 'Переключите фильтр на «Все ниши» или добавьте свой проект, чтобы показывать его клиентам.'}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
               <button
@@ -357,7 +372,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 onClick={() => setNicheFilter('all')}
                 className="inline-flex h-9 items-center rounded-lg border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-200 transition-colors hover:border-neutral-500 hover:text-white"
               >
-                Показать все ниши
+                {getNicheLabel('all', language)}
               </button>
               <button
                 type="button"
@@ -365,7 +380,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200"
               >
                 <Plus className="h-4 w-4" />
-                <span>Добавить проект</span>
+                <span>{language === 'en' ? 'Add project' : 'Добавить проект'}</span>
               </button>
             </div>
           </div>
@@ -426,10 +441,12 @@ export const CasesView: React.FC<CasesViewProps> = ({
                       {/* Niche · City · Author (clean unboxed metadata) */}
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-neutral-400">
                         <span>
-                          {item.nicheLabel} · {item.city}
+                          {item.nicheLabel} · {getCityLabel(item.city, language)}
                         </span>
                         {item.isStarter ? (
-                          <span className="text-neutral-500">Референс VesperX</span>
+                          <span className="text-neutral-500">
+                            {language === 'en' ? 'VesperX Reference' : 'Референс VesperX'}
+                          </span>
                         ) : (
                           <button
                             type="button"
@@ -453,20 +470,25 @@ export const CasesView: React.FC<CasesViewProps> = ({
 
                       {item.resultMetric && (
                         <p className="mt-3 text-[13px] font-medium text-neutral-200">
-                          Результат: <span className="font-normal text-neutral-300">{item.resultMetric}</span>
+                          {language === 'en' ? 'Result:' : 'Результат:'}{' '}
+                          <span className="font-normal text-neutral-300">{item.resultMetric}</span>
                         </p>
                       )}
 
                       {/* Key Metrics Row: Launch Time & Average Check */}
                       <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-[#27272a] pt-3.5 text-[12.5px]">
                         <div>
-                          <span className="text-neutral-500">Срок: </span>
+                          <span className="text-neutral-500">
+                            {language === 'en' ? 'Timeline: ' : 'Срок: '}
+                          </span>
                           <span className="font-mono tabular-nums text-neutral-200">
                             {item.duration}
                           </span>
                         </div>
                         <div>
-                          <span className="text-neutral-500">Чек: </span>
+                          <span className="text-neutral-500">
+                            {language === 'en' ? 'Price: ' : 'Чек: '}
+                          </span>
                           <span className="font-mono font-semibold tabular-nums text-white">
                             {formatRub(item.checkAmount)}
                           </span>
@@ -482,7 +504,7 @@ export const CasesView: React.FC<CasesViewProps> = ({
                         rel="noopener noreferrer"
                         className="inline-flex h-9.5 flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-3.5 text-[13px] font-medium text-neutral-200 whitespace-nowrap transition-colors hover:border-neutral-500 hover:text-white"
                       >
-                        <span>Открыть сайт</span>
+                        <span>{language === 'en' ? 'Open website' : 'Открыть сайт'}</span>
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       </a>
 
@@ -494,12 +516,12 @@ export const CasesView: React.FC<CasesViewProps> = ({
                         {isCopied ? (
                           <>
                             <Check className="h-3.5 w-3.5 text-emerald-700" />
-                            <span>Скопировано</span>
+                            <span>{language === 'en' ? 'Copied' : 'Скопировано'}</span>
                           </>
                         ) : (
                           <>
                             <Copy className="h-3.5 w-3.5" />
-                            <span>Скопировать для клиента</span>
+                            <span>{language === 'en' ? 'Copy for client' : 'Скопировать для клиента'}</span>
                           </>
                         )}
                       </button>

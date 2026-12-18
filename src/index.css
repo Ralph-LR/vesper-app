@@ -19,6 +19,14 @@
     font-family: var(--font-display);
     text-wrap: balance;
   }
+
+  button, a, [role="button"], select, summary, input[type="submit"], input[type="button"], input[type="checkbox"], label {
+    cursor: pointer;
+  }
+
+  button:disabled, input:disabled, select:disabled {
+    cursor: not-allowed;
+  }
 }
 
 /* Monochrome Apple Dark Glass scrollbar */
@@ -238,12 +246,12 @@
 .vesperx-metallic-gold-text {
   background-image: linear-gradient(
     112deg,
-    #d8c28d 0%,
-    #fffdf5 28%,
-    #f3dfa2 48%,
-    #ffffff 62%,
-    #c9b178 82%,
-    #f5e7c4 100%
+    #a1a1aa 0%,
+    #ffffff 28%,
+    #e4e4e7 48%,
+    #ffffff 64%,
+    #71717a 84%,
+    #f4f4f5 100%
   );
   background-size: 240% 100%;
   -webkit-background-clip: text;
@@ -267,11 +275,11 @@
 .vesperx-ceremony-card-shell {
   background-image: linear-gradient(
     125deg,
-    rgba(243, 223, 162, 0.55) 0%,
-    rgba(255, 255, 255, 0.14) 24%,
+    rgba(255, 255, 255, 0.26) 0%,
+    rgba(161, 161, 170, 0.14) 26%,
     rgba(255, 255, 255, 0.06) 50%,
-    rgba(243, 223, 162, 0.5) 75%,
-    rgba(255, 255, 255, 0.22) 100%
+    rgba(228, 228, 231, 0.24) 76%,
+    rgba(255, 255, 255, 0.14) 100%
   );
   background-size: 260% 260%;
   animation: vesperx-ceremony-rim 6s ease-in-out infinite;

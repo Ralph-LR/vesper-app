@@ -24,6 +24,8 @@ import { AdminPanelTab } from './components/AdminPanelTab';
 import { PublicCardView } from './components/PublicCardView';
 import { PasswordRecoveryModal } from './components/PasswordRecoveryModal';
 import { VesperOrbitalWatermark } from './components/VesperOrbitalWatermark';
+import { CookieBanner } from './components/CookieBanner';
+import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 
 const WELCOME_SEEN_KEY = 'vesperx_welcome_seen';
 
@@ -39,6 +41,16 @@ interface ToastItem {
 
 export default function App() {
   const store = useVesperStore();
+
+  return (
+    <LanguageProvider cloudLanguage={store.profile.language}>
+      <AppContent store={store} />
+    </LanguageProvider>
+  );
+}
+
+function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
+  const { language, copy } = useLanguage();
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
       return 'admin';
@@ -243,30 +255,35 @@ export default function App() {
     [store.profile.id, store.profile.username, store.platformUsers, notify]
   );
 
-  const handleMessageUser = useCallback((username: string, prefill?: string) => {
-    const normalized = username.replace(/^@/, '').toLowerCase();
-    setProfileModalUsername(null);
-    setProfileModalUserOverride(null);
-    setChatTarget({ type: 'dm', username: normalized });
-    setChatInitialDraft(prefill ?? '');
-    setActiveTab('chats');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const handleOpenSupportChat = useCallback(() => {
-    setChatTarget({ type: 'support' });
-    setChatInitialDraft('');
-    setActiveTab('chats');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleMessageUser = useCallback(
+    (username: string, prefill?: string) => {
+      const normalized = username.replace(/^@/, '').toLowerCase();
+      const targetUser = store.platformUsers.find(
+        (u) => u.username.toLowerCase() === normalized
+      );
+      if (targetUser) {
+        void store.openOrCreateDmRoom(targetUser);
+      }
+      setProfileModalUsername(null);
+      setProfileModalUserOverride(null);
+      setChatTarget({ type: 'dm', username: normalized });
+      setChatInitialDraft(prefill ?? '');
+      setActiveTab('chats');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [store]
+  );
 
   const handleProposeCollaboration = useCallback(
     (user: PlatformUser) => {
       const firstName = user.name.split(' ')[0] || user.name;
-      const draft = `Привет, ${firstName}! Посмотрел твой профиль в VesperX — давай обсудим совместный проект для клиента?`;
+      const draft =
+        language === 'en'
+          ? `Hi ${firstName}! Saw your VesperX profile — want to team up on a client website project?`
+          : `Привет, ${firstName}! Посмотрел твой профиль в VesperX — давай обсудим совместный проект для клиента?`;
       handleMessageUser(user.username, draft);
     },
-    [handleMessageUser]
+    [handleMessageUser, language]
   );
 
   const handleSignOut = useCallback(async () => {
@@ -337,8 +354,8 @@ export default function App() {
   const handlePasswordRecoverySuccess = useCallback(() => {
     store.completePasswordRecovery();
     setActiveTab('search');
-    notify('Пароль успешно обновлён');
-  }, [store, notify]);
+    notify(copy.settings.updatedPasswordBtn);
+  }, [store, notify, copy.settings.updatedPasswordBtn]);
 
   const globalOverlays = (
     <>
@@ -352,6 +369,10 @@ export default function App() {
         open={store.passwordRecoveryOpen}
         onSuccess={handlePasswordRecoverySuccess}
       />
+
+      <LegalModal docType={legalDoc} onClose={() => setLegalDoc(null)} />
+
+      <CookieBanner onOpenPrivacy={() => setLegalDoc('privacy')} />
     </>
   );
 
@@ -385,7 +406,7 @@ export default function App() {
             <VesperLogo size="lg" variant="hero" />
             <div className="flex items-center gap-2 text-[13px] text-neutral-400">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
-              <span>Подключаем VesperX...</span>
+              <span>{language === 'en' ? 'Connecting VesperX...' : 'Подключаем VesperX...'}</span>
             </div>
           </div>
         </div>
@@ -433,19 +454,17 @@ export default function App() {
         level={store.rankInfo.level}
         activeDealsCount={activeDealsCount}
         deals={store.deals}
-        companiesCount={store.companies.length}
+        companiesCount={store.companiesTotalCount}
         news={VESPER_NEWS}
         readNotificationIds={store.readNewsIds}
         unreadNewsCount={unreadNewsCount}
         onMarkNewsRead={store.markAllNewsRead}
-        onOpenSupportChat={handleOpenSupportChat}
         onSubmitSupportTicket={store.submitSupportTicket}
         onNotify={notify}
         onOpenWelcome={() => setWelcomeOpen(true)}
-        onOpenFounderCard={() => setFounderCardOpen(true)}
       />
 
-      <main className="relative z-10 flex-1">
+      <main className="relative z-10 flex-1 pt-14">
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -524,8 +543,11 @@ export default function App() {
                 initialDraft={chatInitialDraft}
                 onConsumeInitialDraft={() => setChatInitialDraft('')}
                 platformUsers={store.platformUsers}
+                chatRooms={store.chatRooms}
                 roomMessages={store.roomMessages}
                 profile={store.profile}
+                onOpenOrCreateDm={store.openOrCreateDmRoom}
+                onCreateGroupRoom={store.createGroupRoom}
                 onSendRoomMessage={store.sendRoomMessage}
                 onNotify={notify}
               />
@@ -629,12 +651,10 @@ export default function App() {
         onNotify={notify}
       />
 
-      <LegalModal docType={legalDoc} onClose={() => setLegalDoc(null)} />
-
       <WelcomeModal
         open={welcomeOpen}
         userName={store.profile.name}
-        companiesCount={store.companies.length}
+        companiesCount={store.companiesTotalCount}
         onClose={handleCloseWelcome}
       />
 

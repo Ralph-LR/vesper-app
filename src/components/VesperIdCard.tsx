@@ -11,6 +11,8 @@ import {
 import { normalizeTelegramUrl, safeHref } from '../lib/supabase';
 import { CardServiceTier, getServicePackagesForCard } from '../utils/calculatorPrefs';
 import { formatRub } from '../utils/vesperHelpers';
+import { useLanguage } from '../contexts/LanguageContext';
+import { getCityLabel } from '../utils/i18n';
 import { TelegramLogo } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
 
@@ -54,11 +56,17 @@ interface VesperIdCardProps {
 export const VesperIdCard: React.FC<VesperIdCardProps> = ({
   data,
   projects,
-  emptyProjectsText = 'Добавьте первый сданный сайт во вкладке «Портфолио», чтобы он отобразился в вашей визитке.',
+  emptyProjectsText,
 }) => {
+  const { language, copy } = useLanguage();
   const [bannerFailed, setBannerFailed] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [failedCaseIds, setFailedCaseIds] = useState<Record<string, boolean>>({});
+  const resolvedEmptyText =
+    emptyProjectsText ??
+    (language === 'en'
+      ? 'Add your first completed website in the Portfolio tab to showcase it on your business card.'
+      : 'Добавьте первый сданный сайт во вкладке «Портфолио», чтобы он отобразился в вашей визитке.');
 
   const cleanBannerUrl = data.bannerUrl?.trim() || '';
   const cleanAvatarUrl = data.avatarUrl?.trim() || '';
@@ -175,14 +183,14 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] text-neutral-400">
                 <span className="inline-flex items-center gap-1">
                   <MapPin className="h-3.5 w-3.5 text-neutral-500" />
-                  {data.city}
+                  {getCityLabel(data.city, language)}
                 </span>
                 <span aria-hidden="true" className="text-neutral-600">
                   ·
                 </span>
                 <span className="inline-flex items-center gap-1 font-mono text-white">
                   <ShieldCheck className="h-3.5 w-3.5" />
-                  Ур. {data.level} · {data.rankTitle}
+                  {copy.nav.levelShort} {data.level} · {data.rankTitle}
                 </span>
               </div>
             </div>
@@ -198,7 +206,7 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
                 className="inline-flex h-10.5 items-center gap-2 rounded-xl border border-[#0088cc]/40 bg-[#0088cc]/20 px-4 text-[13.5px] font-semibold text-[#38bdf8] transition-all hover:-translate-y-[1px] hover:border-[#0088cc]/60 hover:bg-[#0088cc]/30"
               >
                 <TelegramLogo className="h-4 w-4 text-[#38bdf8]" />
-                <span>Написать в Telegram</span>
+                <span>{copy.nav.telegramWrite}</span>
                 <ArrowUpRight className="h-3.5 w-3.5 opacity-80" />
               </a>
             )}
@@ -216,10 +224,10 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
         <div className="mt-7 border-t border-white/[0.08] pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display text-[15px] font-semibold text-white">
-              Услуги и цены
+              {language === 'en' ? 'Services & Pricing' : 'Услуги и цены'}
             </h3>
             <span className="text-[12px] text-neutral-500">
-              Ориентировочная стоимость разработки
+              {language === 'en' ? 'Estimated website packages' : 'Ориентировочная стоимость разработки'}
             </span>
           </div>
 
@@ -234,7 +242,8 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
                     {service.title}
                   </p>
                   <span className="shrink-0 font-mono text-[13px] font-bold tabular-nums text-white">
-                    от {formatRub(service.price)}
+                    {language === 'en' ? 'from ' : 'от '}
+                    {formatRub(service.price)}
                   </span>
                 </div>
                 <div className="mt-1.5 flex items-end justify-between gap-3">
@@ -242,7 +251,7 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
                     {service.subtitle}
                   </p>
                   <span className="shrink-0 font-mono text-[11px] text-neutral-500">
-                    {service.days} дн.
+                    {service.days} {language === 'en' ? 'd' : 'дн.'}
                   </span>
                 </div>
               </div>
@@ -254,7 +263,9 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
         <div className="mt-7 border-t border-white/[0.08] pt-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-display text-[15px] font-semibold text-white">
-              Галерея работ и кейсы ({projects.length})
+              {language === 'en'
+                ? `Portfolio & Case Studies (${projects.length})`
+                : `Галерея работ и кейсы (${projects.length})`}
             </h3>
             {portfolioHref && (
               <a
@@ -270,7 +281,7 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
           </div>
 
           {projects.length === 0 ? (
-            <p className="mt-4 text-[13px] text-neutral-500">{emptyProjectsText}</p>
+            <p className="mt-4 text-[13px] text-neutral-500">{resolvedEmptyText}</p>
           ) : (
             <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
               {projects.map((proj) => {

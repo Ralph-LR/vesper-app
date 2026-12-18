@@ -22,6 +22,8 @@ import {
   saveCalculatorState,
 } from '../utils/calculatorPrefs';
 import { formatRub, RankProgress } from '../utils/vesperHelpers';
+import { useLanguage } from '../contexts/LanguageContext';
+import { getCityLabel, getDealStageLabel } from '../utils/i18n';
 import { VesperIdCard, VesperIdProject } from './VesperIdCard';
 
 /* -------------------------------------------------------------------------- */
@@ -56,6 +58,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
   onUpdateMonthlyGoal,
   onNotify,
 }) => {
+  const { language, copy } = useLanguage();
   const [goalDraft, setGoalDraft] = useState(String(monthlyGoal));
 
   const stats = useMemo(() => {
@@ -117,32 +120,40 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
       {/* Top 3 Monochrome Glass KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="vesper-glass vesper-glass-hover rounded-2xl p-5">
-          <p className="text-[12px] text-neutral-400">Конверсия в закрытую сделку</p>
+          <p className="text-[12px] text-neutral-400">{copy.analytics.conversionTitle}</p>
           <p className="mt-2 font-mono text-[28px] font-bold tabular-nums text-white">
             {stats.conversion}%
           </p>
           <p className="mt-1 text-[12px] text-neutral-500">
-            Сдано {stats.completedCount} из {stats.total} сделок
+            {language === 'en'
+              ? `${stats.completedCount} closed out of ${stats.total} deals`
+              : `Сдано ${stats.completedCount} из ${stats.total} сделок`}
           </p>
         </div>
 
         <div className="vesper-glass vesper-glass-hover rounded-2xl p-5">
-          <p className="text-[12px] text-neutral-400">Средний чек</p>
+          <p className="text-[12px] text-neutral-400">{copy.analytics.avgCheckTitle}</p>
           <p className="mt-2 font-mono text-[28px] font-bold tabular-nums text-white">
             {formatRub(stats.avgCheck)}
           </p>
           <p className="mt-1 text-[12px] text-neutral-500">
-            По {stats.completedCount > 0 ? 'сданным проектам' : 'текущей воронке'}
+            {language === 'en'
+              ? stats.completedCount > 0
+                ? 'Across completed projects'
+                : 'Across current pipeline'
+              : `По ${stats.completedCount > 0 ? 'сданным проектам' : 'текущей воронке'}`}
           </p>
         </div>
 
         <div className="vesper-glass vesper-glass-hover rounded-2xl p-5">
-          <p className="text-[12px] text-neutral-400">Потенциал активных сделок</p>
+          <p className="text-[12px] text-neutral-400">{copy.analytics.pipelineTitle}</p>
           <p className="mt-2 font-mono text-[28px] font-bold tabular-nums text-white">
             {formatRub(stats.pipelineSum)}
           </p>
           <p className="mt-1 text-[12px] text-neutral-500">
-            На этапах «Написал», «Переговоры» и «В работе»
+            {language === 'en'
+              ? 'In Contacted, Negotiation & In progress'
+              : 'На этапах «Написал», «Переговоры» и «В работе»'}
           </p>
         </div>
       </div>
@@ -153,9 +164,9 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
           <div>
             <div className="flex items-center gap-2 text-[12.5px] font-medium text-neutral-400">
               <Target className="h-4 w-4 text-white" />
-              <span>Цель на месяц</span>
+              <span>{copy.analytics.monthlyGoalTitle}</span>
               <span className="font-mono text-[11.5px] text-neutral-500">
-                · выполнено {goalPercent}%
+                · {copy.analytics.donePercent} {goalPercent}%
               </span>
             </div>
             <div className="mt-2 flex flex-wrap items-baseline gap-3">
@@ -163,14 +174,14 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
                 {formatRub(rankInfo.monthlyIncome)}
               </span>
               <span className="font-mono text-[14px] tabular-nums text-neutral-400">
-                из {formatRub(safeGoal)}
+                {copy.analytics.fromWord} {formatRub(safeGoal)}
               </span>
             </div>
           </div>
 
           <form onSubmit={handleApplyGoal} className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-black/50 px-3 py-1.5">
-              <span className="text-[12px] text-neutral-500">Цель:</span>
+              <span className="text-[12px] text-neutral-500">{copy.analytics.goalInputLabel}</span>
               <input
                 type="number"
                 min={GOAL_MIN}
@@ -178,7 +189,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
                 step={GOAL_STEP}
                 value={goalDraft}
                 onChange={(e) => setGoalDraft(e.target.value)}
-                aria-label="Сумма цели на месяц в рублях"
+                aria-label={copy.analytics.monthlyGoalTitle}
                 className="w-28 bg-transparent font-mono text-[13.5px] font-medium tabular-nums text-white focus:outline-none"
               />
               <span className="font-mono text-[12px] text-neutral-500">₽</span>
@@ -187,7 +198,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
               type="submit"
               className="h-9 rounded-xl bg-white px-3.5 text-[12.5px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
             >
-              Задать
+              {copy.analytics.applyGoalBtn}
             </button>
           </form>
         </div>
@@ -208,7 +219,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
               step={GOAL_STEP}
               value={safeGoal}
               onChange={(e) => handleSliderChange(Number(e.target.value))}
-              aria-label="Ползунок цели на месяц от 50 000 до 1 500 000 рублей"
+              aria-label={copy.analytics.monthlyGoalTitle}
               className="vesper-range-slider absolute inset-0 h-full w-full cursor-pointer"
             />
           </div>
@@ -224,8 +235,12 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
         <div className="mt-4 flex flex-col justify-between gap-3 border-t border-white/[0.07] pt-4 sm:flex-row sm:items-center">
           <p className="text-[12.5px] text-neutral-400">
             {remaining > 0
-              ? `До выполнения цели осталось ${formatRub(remaining)} (${goalPercent}%)`
-              : 'Цель на месяц выполнена — отличный темп!'}
+              ? language === 'en'
+                ? `${formatRub(remaining)} remaining to hit your goal (${goalPercent}%)`
+                : `До выполнения цели осталось ${formatRub(remaining)} (${goalPercent}%)`
+              : language === 'en'
+                ? 'Monthly goal achieved — great momentum!'
+                : 'Цель на месяц выполнена — отличный темп!'}
           </p>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -240,7 +255,7 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
                     : 'border-white/[0.09] bg-white/[0.04] text-neutral-400 hover:border-white/[0.18] hover:text-white'
                 }`}
               >
-                {(preset / 1000).toFixed(0)} тыс. ₽
+                {(preset / 1000).toFixed(0)} {language === 'en' ? 'k ₽' : 'тыс. ₽'}
               </button>
             ))}
           </div>
@@ -251,10 +266,10 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
       <div className="vesper-glass rounded-3xl p-6">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-display text-[16px] font-semibold text-white">
-            Распределение сделок по этапам
+            {copy.analytics.funnelTitle}
           </h2>
           <span className="font-mono text-[12px] text-neutral-500">
-            Всего: {stats.total}
+            {copy.analytics.totalLabel}: {stats.total}
           </span>
         </div>
 
@@ -262,7 +277,9 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
           {stats.byStage.map((row) => (
             <div key={row.id}>
               <div className="flex items-center justify-between text-[13px]">
-                <span className="font-medium text-neutral-200">{row.label}</span>
+                <span className="font-medium text-neutral-200">
+                  {getDealStageLabel(row.id, language)}
+                </span>
                 <div className="flex items-center gap-3 font-mono text-[12.5px] tabular-nums">
                   <span className="text-neutral-400">{formatRub(row.sum)}</span>
                   <span className="w-16 text-right text-white">
@@ -299,6 +316,7 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
   profile,
   onNotify,
 }) => {
+  const { language, copy } = useLanguage();
   const [initialState] = useState(() => loadSavedCalculatorState(profile.id));
   const [mode, setMode] = useState<CalculatorMode>(initialState.mode);
   const [clientName, setClientName] = useState<string>(initialState.clientName);
@@ -433,17 +451,17 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
           <div>
             <h2 className="font-display text-[17px] font-bold text-white">
-              Калькулятор цены
+              {copy.calculator.title}
             </h2>
             <p className="mt-0.5 text-[12.5px] text-neutral-400">
-              Редактируйте базовый чек под свой опыт — числа сохраняются автоматически.
+              {copy.calculator.subtitle}
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <div
               role="group"
-              aria-label="Уровень цен"
+              aria-label={copy.calculator.title}
               className="inline-flex rounded-xl border border-[#27272a] bg-[#09090b] p-1"
             >
               <button
@@ -455,7 +473,7 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
                     : 'text-neutral-400 hover:text-white'
                 }`}
               >
-                Старт
+                {copy.calculator.modeStart}
               </button>
               <button
                 type="button"
@@ -466,14 +484,14 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
                     : 'text-neutral-400 hover:text-white'
                 }`}
               >
-                Опытный
+                {copy.calculator.modeExperienced}
               </button>
             </div>
 
             <button
               type="button"
               onClick={handleResetAll}
-              title="Сбросить расчёт"
+              title={language === 'en' ? 'Reset calculation' : 'Сбросить расчёт'}
               className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-neutral-400 transition-colors hover:border-white/25 hover:text-white"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -483,20 +501,22 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
 
         <div>
           <label className="block text-[12px] font-medium text-neutral-400">
-            Клиент (необязательно — подставится в заголовок сметы)
+            {copy.calculator.clientLabel}
           </label>
           <input
             type="text"
             value={clientName}
             onChange={(e) => setClientName(e.target.value)}
-            placeholder="Например, название компании клиента"
+            placeholder={copy.calculator.clientPlaceholder}
             className="mt-2 h-10 w-full rounded-xl border border-white/[0.1] bg-black/50 px-3.5 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
           />
         </div>
 
         {/* Project Type (4 accessible tiers) */}
         <div>
-          <p className="text-[12px] font-medium text-neutral-400">1. Тип проекта</p>
+          <p className="text-[12px] font-medium text-neutral-400">
+            {copy.calculator.projectTypeStep}
+          </p>
           <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {PROJECT_TIERS.map((option) => {
               const active = option.id === selectedTypeId;
@@ -593,7 +613,7 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
 
         {/* Addon Modules */}
         <div>
-          <p className="text-[12px] font-medium text-neutral-400">2. Дополнительные модули</p>
+          <p className="text-[12px] font-medium text-neutral-400">{copy.calculator.addonsStep}</p>
           <div className="mt-2.5 space-y-2">
             {CALCULATOR_ADDONS.map((mod) => {
               const checked = selectedAddons.includes(mod.id);
@@ -627,7 +647,9 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
 
                   <div className="shrink-0 text-right font-mono text-[12.5px] tabular-nums">
                     <p className="font-medium text-white">+{formatRub(modPrice)}</p>
-                    <p className="text-[11px] text-neutral-500">+{mod.days} дн.</p>
+                    <p className="text-[11px] text-neutral-500">
+                      +{mod.days} {language === 'en' ? 'd' : 'дн.'}
+                    </p>
                   </div>
                 </button>
               );
@@ -640,13 +662,17 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
       <aside className="vesper-glass rounded-3xl p-6 lg:sticky lg:top-20">
         <div className="border-b border-white/[0.08] pb-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[11.5px] text-neutral-400">Расчёт стоимости</p>
+            <p className="text-[11.5px] text-neutral-400">{copy.calculator.summaryLabel}</p>
             <span className="rounded-md border border-[#27272a] bg-[#09090b] px-2 py-0.5 text-[10.5px] font-medium text-neutral-300">
-              Режим: {mode === 'start' ? 'Старт' : 'Опытный'}
+              {mode === 'start' ? copy.calculator.modeStart : copy.calculator.modeExperienced}
             </span>
           </div>
           <h3 className="mt-1 font-display text-[19px] font-bold text-white">
-            {clientName.trim() ? `Смета для «${clientName.trim()}»` : 'Расчёт проекта'}
+            {clientName.trim()
+              ? language === 'en'
+                ? `Estimate for «${clientName.trim()}»`
+                : `Смета для «${clientName.trim()}»`
+              : copy.calculator.summaryHeading}
           </h3>
         </div>
 
@@ -669,21 +695,21 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
 
         <div className="mt-4 space-y-2 rounded-2xl border border-white/[0.09] bg-black/50 p-4">
           <div className="flex items-baseline justify-between">
-            <span className="text-[13px] text-neutral-400">Итоговая стоимость</span>
+            <span className="text-[13px] text-neutral-400">{copy.calculator.totalPriceLabel}</span>
             <span className="font-mono text-[22px] font-bold tabular-nums text-white">
               {formatRub(totalPrice)}
             </span>
           </div>
           <div className="flex items-center justify-between text-[12.5px] text-neutral-400">
-            <span>Срок реализации</span>
+            <span>{copy.calculator.timelineLabel}</span>
             <span className="font-mono tabular-nums text-neutral-200">
-              {totalDays} рабочих дн.
+              {totalDays} {language === 'en' ? 'business days' : 'рабочих дн.'}
             </span>
           </div>
           <div className="flex items-center justify-between text-[12.5px] text-neutral-400">
-            <span>Оплата 50 / 50</span>
+            <span>{copy.calculator.prepayLabel}</span>
             <span className="font-mono tabular-nums text-neutral-300">
-              {formatRub(prepay)} старт
+              {formatRub(prepay)} {language === 'en' ? 'upfront' : 'старт'}
             </span>
           </div>
         </div>
@@ -696,12 +722,12 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
           {copiedQuote ? (
             <>
               <Check className="h-4 w-4 text-emerald-600" />
-              Смета скопирована
+              {copy.calculator.copiedQuoteBtn}
             </>
           ) : (
             <>
               <Copy className="h-4 w-4" />
-              Скопировать расчёт для клиента
+              {copy.calculator.copyQuoteBtn}
             </>
           )}
         </button>
@@ -731,6 +757,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
   onOpenPublicCard,
   onNotify,
 }) => {
+  const { language, copy } = useLanguage();
   const [copiedLink, setCopiedLink] = useState(false);
 
   const cleanUsername = profile.username.trim().replace(/^@+/, '') || 'developer';
@@ -760,7 +787,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
         previewImage: proj.previewImage,
         checkAmount: proj.amount,
         note: proj.note,
-        durationLabel: `${proj.durationDays ?? 14} дн.`,
+        durationLabel: `${proj.durationDays ?? 14} ${language === 'en' ? 'd' : 'дн.'}`,
       })
     );
 
@@ -781,7 +808,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
       );
 
     return out;
-  }, [completedPortfolio, userCases]);
+  }, [completedPortfolio, userCases, language]);
 
   const services = useMemo(() => getServicePackagesForCard(profile.id), [profile.id]);
 
@@ -789,10 +816,10 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedLink(true);
-      onNotify('Ссылка на визитку скопирована');
+      onNotify(copy.card.copiedLinkBtn);
       window.setTimeout(() => setCopiedLink(false), 1800);
     } catch {
-      onNotify('Не удалось скопировать ссылку');
+      onNotify(language === 'en' ? 'Failed to copy link' : 'Не удалось скопировать ссылку');
     }
   };
 
@@ -801,7 +828,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[13.5px] text-neutral-400">
-            Превью вашей публичной страницы-визитки для отправки клиентам в Telegram.
+            {copy.card.previewDesc}
           </p>
         </div>
 
@@ -813,7 +840,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
               className="inline-flex h-9.5 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-white/[0.24] hover:bg-white/[0.1] active:scale-[0.98]"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              Открыть визитку
+              {copy.card.openCardBtn}
             </button>
           )}
 
@@ -825,12 +852,12 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
             {copiedLink ? (
               <>
                 <Check className="h-4 w-4 text-emerald-600" />
-                Ссылка скопирована
+                {copy.card.copiedLinkBtn}
               </>
             ) : (
               <>
                 <Link2 className="h-4 w-4" />
-                Скопировать ссылку на визитку
+                {copy.card.copyLinkBtn}
               </>
             )}
           </button>
@@ -858,7 +885,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
             name: profile.name,
             username: cleanUsername,
             role: profile.senderRole,
-            city: profile.city,
+            city: getCityLabel(profile.city, language),
             level: rankInfo.level,
             rankTitle: rankInfo.rankTitle,
             avatarUrl: profile.avatarUrl,

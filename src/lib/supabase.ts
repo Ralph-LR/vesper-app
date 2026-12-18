@@ -971,8 +971,8 @@ export function mapProfileRow(
     typeof row.custom_badge === 'string' && row.custom_badge.trim()
       ? row.custom_badge.trim()
       : undefined;
-  const isAdminFlag = Boolean(row.is_admin === true);
   const rawAccountRole = String(row.account_role ?? 'member');
+  const isAdminFlag = Boolean(row.is_admin === true || rawAccountRole === 'admin');
   const accountRole: PlatformUser['accountRole'] =
     rawAccountRole === 'admin' ||
     rawAccountRole === 'moderator' ||
@@ -994,6 +994,8 @@ export function mapProfileRow(
     typeof row.default_niche === 'string' && row.default_niche.trim()
       ? row.default_niche.trim()
       : undefined;
+  const rawPasswordChangedAt =
+    row.password_changed_at ? String(row.password_changed_at) : undefined;
 
   return {
     id,
@@ -1019,6 +1021,7 @@ export function mapProfileRow(
     defaultNiche: rawDefaultNiche,
     language,
     monthlyGoal,
+    passwordChangedAt: rawPasswordChangedAt,
     online: Boolean(row.online ?? false),
   };
 }
@@ -1405,3 +1408,221 @@ export function mapSupportTicketRow(
     createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
   };
 }
+
+export interface PasswordValidationResult {
+  valid: boolean;
+  hasMinLength: boolean;
+  hasLetter: boolean;
+  hasDigit: boolean;
+  error?: string;
+}
+
+export function validateStrongPassword(
+  password: string,
+  lang: 'ru' | 'en' = 'ru'
+): PasswordValidationResult {
+  const hasMinLength = password.length >= 8;
+  const hasLetter = /[a-zA-Zа-яА-ЯёЁ]/.test(password);
+  const hasDigit = /\d/.test(password);
+  const valid = hasMinLength && hasLetter && hasDigit;
+  if (!valid) {
+    return {
+      valid: false,
+      hasMinLength,
+      hasLetter,
+      hasDigit,
+      error:
+        lang === 'en'
+          ? 'Password must be at least 8 characters and include at least 1 letter and 1 digit.'
+          : 'Пароль должен быть от 8 символов и содержать минимум 1 букву и 1 цифру.',
+    };
+  }
+  return { valid: true, hasMinLength, hasLetter, hasDigit };
+}
+
+export async function hashPasswordSha256(password: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(password);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Graceful fallback if SubtleCrypto is unavailable in an insecure context
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < password.length; i += 1) {
+    const ch = password.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+const PASSWORD_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+function readLocalPasswordHistory(userId: string): string[] {
+  if (typeof window === 'undefined' || !userId) return [];
+  try {
+    const raw = window.localStorage.getItem(`vesperx_pwd_hist_${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String).slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalPasswordHistory(userId: string, hashes: string[]): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    window.localStorage.setItem(
+      `vesperx_pwd_hist_${userId}`,
+      JSON.stringify(hashes.slice(0, 5))
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function checkPasswordSecurityRules(params: {
+  userId: string;
+  newPassword: string;
+  enforceCooldown?: boolean;
+  fallbackChangedAt?: string;
+  lang?: 'ru' | 'en';
+}): Promise<{ error?: string; newHash?: string; nextChangeAllowedAt?: string }> {
+  const { userId, newPassword, enforceCooldown = true, fallbackChangedAt, lang = 'ru' } = params;
+  const complexity = validateStrongPassword(newPassword, lang);
+  if (!complexity.valid) {
+    return { error: complexity.error };
+  }
+
+  // 1. Check 24-hour cooldown via profiles.password_changed_at (+ local fallback timestamp)
+  if (enforceCooldown && userId) {
+    let changedAtIso = fallbackChangedAt;
+    try {
+      const { data } = await supabase
+        .from('profiles')
+        .select('password_changed_at')
+        .eq('id', userId)
+        .maybeSingle();
+      const dbVal = (data as Record<string, unknown> | null)?.password_changed_at;
+      if (typeof dbVal === 'string' && dbVal.trim()) {
+        changedAtIso = dbVal.trim();
+      }
+    } catch {
+      // ignore column error
+    }
+
+    if (!changedAtIso && typeof window !== 'undefined') {
+      try {
+        changedAtIso = window.localStorage.getItem(`vesperx_pwd_changed_${userId}`) ?? undefined;
+      } catch {
+        // ignore storage error
+      }
+    }
+
+    if (changedAtIso) {
+      const changedTs = new Date(changedAtIso).getTime();
+      if (Number.isFinite(changedTs)) {
+        const diff = Date.now() - changedTs;
+        if (diff >= 0 && diff < PASSWORD_COOLDOWN_MS) {
+          const nextIso = new Date(changedTs + PASSWORD_COOLDOWN_MS).toISOString();
+          const remainingHours = Math.max(1, Math.ceil((PASSWORD_COOLDOWN_MS - diff) / (60 * 60 * 1000)));
+          return {
+            error:
+              lang === 'en'
+                ? `Password can only be changed once every 24 hours. Please try again in ~${remainingHours}h.`
+                : `Пароль можно менять не чаще 1 раза в 24 часа. Повторите попытку примерно через ${remainingHours} ч.`,
+            nextChangeAllowedAt: nextIso,
+          };
+        }
+      }
+    }
+  }
+
+  // 2. Check last 5 SHA-256 hashes in public.password_history (+ local fallback)
+  const newHash = await hashPasswordSha256(newPassword);
+  const recentHashes = new Set<string>(readLocalPasswordHistory(userId));
+
+  if (userId) {
+    try {
+      const { data, error } = await supabase
+        .from('password_history')
+        .select('password_hash, hash, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(5);
+
+      if (!error && Array.isArray(data)) {
+        data.forEach((row) => {
+          const r = row as Record<string, unknown>;
+          const h = String(r.password_hash ?? r.hash ?? '').trim();
+          if (h) recentHashes.add(h);
+        });
+      }
+    } catch {
+      // fall back to local cache if table unavailable
+    }
+  }
+
+  if (recentHashes.has(newHash)) {
+    return {
+      error:
+        lang === 'en'
+          ? 'You cannot reuse any of your last 5 passwords.'
+          : 'Нельзя повторно использовать один из 5 последних паролей.',
+    };
+  }
+
+  return { newHash };
+}
+
+export async function recordPasswordSecurityChange(params: {
+  userId: string;
+  passwordHash: string;
+}): Promise<{ changedAt: string }> {
+  const nowIso = new Date().toISOString();
+  const { userId, passwordHash } = params;
+
+  const existingLocal = readLocalPasswordHistory(userId).filter((h) => h !== passwordHash);
+  writeLocalPasswordHistory(userId, [passwordHash, ...existingLocal].slice(0, 5));
+
+  if (typeof window !== 'undefined' && userId) {
+    try {
+      window.localStorage.setItem(`vesperx_pwd_changed_${userId}`, nowIso);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  if (userId) {
+    try {
+      const { error } = await supabase.from('password_history').insert({
+        user_id: userId,
+        password_hash: passwordHash,
+      });
+      if (error && isSchemaColumnError(error)) {
+        await supabase.from('password_history').insert({
+          user_id: userId,
+          hash: passwordHash,
+        });
+      }
+    } catch {
+      // non-fatal if table/RLS absent
+    }
+
+    try {
+      await supabase
+        .from('profiles')
+        .update({ password_changed_at: nowIso })
+        .eq('id', userId);
+    } catch {
+      // non-fatal if column absent
+    }
+  }
+
+  return { changedAt: nowIso };
+}
+

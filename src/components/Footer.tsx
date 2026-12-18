@@ -1,6 +1,8 @@
 import React, { useId } from 'react';
 import { ActiveTab } from '../types';
-import { AppLanguage, getUiCopy } from '../utils/i18n';
+import { useLanguage } from '../contexts/LanguageContext';
+import { AppLanguage, getCityLabel } from '../utils/i18n';
+import { triggerCookieSettingsReset } from './CookieBanner';
 import { LegalDocType } from './LegalModal';
 import { VesperLogo } from './VesperLogo';
 import { TelegramLogo } from './BrandIcons';
@@ -26,7 +28,6 @@ const RF_CITIES = [
 
 export const Footer: React.FC<FooterProps> = ({
   activeTab,
-  language,
   onSelectTab,
   onOpenLegal,
   onOpenFounderCard,
@@ -34,7 +35,8 @@ export const Footer: React.FC<FooterProps> = ({
   const uid = useId();
   const arcGradId = `${uid}-footer-arc`;
   const textGradId = `${uid}-footer-text`;
-  const copy = getUiCopy(language);
+  const { language, copy } = useLanguage();
+
   const platformLinks: { id: ActiveTab; label: string }[] = [
     { id: 'search', label: copy.nav.search },
     { id: 'scripts', label: copy.nav.scripts },
@@ -42,6 +44,11 @@ export const Footer: React.FC<FooterProps> = ({
     { id: 'chats', label: copy.nav.chats },
     { id: 'profile', label: copy.nav.deals },
   ];
+
+  const handleGoHome = () => {
+    onSelectTab('search');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <footer className="relative z-10 overflow-hidden border-t border-white/[0.08] bg-[#0a0a0d]/90 pb-20 backdrop-blur-xl md:pb-0">
@@ -51,8 +58,9 @@ export const Footer: React.FC<FooterProps> = ({
           <div>
             <button
               type="button"
-              onClick={() => onSelectTab('search')}
-              className="group inline-flex items-center gap-2.5 text-left"
+              onClick={handleGoHome}
+              title={copy.nav.goHomeTitle}
+              className="group inline-flex cursor-pointer items-center gap-2.5 text-left"
             >
               <VesperLogo size="md" />
               <span className="font-display text-[20px] font-bold tracking-[0.06em] text-white transition-opacity group-hover:opacity-90">
@@ -80,7 +88,7 @@ export const Footer: React.FC<FooterProps> = ({
                         onSelectTab(item.id);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      className={`text-[13px] transition-colors ${
+                      className={`cursor-pointer text-[13px] transition-colors ${
                         isActive
                           ? 'font-medium text-white'
                           : 'text-neutral-400 hover:text-white'
@@ -102,7 +110,7 @@ export const Footer: React.FC<FooterProps> = ({
             <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-[13px] text-neutral-400">
               {RF_CITIES.map((city) => (
                 <li key={city} className="truncate">
-                  {city}
+                  {getCityLabel(city, language)}
                 </li>
               ))}
             </ul>
@@ -124,13 +132,13 @@ export const Footer: React.FC<FooterProps> = ({
                 className="inline-flex h-10 items-center gap-2.5 rounded-xl border border-[#0088cc]/35 bg-[#0088cc]/15 px-4 text-[13px] font-medium text-[#38bdf8] transition-all hover:border-[#0088cc]/55 hover:bg-[#0088cc]/25"
               >
                 <TelegramLogo className="h-4 w-4 shrink-0 text-[#38bdf8]" />
-                <span>Написать в Telegram</span>
+                <span>{copy.nav.telegramWrite}</span>
               </a>
             </div>
           </div>
         </div>
 
-        {/* Large Stylish Accent VESPERX Brand Showcase */}
+        {/* Large Stylish Accent VESPERX Brand Showcase (Bottom V emblem triggers Founder Card Easter Egg) */}
         <div className="relative mt-10 overflow-hidden rounded-2xl border border-white/[0.07] bg-gradient-to-b from-white/[0.025] via-[#0e0e12] to-[#09090b] px-5 py-7 sm:px-8 sm:py-9">
           <div
             aria-hidden="true"
@@ -138,7 +146,14 @@ export const Footer: React.FC<FooterProps> = ({
           />
           <div className="relative flex flex-col items-center justify-between gap-6 sm:flex-row">
             <div className="flex items-center gap-4 sm:gap-5">
-              <VesperLogo size="lg" variant="hero" sheen />
+              <button
+                type="button"
+                onClick={onOpenFounderCard}
+                aria-label="Founder Card"
+                className="group relative shrink-0 cursor-pointer rounded-2xl transition-transform duration-200 hover:scale-[1.03] active:scale-[0.97] focus:outline-none"
+              >
+                <VesperLogo size="lg" variant="hero" sheen />
+              </button>
               <div>
                 <div className="flex items-center gap-2.5">
                   <span className="font-display text-[32px] font-extrabold tracking-[0.22em] text-transparent bg-clip-text bg-gradient-to-r from-white via-zinc-200 to-zinc-500 sm:text-[46px] lg:text-[58px] leading-none select-none">
@@ -195,37 +210,41 @@ export const Footer: React.FC<FooterProps> = ({
         {/* Bottom Copyright & Legal Bar */}
         <div className="mt-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-t border-white/[0.07] pt-5 text-[12px] text-neutral-500">
           <div className="flex items-center gap-1.5">
-            <span>© 2026 VesperX · Создано</span>
-            <button
-              type="button"
-              onClick={onOpenFounderCard}
-              className="font-medium text-neutral-300 underline decoration-white/20 underline-offset-4 transition-colors hover:text-white hover:decoration-white/60"
-            >
-              Ralph
-            </button>
+            <span>
+              {language === 'en'
+                ? '© 2026 VesperX · Built by Ralph'
+                : '© 2026 VesperX · Создано Ralph'}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
             <button
               type="button"
               onClick={() => onOpenLegal('privacy')}
-              className="text-neutral-400 transition-colors hover:text-white"
+              className="cursor-pointer text-neutral-400 transition-colors hover:text-white"
             >
               {copy.nav.privacy}
             </button>
             <button
               type="button"
               onClick={() => onOpenLegal('pdn')}
-              className="text-neutral-400 transition-colors hover:text-white"
+              className="cursor-pointer text-neutral-400 transition-colors hover:text-white"
             >
               {copy.nav.pdn}
             </button>
             <button
               type="button"
               onClick={() => onOpenLegal('terms')}
-              className="text-neutral-400 transition-colors hover:text-white"
+              className="cursor-pointer text-neutral-400 transition-colors hover:text-white"
             >
               {copy.nav.terms}
+            </button>
+            <button
+              type="button"
+              onClick={triggerCookieSettingsReset}
+              className="cursor-pointer text-neutral-400 transition-colors hover:text-white"
+            >
+              {copy.nav.cookieSettings}
             </button>
           </div>
         </div>

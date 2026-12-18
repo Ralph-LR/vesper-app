@@ -46,6 +46,7 @@ import { CompanyLogo } from './BrandIcons';
 import { CatalogPagination } from './CatalogPagination';
 import { VesperProBadge } from './VesperProBadge';
 import { AdminAutoFlowTab } from './AdminAutoFlowTab';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface AdminPanelTabProps {
   platformUsers: PlatformUser[];
@@ -192,6 +193,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   onRefreshProfiles,
   onNotify,
 }) => {
+  const { language, copy } = useLanguage();
   const [subTab, setSubTab] = useState<
     'companies' | 'autoflow' | 'reports' | 'tickets' | 'cases' | 'members'
   >('companies');
@@ -552,7 +554,9 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
-            <p className="text-[12px] text-neutral-400">Компаний в базе</p>
+            <p className="text-[12px] text-neutral-400">
+              {language === 'en' ? 'Companies in DB' : 'Компаний в базе'}
+            </p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {businesses.length}
             </p>
@@ -564,7 +568,9 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
-            <p className="text-[12px] text-neutral-400">Компаний без сайта</p>
+            <p className="text-[12px] text-neutral-400">
+              {language === 'en' ? 'No website leads' : 'Компаний без сайта'}
+            </p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {noSiteCount}
             </p>
@@ -576,7 +582,9 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
-            <p className="text-[12px] text-neutral-400">Пользователей</p>
+            <p className="text-[12px] text-neutral-400">
+              {copy.admin.tabMembers}
+            </p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {platformUsers.length}
             </p>
@@ -588,7 +596,9 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
-            <p className="text-[12px] text-neutral-400">Активных сделок</p>
+            <p className="text-[12px] text-neutral-400">
+              {language === 'en' ? 'Active deals' : 'Активных сделок'}
+            </p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {activeDealsCount}
             </p>
@@ -606,11 +616,11 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
             <div className="inline-flex items-center gap-2">
               <Shield className="h-4.5 w-4.5 text-white" />
               <h2 className="font-display text-[17px] font-bold text-white">
-                Админ-панель VesperX
+                {copy.admin.title}
               </h2>
             </div>
             <p className="mt-0.5 text-[12.5px] text-neutral-400">
-              Быстрое управление базой компаний, обращениями, документами и участниками.
+              {copy.admin.subtitle}
             </p>
           </div>
 
@@ -626,14 +636,18 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                   setSubTab('companies');
                 }
               }}
-              placeholder="Быстрый поиск компании в базе..."
+              placeholder={
+                language === 'en'
+                  ? 'Quick search company in database...'
+                  : 'Быстрый поиск компании в базе...'
+              }
               className="h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] pl-9.5 pr-9 text-[13px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
             />
             {companyQuery && (
               <button
                 type="button"
                 onClick={() => setCompanyQuery('')}
-                aria-label="Очистить поиск компаний"
+                aria-label={copy.search.clearSearchAria}
                 className="absolute right-2.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-neutral-400 hover:bg-white/10 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
@@ -646,14 +660,14 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('companies')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
               subTab === 'companies'
                 ? 'bg-white text-black'
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
             <Building2 className="h-3.5 w-3.5" />
-            База компаний
+            {copy.admin.tabCompanies}
             <span
               className={`font-mono text-[11px] tabular-nums ${
                 subTab === 'companies' ? 'text-neutral-700' : 'text-neutral-500'
@@ -666,7 +680,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('autoflow')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
               subTab === 'autoflow'
                 ? 'bg-white text-black'
                 : 'text-neutral-400 hover:text-white'
@@ -677,13 +691,13 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 subTab === 'autoflow' ? 'text-emerald-700' : 'text-emerald-400'
               }`}
             />
-            Автопоток 24/7
+            {copy.admin.tabAutoFlow}
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab('reports')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
               subTab === 'reports'
                 ? 'bg-white text-black'
                 : 'text-neutral-400 hover:text-white'
@@ -694,7 +708,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 subTab === 'reports' ? 'text-amber-700' : 'text-amber-400'
               }`}
             />
-            Модерация репортов
+            {copy.admin.tabReports}
             {pendingReportsCount > 0 && (
               <span
                 className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-bold tabular-nums ${
@@ -711,7 +725,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('tickets')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
               subTab === 'tickets'
                 ? 'bg-white text-black'
                 : 'text-neutral-400 hover:text-white'
@@ -722,7 +736,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 subTab === 'tickets' ? 'text-rose-700' : 'text-rose-400'
               }`}
             />
-            Обращения и баги
+            {copy.admin.tabTickets}
             {newTicketsCount > 0 && (
               <span
                 className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-bold tabular-nums ${
@@ -739,14 +753,14 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('cases')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
               subTab === 'cases'
                 ? 'bg-white text-black'
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
             <FileText className="h-3.5 w-3.5" />
-            Документы и шаблоны
+            {copy.admin.tabCases}
             <span
               className={`font-mono text-[11px] tabular-nums ${
                 subTab === 'cases' ? 'text-neutral-700' : 'text-neutral-500'
@@ -759,14 +773,14 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
           <button
             type="button"
             onClick={() => setSubTab('members')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
               subTab === 'members'
                 ? 'bg-white text-black'
                 : 'text-neutral-400 hover:text-white'
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            Участники
+            {copy.admin.tabMembers}
             <span
               className={`font-mono text-[11px] tabular-nums ${
                 subTab === 'members' ? 'text-neutral-700' : 'text-neutral-500'
@@ -1855,6 +1869,12 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                                 {user.customBadge}
                               </span>
                             )}
+                            {(currentRole === 'admin' || currentRole === 'moderator' || currentRole === 'curator') && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-[10.5px] font-medium text-zinc-300">
+                                <Shield className="h-2.5 w-2.5 text-zinc-400" />
+                                {currentRole === 'admin' ? 'Админ' : 'Модератор'}
+                              </span>
+                            )}
                             <span className="font-mono text-[12px] text-neutral-400">
                               @{user.username}
                             </span>
@@ -1878,7 +1898,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                               isVerified: !isUserVerified,
                             })
                           }
-                          className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[12px] font-medium transition-all active:scale-[0.98] disabled:opacity-50 ${
+                          className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-[12px] font-medium transition-all active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
                             isUserVerified
                               ? 'border-sky-400/35 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
                               : 'border-white/[0.12] bg-white/[0.04] text-neutral-300 hover:border-white/25 hover:text-white'
@@ -1900,7 +1920,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                             })
                           }
                           aria-label={`Роль пользователя ${user.username}`}
-                          className="h-9 rounded-xl border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12px] text-white focus:border-white/30 focus:outline-none disabled:opacity-50"
+                          className="h-9 cursor-pointer rounded-xl border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12px] text-white focus:border-white/30 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {ADMIN_ROLE_OPTIONS.map((opt) => (
                             <option
@@ -1923,7 +1943,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                             })
                           }
                           aria-label={`Бейдж пользователя ${user.username}`}
-                          className="h-9 rounded-xl border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12px] text-white focus:border-white/30 focus:outline-none disabled:opacity-50"
+                          className="h-9 cursor-pointer rounded-xl border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12px] text-white focus:border-white/30 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {CUSTOM_BADGE_OPTIONS.map((opt) => (
                             <option
@@ -1945,7 +1965,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                               isPro: !user.isPro,
                             })
                           }
-                          className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-[12px] font-semibold transition-all active:scale-[0.98] disabled:opacity-50 ${
+                          className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-3 text-[12px] font-semibold transition-all active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 ${
                             user.isPro
                               ? 'border border-white/25 bg-white/[0.14] text-white hover:bg-white/[0.22]'
                               : 'bg-white text-black hover:bg-neutral-200'

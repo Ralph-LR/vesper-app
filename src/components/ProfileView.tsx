@@ -12,6 +12,8 @@ import {
   Code2,
   Crown,
   Download,
+  Eye,
+  EyeOff,
   FolderCheck,
   Heart,
   IdCard,
@@ -21,6 +23,7 @@ import {
   Link2,
   List,
   Loader2,
+  Lock,
   LogOut,
   MapPin,
   Phone,
@@ -57,13 +60,15 @@ import {
   validatePortfolioSubmission,
   XP_PER_VERIFIED_SITE,
 } from '../utils/vesperHelpers';
-import { getUiCopy } from '../utils/i18n';
+import { useLanguage } from '../contexts/LanguageContext';
+import { getCityLabel, getDealStageLabel, getNicheLabel } from '../utils/i18n';
 import { STATUS_META } from '../data/businesses';
 import { CATALOG_CITIES, CATALOG_NICHES } from '../data/offerGenerator';
 import {
   isValidUsername,
   normalizeUsername,
   uploadProfileMediaToAvatars,
+  validateStrongPassword,
 } from '../lib/supabase';
 import { CompanyLogo } from './BrandIcons';
 import {
@@ -110,7 +115,10 @@ interface ProfileViewProps {
   }) => void;
   onRemoveDeal: (businessId: string) => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void | Promise<{ error?: string }>;
-  onChangePassword?: (newPassword: string) => Promise<{ error?: string }>;
+  onChangePassword?: (params: {
+    currentPassword: string;
+    newPassword: string;
+  }) => Promise<{ error?: string }>;
   onRefreshProfiles?: () => Promise<{ count: number; error?: string }>;
   onAdminUpdateUser: (
     targetUserId: string,
@@ -222,7 +230,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSignOut,
   onNotify,
 }) => {
-  const copy = useMemo(() => getUiCopy(profile.language), [profile.language]);
+  const { language, setLanguage, copy } = useLanguage();
   const [activeTab, setActiveTab] = useState<ProfileTab>('deals');
 
   useEffect(() => {
@@ -287,11 +295,39 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [savedWorkNotice, setSavedWorkNotice] = useState(false);
 
   // Settings Block 3: Security state
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSaved, setPasswordSaved] = useState(false);
+
+  const passwordRulesCheck = useMemo(
+    () => validateStrongPassword(newPassword, language),
+    [newPassword, language]
+  );
+
+  const passwordCooldownHours = useMemo(() => {
+    let changedIso = profile.passwordChangedAt;
+    if (!changedIso && typeof window !== 'undefined' && profile.id) {
+      try {
+        changedIso = window.localStorage.getItem(`vesperx_pwd_changed_${profile.id}`) ?? undefined;
+      } catch {
+        // ignore storage errors
+      }
+    }
+    if (!changedIso) return 0;
+    const ts = new Date(changedIso).getTime();
+    if (!Number.isFinite(ts)) return 0;
+    const diff = Date.now() - ts;
+    const dayMs = 24 * 60 * 60 * 1000;
+    if (diff >= 0 && diff < dayMs) {
+      return Math.max(1, Math.ceil((dayMs - diff) / (60 * 60 * 1000)));
+    }
+    return 0;
+  }, [profile.id, profile.passwordChangedAt, passwordSaved]);
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
@@ -609,6 +645,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleSaveWorkPrefs = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingWorkPrefs(true);
+    setLanguage(workLanguage);
     const cleanCity = workDefaultCity.trim() || 'Россия';
     const res = await onUpdateProfile({
       city: cleanCity,
@@ -631,6 +668,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const handleSwitchLanguage = async (nextLang: 'ru' | 'en') => {
     setWorkLanguage(nextLang);
+    setLanguage(nextLang);
     const res = await onUpdateProfile({ language: nextLang });
     if (res && res.error) {
       onNotify(res.error);
@@ -646,28 +684,50 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleChangePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPasswordError(null);
-    if (newPassword.trim().length < 6) {
-      setPasswordError('Новый пароль должен содержать минимум 6 символов.');
+    if (profile.email && !currentPassword) {
+      setPasswordError(
+        language === 'en'
+          ? 'Please enter your current password.'
+          : 'Введите текущий пароль для подтверждения.'
+      );
+      return;
+    }
+    if (!passwordRulesCheck.valid) {
+      setPasswordError(passwordRulesCheck.error ?? copy.settings.passwordRulesHint);
       return;
     }
     if (newPassword !== confirmPassword) {
-      setPasswordError('Пароли не совпадают.');
+      setPasswordError(
+        language === 'en' ? 'Passwords do not match.' : 'Пароли не совпадают.'
+      );
+      return;
+    }
+    if (currentPassword && currentPassword === newPassword) {
+      setPasswordError(
+        language === 'en'
+          ? 'New password must be different from your current password.'
+          : 'Новый пароль должен отличаться от текущего.'
+      );
       return;
     }
     if (!onChangePassword) return;
     setSavingPassword(true);
-    const res = await onChangePassword(newPassword);
+    const res = await onChangePassword({
+      currentPassword,
+      newPassword,
+    });
     setSavingPassword(false);
     if (res.error) {
       setPasswordError(res.error);
       onNotify(res.error);
       return;
     }
+    setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
     setPasswordSaved(true);
-    onNotify('Пароль успешно обновлён');
-    window.setTimeout(() => setPasswordSaved(false), 2200);
+    onNotify(copy.settings.updatedPasswordBtn);
+    window.setTimeout(() => setPasswordSaved(false), 2500);
   };
 
   const handleExportCsv = () => {
@@ -737,7 +797,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.14] bg-black/60 px-3 py-1.5 text-[12px] font-medium text-neutral-200 backdrop-blur-md transition-colors hover:bg-black hover:text-white"
             >
               <Camera className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Оформление</span>
+              <span className="hidden sm:inline">
+                {language === 'en' ? 'Customize' : 'Оформление'}
+              </span>
             </button>
           </div>
         </div>
@@ -770,8 +832,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </h1>
                   {isVerifiedProfile && (
                     <span
-                      title="Верифицирован"
-                      aria-label="Верифицирован"
+                      title={language === 'en' ? 'Verified' : 'Верифицирован'}
+                      aria-label={language === 'en' ? 'Verified' : 'Верифицирован'}
                       className="inline-flex items-center text-sky-400"
                     >
                       <BadgeCheck className="h-5 w-5" />
@@ -788,6 +850,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       {customBadgeLabel}
                     </span>
                   )}
+                  {(profile.accountRole === 'admin' ||
+                    profile.accountRole === 'moderator' ||
+                    profile.accountRole === 'curator') && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                      <Shield className="h-3 w-3 text-zinc-400" />
+                      {profile.accountRole === 'admin'
+                        ? language === 'en'
+                          ? 'Admin'
+                          : 'Админ'
+                        : language === 'en'
+                          ? 'Moderator'
+                          : 'Модератор'}
+                    </span>
+                  )}
                 </div>
 
                 <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-neutral-400">
@@ -797,13 +873,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <span aria-hidden="true" className="text-neutral-600">·</span>
                   <span className="inline-flex items-center gap-1">
                     <MapPin className="h-3.5 w-3.5 text-neutral-500" />
-                    {profile.city}
+                    {getCityLabel(profile.city, language)}
                   </span>
                 </div>
 
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <span className="font-mono text-[11.5px] text-neutral-400">
-                    Ур. {rankInfo.level} · {rankInfo.rankTitle}
+                    {copy.nav.levelShort} {rankInfo.level} · {rankInfo.rankTitle}
                   </span>
                   <button
                     type="button"
@@ -811,7 +887,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 text-[11.5px] font-medium text-neutral-400 transition-colors hover:border-white/[0.2] hover:bg-white/[0.08] hover:text-white"
                   >
                     <LogOut className="h-3 w-3" />
-                    Выйти
+                    {language === 'en' ? 'Sign out' : 'Выйти'}
                   </button>
                 </div>
               </div>
@@ -820,17 +896,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {/* Right Metrics */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
               <div className="rounded-2xl border border-white/[0.08] bg-black/55 px-4.5 py-3 sm:min-w-[180px]">
-                <p className="text-[11.5px] text-neutral-400">Доход за месяц</p>
+                <p className="text-[11.5px] text-neutral-400">
+                  {language === 'en' ? 'Monthly revenue' : 'Доход за месяц'}
+                </p>
                 <p className="mt-0.5 font-mono text-[20px] font-bold tabular-nums text-white">
                   {formatRub(rankInfo.monthlyIncome)}
                 </p>
-                <p className="text-[11px] text-neutral-500">По закрытым сделкам</p>
+                <p className="text-[11px] text-neutral-500">
+                  {language === 'en' ? 'From closed deals' : 'По закрытым сделкам'}
+                </p>
               </div>
 
               <div className="rounded-2xl border border-white/[0.08] bg-black/55 px-4.5 py-3 sm:w-[270px]">
                 <div className="flex items-center justify-between text-[11.5px]">
                   <span className="font-medium text-neutral-200">
-                    Ранг {rankInfo.level} из {RANK_LADDER.length}
+                    {language === 'en'
+                      ? `Rank ${rankInfo.level} of ${RANK_LADDER.length}`
+                      : `Ранг ${rankInfo.level} из ${RANK_LADDER.length}`}
                   </span>
                   <span className="font-mono tabular-nums text-white">
                     {rankInfo.xp}{' '}
@@ -845,8 +927,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
                 <p className="mt-1.5 text-[11px] text-neutral-400">
                   {rankInfo.nextRankTitle
-                    ? `До «${rankInfo.nextRankTitle}»: +${XP_PER_VERIFIED_SITE} XP за сайт`
-                    : 'Высший ранг «Агентство»'}
+                    ? language === 'en'
+                      ? `Next «${rankInfo.nextRankTitle}»: +${XP_PER_VERIFIED_SITE} XP per site`
+                      : `До «${rankInfo.nextRankTitle}»: +${XP_PER_VERIFIED_SITE} XP за сайт`
+                    : language === 'en'
+                      ? 'Top rank «Agency»'
+                      : 'Высший ранг «Агентство»'}
                 </p>
               </div>
             </div>
@@ -863,7 +949,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition-all active:scale-[0.98] ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition-all active:scale-[0.98] ${
                 isActive
                   ? 'bg-white text-black'
                   : tab.id === 'admin'
@@ -895,10 +981,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-[17px] font-semibold text-white">
-                  Воронка сделок
+                  {language === 'en' ? 'Deal pipeline' : 'Воронка сделок'}
                 </h2>
                 <p className="text-[12.5px] text-neutral-400">
-                  Переключайтесь между списком и Канбан-доской, задавайте даты напоминаний.
+                  {language === 'en'
+                    ? 'Switch between List and Kanban views and set follow-up reminders.'
+                    : 'Переключайтесь между списком и Канбан-доской, задавайте даты напоминаний.'}
                 </p>
               </div>
 
@@ -912,7 +1000,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   className="inline-flex h-9.5 items-center gap-1.5 rounded-xl bg-white px-3.5 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>Новая сделка</span>
+                  <span>{copy.profile.newDealBtn}</span>
                 </button>
 
                 <div className="inline-flex items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.04] p-1">
@@ -926,7 +1014,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     }`}
                   >
                     <List className="h-3.5 w-3.5" />
-                    Список
+                    {copy.profile.listMode}
                   </button>
                   <button
                     type="button"
@@ -938,7 +1026,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     }`}
                   >
                     <Kanban className="h-3.5 w-3.5" />
-                    Канбан-доска
+                    {copy.profile.kanbanMode}
                   </button>
                 </div>
               </div>
@@ -1068,10 +1156,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {allDealsList.length === 0 ? (
               <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-12 text-center backdrop-blur-2xl">
                 <p className="font-display text-[16px] font-semibold text-white">
-                  Сделок пока нет
+                  {copy.profile.emptyDealsTitle}
                 </p>
                 <p className="mt-1 text-[13.5px] text-neutral-400">
-                  Добавьте компанию из «Поиска» или создайте сделку вручную.
+                  {copy.profile.emptyDealsDesc}
                 </p>
                 <button
                   type="button"
@@ -1082,7 +1170,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   className="mt-5 inline-flex h-10 items-center gap-1.5 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98]"
                 >
                   <Plus className="h-4 w-4" />
-                  Новая сделка
+                  {copy.profile.newDealBtn}
                 </button>
               </div>
             ) : dealsViewMode === 'kanban' ? (
@@ -1116,7 +1204,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             style={{ backgroundColor: stage.dot }}
                           />
                           <h3 className="font-display text-[13.5px] font-semibold text-white">
-                            {stage.label}
+                            {getDealStageLabel(stage.id, language)}
                           </h3>
                           <span className="rounded-md bg-white/[0.08] px-1.5 py-0.5 font-mono text-[11px] text-neutral-300">
                             {colDeals.length}
@@ -1219,7 +1307,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                 >
                                   {DEAL_STAGES.map((st) => (
                                     <option key={st.id} value={st.id} className="bg-[#0B0B0F]">
-                                      Этап: {st.label}
+                                      {language === 'en' ? 'Stage: ' : 'Этап: '}
+                                      {getDealStageLabel(st.id, language)}
                                     </option>
                                   ))}
                                 </select>
@@ -1324,7 +1413,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                                       : 'text-neutral-400 hover:text-white'
                                   }`}
                                 >
-                                  {st.label}
+                                  {st.label && getDealStageLabel(st.id, language)}
                                 </button>
                               );
                             })}
@@ -1375,7 +1464,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div>
             <div className="mb-4 flex items-center justify-between gap-3">
               <p className="text-[13.5px] text-neutral-400">
-                Сохранённые компании из «Поиска».
+                {language === 'en'
+                  ? 'Saved businesses from Search.'
+                  : 'Сохранённые компании из «Поиска».'}
               </p>
               <button
                 type="button"
@@ -1384,17 +1475,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 className="inline-flex h-9 items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.06] px-3.5 text-[13px] font-medium text-white transition-all hover:border-white/[0.22] hover:bg-white/[0.12] disabled:opacity-40"
               >
                 <Download className="h-4 w-4 text-neutral-300" />
-                Экспорт в CSV
+                {copy.profile.exportCsvBtn}
               </button>
             </div>
 
             {favoriteBusinesses.length === 0 ? (
               <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-12 text-center backdrop-blur-2xl">
                 <p className="font-display text-[16px] font-semibold text-white">
-                  Избранное пусто
+                  {copy.profile.emptyFavoritesTitle}
                 </p>
                 <p className="mt-1 text-[13.5px] text-neutral-400">
-                  Отмечайте перспективные компании сердечком, чтобы собрать базу для прозвона.
+                  {copy.profile.emptyFavoritesDesc}
                 </p>
               </div>
             ) : (
@@ -1824,11 +1915,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {/* Media Uploads: Cloud Avatar & Banner */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="rounded-2xl border border-[#27272a] bg-[#09090b] p-3.5">
-                    <p className="text-[12px] font-medium text-neutral-300">Аватар (Фото / GIF)</p>
+                    <p className="text-[12px] font-medium text-neutral-300">
+                      {language === 'en' ? 'Avatar (Photo / GIF)' : 'Аватар (Фото / GIF)'}
+                    </p>
                     <div className="mt-2.5 flex items-center gap-3">
                       <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.15] bg-neutral-900 font-display text-[14px] font-bold text-white">
                         {formAvatar ? (
-                          <img src={formAvatar} alt="Аватар" className="h-full w-full object-cover" />
+                          <img src={formAvatar} alt="Avatar" className="h-full w-full object-cover" />
                         ) : (
                           previewInitials
                         )}
@@ -1845,7 +1938,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           ) : (
                             <Camera className="h-3.5 w-3.5" />
                           )}
-                          {uploadingMedia === 'avatar' ? 'Загрузка...' : 'Загрузить'}
+                          {uploadingMedia === 'avatar'
+                            ? language === 'en'
+                              ? 'Uploading...'
+                              : 'Загрузка...'
+                            : copy.settings.avatarUploadBtn}
                         </button>
                         {formAvatar && (
                           <button
@@ -1857,7 +1954,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             }}
                             className="h-8 rounded-lg border border-[#27272a] px-2 text-[11.5px] text-neutral-400 hover:text-white"
                           >
-                            Сброс
+                            {language === 'en' ? 'Reset' : 'Сброс'}
                           </button>
                         )}
                       </div>
@@ -1865,11 +1962,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
 
                   <div className="rounded-2xl border border-[#27272a] bg-[#09090b] p-3.5">
-                    <p className="text-[12px] font-medium text-neutral-300">Баннер (Фото / GIF)</p>
+                    <p className="text-[12px] font-medium text-neutral-300">
+                      {language === 'en' ? 'Banner (Photo / GIF)' : 'Баннер (Фото / GIF)'}
+                    </p>
                     <div className="mt-2.5 flex items-center gap-3">
                       <div className="flex h-12 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/[0.15] bg-neutral-900 text-neutral-500">
                         {formBanner ? (
-                          <img src={formBanner} alt="Баннер" className="h-full w-full object-cover" />
+                          <img src={formBanner} alt="Banner" className="h-full w-full object-cover" />
                         ) : (
                           <ImageIcon className="h-4 w-4" />
                         )}
@@ -1886,7 +1985,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           ) : (
                             <ImageIcon className="h-3.5 w-3.5" />
                           )}
-                          {uploadingMedia === 'banner' ? 'Загрузка...' : 'Загрузить'}
+                          {uploadingMedia === 'banner'
+                            ? language === 'en'
+                              ? 'Uploading...'
+                              : 'Загрузка...'
+                            : copy.settings.bannerUploadBtn}
                         </button>
                         {formBanner && (
                           <button
@@ -1898,7 +2001,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             }}
                             className="h-8 rounded-lg border border-[#27272a] px-2 text-[11.5px] text-neutral-400 hover:text-white"
                           >
-                            Сброс
+                            {language === 'en' ? 'Reset' : 'Сброс'}
                           </button>
                         )}
                       </div>
@@ -1909,7 +2012,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {/* Fields */}
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div>
-                    <label className="text-[12px] text-neutral-400">Имя и фамилия</label>
+                    <label className="text-[12px] text-neutral-400">{copy.settings.nameLabel}</label>
                     <input
                       type="text"
                       value={formName}
@@ -1918,7 +2021,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="text-[12px] text-neutral-400">Никнейм (@username)</label>
+                    <label className="text-[12px] text-neutral-400">{copy.settings.usernameLabel}</label>
                     <div className="relative mt-1">
                       <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-neutral-500">
                         @
@@ -1936,7 +2039,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </div>
                   </div>
                   <div>
-                    <label className="text-[12px] text-neutral-400">Город</label>
+                    <label className="text-[12px] text-neutral-400">{copy.settings.cityLabel}</label>
                     <input
                       type="text"
                       value={formCity}
@@ -1945,7 +2048,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="text-[12px] text-neutral-400">Специализация</label>
+                    <label className="text-[12px] text-neutral-400">{copy.settings.roleLabel}</label>
                     <input
                       type="text"
                       value={formRole}
@@ -1957,18 +2060,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div>
-                    <label className="text-[12px] text-neutral-400">Ссылка на Telegram</label>
+                    <label className="text-[12px] text-neutral-400">{copy.settings.telegramLabel}</label>
                     <input
                       type="text"
                       value={formTelegram}
                       onChange={(e) => setFormTelegram(e.target.value)}
-                      placeholder="https://t.me/username или @username"
+                      placeholder="https://t.me/username / @username"
                       className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[12px] text-neutral-400">Ссылка на портфолио</label>
+                    <label className="text-[12px] text-neutral-400">{copy.settings.portfolioLabel}</label>
                     <input
                       type="text"
                       value={formPortfolio}
@@ -1980,12 +2083,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-[12px] text-neutral-400">О себе (отображается в карточке и визитке)</label>
+                  <label className="text-[12px] text-neutral-400">{copy.settings.bioLabel}</label>
                   <textarea
                     rows={3}
                     value={formBio}
                     onChange={(e) => setFormBio(e.target.value)}
-                    placeholder="Расскажите, какие сайты и продукты создаёте..."
+                    placeholder={
+                      language === 'en'
+                        ? 'Describe the websites and products you build...'
+                        : 'Расскажите, какие сайты и продукты создаёте...'
+                    }
                     className="mt-1 w-full resize-none rounded-xl border border-[#27272a] bg-[#09090b] p-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                   />
                 </div>
@@ -2004,15 +2111,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {savingSettings ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Сохраняем...</span>
+                      <span>{copy.settings.savingProfileBtn}</span>
                     </>
                   ) : savedNotice ? (
                     <>
                       <Check className="h-4 w-4 text-emerald-700" />
-                      <span>Сохранено в облаке</span>
+                      <span>{copy.settings.savedProfileBtn}</span>
                     </>
                   ) : (
-                    <span>Сохранить профиль и визитку</span>
+                    <span>{copy.settings.saveProfileBtn}</span>
                   )}
                 </button>
               </form>
@@ -2052,7 +2159,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     >
                       {CATALOG_CITIES.map((city) => (
                         <option key={city} value={city} className="bg-[#09090b]">
-                          {city}
+                          {getCityLabel(city, language)}
                         </option>
                       ))}
                     </select>
@@ -2069,7 +2176,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     >
                       {CATALOG_NICHES.map((niche) => (
                         <option key={niche.id} value={niche.id} className="bg-[#09090b]">
-                          {niche.label}
+                          {getNicheLabel(niche.id, language)}
                         </option>
                       ))}
                     </select>
@@ -2087,7 +2194,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
                   <div
                     role="group"
-                    aria-label="Переключатель языка интерфейса"
+                    aria-label={copy.settings.languageLabel}
                     className="inline-flex rounded-xl border border-[#27272a] bg-[#121212] p-1"
                   >
                     <button
@@ -2123,12 +2230,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {savingWorkPrefs ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Сохраняем...</span>
+                      <span>{copy.settings.savingWorkBtn}</span>
                     </>
                   ) : savedWorkNotice ? (
                     <>
                       <Check className="h-4 w-4 text-emerald-400" />
-                      <span>Параметры сохранены</span>
+                      <span>{copy.settings.savedWorkBtn}</span>
                     </>
                   ) : (
                     <span>{copy.settings.saveWorkBtn}</span>
@@ -2136,7 +2243,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </button>
               </form>
 
-              {/* BLOCK 3: Безопасность */}
+              {/* BLOCK 3: Безопасность (Google-Style Current Password + Complexity + History + 24h Cooldown) */}
               <div className="rounded-3xl border border-[#27272a] bg-[#121212]/90 p-6 backdrop-blur-2xl space-y-5">
                 <div className="flex items-start gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-neutral-300">
@@ -2152,42 +2259,122 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
                 </div>
 
+                {passwordCooldownHours > 0 && (
+                  <div className="flex items-center gap-2.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-[12.5px] text-amber-200">
+                    <Lock className="h-4 w-4 shrink-0 text-amber-300" />
+                    <span>
+                      {copy.settings.passwordCooldownNotice}{' '}
+                      <strong className="font-mono text-white">
+                        ~{passwordCooldownHours} {language === 'en' ? 'h' : 'ч.'}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+
                 <form onSubmit={handleChangePasswordSubmit} className="space-y-3.5">
+                  {profile.email && (
+                    <div>
+                      <label className="text-[12px] text-neutral-400">
+                        {copy.settings.currentPasswordLabel}
+                      </label>
+                      <div className="relative mt-1">
+                        <input
+                          type={showCurrentPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          value={currentPassword}
+                          onChange={(e) => {
+                            setCurrentPassword(e.target.value);
+                            if (passwordError) setPasswordError(null);
+                          }}
+                          placeholder={copy.settings.currentPasswordPlaceholder}
+                          className="h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] pl-3 pr-10 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowCurrentPassword((prev) => !prev)}
+                          aria-label={showCurrentPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-200"
+                        >
+                          {showCurrentPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     <div>
                       <label className="text-[12px] text-neutral-400">
                         {copy.settings.newPasswordLabel}
                       </label>
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        minLength={6}
-                        value={newPassword}
-                        onChange={(e) => {
-                          setNewPassword(e.target.value);
-                          if (passwordError) setPasswordError(null);
-                        }}
-                        placeholder="Минимум 6 символов"
-                        className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                      />
+                      <div className="relative mt-1">
+                        <input
+                          type={showNewPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          minLength={8}
+                          value={newPassword}
+                          onChange={(e) => {
+                            setNewPassword(e.target.value);
+                            if (passwordError) setPasswordError(null);
+                          }}
+                          placeholder={copy.settings.newPasswordPlaceholder}
+                          className="h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] pl-3 pr-10 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewPassword((prev) => !prev)}
+                          aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-200"
+                        >
+                          {showNewPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                     <div>
                       <label className="text-[12px] text-neutral-400">
                         {copy.settings.confirmPasswordLabel}
                       </label>
                       <input
-                        type="password"
+                        type={showNewPassword ? 'text' : 'password'}
                         autoComplete="new-password"
-                        minLength={6}
+                        minLength={8}
                         value={confirmPassword}
                         onChange={(e) => {
                           setConfirmPassword(e.target.value);
                           if (passwordError) setPasswordError(null);
                         }}
-                        placeholder="Повторите пароль"
+                        placeholder={copy.settings.confirmPasswordPlaceholder}
                         className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                       />
                     </div>
+                  </div>
+
+                  {/* Live Google-style complexity checklist */}
+                  <div className="rounded-xl border border-white/[0.06] bg-[#09090b] px-3.5 py-2.5 text-[11.5px] text-neutral-400">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1">
+                      <span className={passwordRulesCheck.hasMinLength ? 'text-emerald-400' : 'text-neutral-500'}>
+                        {passwordRulesCheck.hasMinLength ? '✓' : '•'}{' '}
+                        {language === 'en' ? '8+ characters' : 'От 8 символов'}
+                      </span>
+                      <span className={passwordRulesCheck.hasLetter ? 'text-emerald-400' : 'text-neutral-500'}>
+                        {passwordRulesCheck.hasLetter ? '✓' : '•'}{' '}
+                        {language === 'en' ? '1 letter' : '1 буква'}
+                      </span>
+                      <span className={passwordRulesCheck.hasDigit ? 'text-emerald-400' : 'text-neutral-500'}>
+                        {passwordRulesCheck.hasDigit ? '✓' : '•'}{' '}
+                        {language === 'en' ? '1 digit' : '1 цифра'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-neutral-500">
+                      {copy.settings.passwordRulesHint}
+                    </p>
                   </div>
 
                   {passwordError && (
@@ -2199,18 +2386,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <button
                       type="submit"
-                      disabled={savingPassword || !newPassword || !confirmPassword}
+                      disabled={
+                        savingPassword ||
+                        passwordCooldownHours > 0 ||
+                        !newPassword ||
+                        !confirmPassword ||
+                        (Boolean(profile.email) && !currentPassword)
+                      }
                       className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/15 bg-white/[0.08] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-white/[0.15] active:scale-[0.98] disabled:opacity-45"
                     >
                       {savingPassword ? (
                         <>
                           <Loader2 className="h-4 w-4 animate-spin" />
-                          <span>Обновляем...</span>
+                          <span>{copy.settings.updatingPasswordBtn}</span>
                         </>
                       ) : passwordSaved ? (
                         <>
                           <Check className="h-4 w-4 text-emerald-400" />
-                          <span>Пароль обновлён</span>
+                          <span>{copy.settings.updatedPasswordBtn}</span>
                         </>
                       ) : (
                         <span>{copy.settings.updatePasswordBtn}</span>
@@ -2233,7 +2426,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {/* RIGHT COLUMN: Live Profile Preview */}
             <aside className="lg:sticky lg:top-20">
               <p className="mb-2.5 text-[12px] font-medium uppercase tracking-[0.06em] text-neutral-500">
-                Как ваш профиль видят другие
+                {copy.settings.previewHeading}
               </p>
 
               <div className="vesper-glass overflow-hidden rounded-3xl !bg-[#09090D]/95">
@@ -2242,7 +2435,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {formBanner && (
                     <img
                       src={formBanner}
-                      alt="Предпросмотр баннера"
+                      alt="Banner preview"
                       className="h-full w-full object-cover"
                     />
                   )}
@@ -2261,7 +2454,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       {formAvatar ? (
                         <img
                           src={formAvatar}
-                          alt="Предпросмотр аватара"
+                          alt="Avatar preview"
                           className="h-full w-full object-cover"
                         />
                       ) : (
@@ -2269,19 +2462,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       )}
                     </div>
                     <span className="mb-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-neutral-300">
-                      Ур. {rankInfo.level} · {rankInfo.rankTitle}
+                      {copy.nav.levelShort} {rankInfo.level} · {rankInfo.rankTitle}
                     </span>
                   </div>
 
                   <div className="mt-3">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <h3 className="font-display text-[19px] font-bold text-white">
-                        {formName || 'Ваше имя'}
+                        {formName || (language === 'en' ? 'Your name' : 'Ваше имя')}
                       </h3>
                       {isVerifiedProfile && (
                         <span
-                          title="Верифицирован"
-                          aria-label="Верифицирован"
+                          title={language === 'en' ? 'Verified' : 'Верифицирован'}
+                          aria-label={language === 'en' ? 'Verified' : 'Верифицирован'}
                           className="inline-flex items-center text-sky-400"
                         >
                           <BadgeCheck className="h-4.5 w-4.5" />
@@ -2306,12 +2499,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
                   <div className="mt-4 rounded-2xl border border-white/[0.07] bg-black/50 p-3.5 text-[12.5px]">
                     <p className="font-medium text-neutral-200">
-                      {formRole || 'Веб-дизайнер и разработчик'}
+                      {formRole || (language === 'en' ? 'Web Designer & Developer' : 'Веб-дизайнер и разработчик')}
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-neutral-400">
                       <span className="inline-flex items-center gap-1">
                         <MapPin className="h-3 w-3" />
-                        {formCity || 'Россия'}
+                        {getCityLabel(formCity || 'Россия', language)}
                       </span>
                       {formTelegram.trim() && (
                         <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-sky-300">

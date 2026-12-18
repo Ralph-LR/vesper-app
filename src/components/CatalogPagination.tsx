@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface CatalogPaginationProps {
   currentPage: number;
@@ -48,10 +49,12 @@ export const CatalogPagination: React.FC<CatalogPaginationProps> = ({
   totalItems,
   pageSize = 20,
   onPageChange,
-  itemLabel = 'компаний',
+  itemLabel,
 }) => {
+  const { language, copy } = useLanguage();
   if (totalItems === 0) return null;
 
+  const resolvedLabel = itemLabel ?? copy.search.companiesWord;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
   const startItem = (safePage - 1) * pageSize + 1;
@@ -60,16 +63,19 @@ export const CatalogPagination: React.FC<CatalogPaginationProps> = ({
 
   return (
     <nav
-      aria-label="Пагинация каталога"
+      aria-label={language === 'en' ? 'Catalog pagination' : 'Пагинация каталога'}
       className="vesper-glass mt-6 flex flex-col items-center justify-between gap-3 rounded-2xl px-4 py-3.5 sm:flex-row sm:px-5"
     >
       <p className="font-mono text-[12px] tabular-nums text-neutral-400">
-        Показаны{' '}
+        {copy.search.showingRange}{' '}
         <span className="font-semibold text-white">
           {startItem}–{endItem}
         </span>{' '}
-        из <span className="font-semibold text-white">{totalItems.toLocaleString('ru-RU')}</span>{' '}
-        {itemLabel}
+        {copy.search.ofWord}{' '}
+        <span className="font-semibold text-white">
+          {totalItems.toLocaleString(language === 'en' ? 'en-US' : 'ru-RU')}
+        </span>{' '}
+        {resolvedLabel}
       </p>
 
       {totalPages > 1 && (
@@ -81,7 +87,7 @@ export const CatalogPagination: React.FC<CatalogPaginationProps> = ({
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.09] bg-white/[0.035] px-3 text-[12.5px] font-medium text-neutral-200 transition-all hover:border-white/[0.2] hover:bg-white/[0.08] hover:text-white active:scale-[0.97] disabled:pointer-events-none disabled:opacity-35 whitespace-nowrap"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Назад</span>
+            <span>{copy.search.prevPage}</span>
           </button>
 
           <div className="flex items-center gap-1">
@@ -122,7 +128,7 @@ export const CatalogPagination: React.FC<CatalogPaginationProps> = ({
             onClick={() => onPageChange(safePage + 1)}
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.09] bg-white/[0.035] px-3 text-[12.5px] font-medium text-neutral-200 transition-all hover:border-white/[0.2] hover:bg-white/[0.08] hover:text-white active:scale-[0.97] disabled:pointer-events-none disabled:opacity-35 whitespace-nowrap"
           >
-            <span>Вперёд</span>
+            <span>{copy.search.nextPage}</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>

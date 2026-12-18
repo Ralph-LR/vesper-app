@@ -8,6 +8,7 @@ import {
   Business,
   CaseStudy,
   ChatCompanyCard,
+  ChatRoom,
   CommunityScript,
   ContactQuotaSummary,
   CrowdLeadInput,
@@ -43,7 +44,11 @@ import {
 } from '../data/businesses';
 import {
   ADMIN_EMAIL,
+  buildDmRoomId,
+  checkPasswordSecurityRules,
   encodeMessagePayload,
+  extractPeerIdFromDmRoom,
+  GENERAL_ROOM_ID,
   isSchemaColumnError,
   mapArticleRow,
   mapCaseRow,
@@ -53,6 +58,7 @@ import {
   mapSupportTicketRow,
   normalizeTelegramUrl,
   normalizeUsername,
+  recordPasswordSecurityChange,
   safeHref,
   safeMediaUrl,
   supabase,
@@ -458,7 +464,18 @@ function hasRecoveryHashInUrl(): boolean {
   if (typeof window === 'undefined') return false;
   const hash = window.location.hash.toLowerCase();
   const search = window.location.search.toLowerCase();
-  return hash.includes('type=recovery') || search.includes('type=recovery');
+  const path = window.location.pathname.toLowerCase();
+  if (hash.includes('type=recovery') || search.includes('type=recovery')) {
+    return true;
+  }
+  if (path.startsWith('/reset-password')) {
+    return (
+      hash.includes('access_token=') ||
+      search.includes('code=') ||
+      search.includes('token_hash=')
+    );
+  }
+  return false;
 }
 
 export function useVesperStore() {
@@ -489,8 +506,10 @@ export function useVesperStore() {
   const [proCeremonyTargetName, setProCeremonyTargetName] = useState<string | null>(null);
 
   const hadInitialSessionRef = useRef<boolean | null>(null);
+  const suppressSplashRef = useRef<boolean>(false);
 
   const triggerAuthSplash = useCallback(() => {
+    if (suppressSplashRef.current) return;
     if (typeof window !== 'undefined') {
       if (hasRecoveryHashInUrl()) return;
       try {
@@ -503,6 +522,7 @@ export function useVesperStore() {
   }, []);
 
   const [companies, setCompanies] = useState<Business[]>([]);
+  const [companiesTotalCount, setCompaniesTotalCount] = useState<number>(0);
   const [companiesError, setCompaniesError] = useState<string | null>(null);
   const [refreshingCompanies, setRefreshingCompanies] = useState(false);
   const [rawProfiles, setRawProfiles] = useState<Record<string, unknown>[]>([]);
@@ -510,6 +530,8 @@ export function useVesperStore() {
   const [rawCases, setRawCases] = useState<Record<string, unknown>[]>([]);
   const [rawArticles, setRawArticles] = useState<Record<string, unknown>[]>([]);
   const [rawMessages, setRawMessages] = useState<Record<string, unknown>[]>([]);
+  const [rawChatRooms, setRawChatRooms] = useState<Record<string, unknown>[]>([]);
+  const [rawChatRoomMembers, setRawChatRoomMembers] = useState<Record<string, unknown>[]>([]);
   const [rawSiteReports, setRawSiteReports] = useState<Record<string, unknown>[]>([]);
   const [rawSupportTickets, setRawSupportTickets] = useState<Record<string, unknown>[]>([]);
 
@@ -540,7 +562,12 @@ export function useVesperStore() {
         setSession(activeSession);
         setAuthLoading(false);
 
-        if (hasRecoveryHashInUrl()) {
+        const isResetPathWithSession =
+          typeof window !== 'undefined' &&
+          window.location.pathname.toLowerCase().startsWith('/reset-password') &&
+          Boolean(activeSession);
+
+        if (hasRecoveryHashInUrl() || isResetPathWithSession) {
           setShowLoginSplash(false);
           setPasswordRecoveryOpen(true);
           return;
@@ -563,7 +590,12 @@ export function useVesperStore() {
       setSession(nextSession ?? null);
       setAuthLoading(false);
 
-      if (event === 'PASSWORD_RECOVERY' || (nextSession && hasRecoveryHashInUrl())) {
+      const isResetPathWithSession =
+        typeof window !== 'undefined' &&
+        window.location.pathname.toLowerCase().startsWith('/reset-password') &&
+        Boolean(nextSession);
+
+      if (event === 'PASSWORD_RECOVERY' || (nextSession && (hasRecoveryHashInUrl() || isResetPathWithSession))) {
         setShowLoginSplash(false);
         setPasswordRecoveryOpen(true);
         hadInitialSessionRef.current = Boolean(nextSession);
@@ -571,7 +603,7 @@ export function useVesperStore() {
       }
 
       if (event === 'SIGNED_IN' && nextSession) {
-        if (typeof window !== 'undefined') {
+        if (!suppressSplashRef.current && typeof window !== 'undefined') {
           const pendingOAuth = window.sessionStorage.getItem('vesperx_oauth_pending');
           if (pendingOAuth) {
             window.sessionStorage.removeItem('vesperx_oauth_pending');
@@ -778,6 +810,7 @@ export function useVesperStore() {
 
       const [
         companiesRes,
+        companiesCountRes,
         profilesRes,
         friendsRes,
         casesRes,
@@ -785,11 +818,14 @@ export function useVesperStore() {
         messagesRes,
         scriptsRes,
         groupsRes,
+        chatRoomsRes,
+        chatRoomMembersRes,
         dealsRes,
         siteReportsRes,
         supportTicketsRes,
       ] = await Promise.all([
         fetchCompaniesQuery(),
+        supabase.from('companies').select('*', { count: 'exact', head: true }),
         fetchProfilesQuery(),
         supabase
           .from('friendships')
@@ -801,9 +837,11 @@ export function useVesperStore() {
           .from('messages')
           .select('*')
           .order('created_at', { ascending: true })
-          .limit(400),
+          .limit(500),
         supabase.from('scripts').select('*').order('created_at', { ascending: false }),
         supabase.from('groups').select('*').order('created_at', { ascending: false }),
+        supabase.from('chat_rooms').select('*').order('created_at', { ascending: false }),
+        supabase.from('chat_room_members').select('*'),
         supabase.from('deals').select('*').eq('user_id', user.id),
         supabase.from('site_reports').select('*').order('created_at', { ascending: false }),
         fetchSupportTicketsQuery(),
@@ -816,8 +854,18 @@ export function useVesperStore() {
           .sort(compareBusinessesByDefaultPriority);
         setCompanies(mapped);
         setCompaniesError(null);
+        if (typeof companiesCountRes.count === 'number' && !companiesCountRes.error) {
+          setCompaniesTotalCount(companiesCountRes.count);
+        } else {
+          setCompaniesTotalCount(mapped.length);
+        }
       } else {
         setCompanies([]);
+        setCompaniesTotalCount(
+          typeof companiesCountRes.count === 'number' && !companiesCountRes.error
+            ? companiesCountRes.count
+            : 0
+        );
         setCompaniesError(
           companiesRes.error?.message || 'Не удалось загрузить данные из каталога компаний.'
         );
@@ -891,7 +939,7 @@ export function useVesperStore() {
       if (messagesRes.data && Array.isArray(messagesRes.data)) {
         setRawMessages(messagesRes.data as Record<string, unknown>[]);
       } else if (messagesRes.error && isSchemaColumnError(messagesRes.error)) {
-        const retry = await supabase.from('messages').select('*').limit(400);
+        const retry = await supabase.from('messages').select('*').limit(500);
         setRawMessages((retry.data ?? []) as Record<string, unknown>[]);
       }
 
@@ -936,6 +984,14 @@ export function useVesperStore() {
         });
       }
 
+      if (!chatRoomsRes.error && Array.isArray(chatRoomsRes.data)) {
+        setRawChatRooms(chatRoomsRes.data as Record<string, unknown>[]);
+      }
+
+      if (!chatRoomMembersRes.error && Array.isArray(chatRoomMembersRes.data)) {
+        setRawChatRoomMembers(chatRoomMembersRes.data as Record<string, unknown>[]);
+      }
+
       if (!siteReportsRes.error && Array.isArray(siteReportsRes.data)) {
         setRawSiteReports(siteReportsRes.data as Record<string, unknown>[]);
       }
@@ -951,36 +1007,43 @@ export function useVesperStore() {
   const refreshCompanies = useCallback(async (): Promise<{ count: number; error?: string }> => {
     setRefreshingCompanies(true);
     try {
-      let res = await supabase
-        .from('companies')
-        .select('*')
-        .eq('has_website', false)
-        .order('rating', { ascending: false, nullsFirst: false })
-        .order('reviews_count', { ascending: false, nullsFirst: false });
-
-      if (res.error && isSchemaColumnError(res.error)) {
-        const retryWithoutReviews = await supabase
-          .from('companies')
-          .select('*')
-          .eq('has_website', false)
-          .order('rating', { ascending: false, nullsFirst: false });
-
-        if (!retryWithoutReviews.error) {
-          res = retryWithoutReviews;
-        } else if (isSchemaColumnError(retryWithoutReviews.error)) {
-          const retryByRating = await supabase
+      const [resResult, countResult] = await Promise.all([
+        (async () => {
+          let res = await supabase
             .from('companies')
             .select('*')
-            .order('rating', { ascending: false, nullsFirst: false });
-          res =
-            !retryByRating.error || !isSchemaColumnError(retryByRating.error)
-              ? retryByRating
-              : await supabase.from('companies').select('*');
-        } else {
-          res = retryWithoutReviews;
-        }
-      }
+            .eq('has_website', false)
+            .order('rating', { ascending: false, nullsFirst: false })
+            .order('reviews_count', { ascending: false, nullsFirst: false });
 
+          if (res.error && isSchemaColumnError(res.error)) {
+            const retryWithoutReviews = await supabase
+              .from('companies')
+              .select('*')
+              .eq('has_website', false)
+              .order('rating', { ascending: false, nullsFirst: false });
+
+            if (!retryWithoutReviews.error) {
+              res = retryWithoutReviews;
+            } else if (isSchemaColumnError(retryWithoutReviews.error)) {
+              const retryByRating = await supabase
+                .from('companies')
+                .select('*')
+                .order('rating', { ascending: false, nullsFirst: false });
+              res =
+                !retryByRating.error || !isSchemaColumnError(retryByRating.error)
+                  ? retryByRating
+                  : await supabase.from('companies').select('*');
+            } else {
+              res = retryWithoutReviews;
+            }
+          }
+          return res;
+        })(),
+        supabase.from('companies').select('*', { count: 'exact', head: true }),
+      ]);
+
+      const res = resResult;
       if (res.error) {
         setCompaniesError(res.error.message);
         return { count: 0, error: res.error.message };
@@ -991,6 +1054,11 @@ export function useVesperStore() {
         .filter(isCompanyWithoutWebsite)
         .sort(compareBusinessesByDefaultPriority);
       setCompanies(mapped);
+      if (typeof countResult.count === 'number' && !countResult.error) {
+        setCompaniesTotalCount(countResult.count);
+      } else {
+        setCompaniesTotalCount(mapped.length);
+      }
       setCompaniesError(null);
       return { count: mapped.length };
     } catch (err) {
@@ -1094,6 +1162,7 @@ export function useVesperStore() {
         (payload) => {
           const nextRow = payload.new as Record<string, unknown> | undefined;
           if (!nextRow || !nextRow.id) return;
+          setCompaniesTotalCount((prev) => prev + 1);
           const mapped = mapCompanyRow(nextRow);
           if (!isCompanyWithoutWebsite(mapped)) return;
           setCompanies((prev) =>
@@ -1129,7 +1198,54 @@ export function useVesperStore() {
           const oldRow = payload.old as Record<string, unknown> | undefined;
           if (!oldRow || !oldRow.id) return;
           const deletedId = String(oldRow.id);
+          setCompaniesTotalCount((prev) => Math.max(0, prev - 1));
           setCompanies((prev) => prev.filter((c) => c.id !== deletedId));
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'chat_rooms' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            const row = payload.new as Record<string, unknown> | undefined;
+            if (!row || !row.id) return;
+            setRawChatRooms((prev) =>
+              prev.some((r) => String(r.id) === String(row.id)) ? prev : [row, ...prev]
+            );
+          } else if (payload.eventType === 'UPDATE') {
+            const row = payload.new as Record<string, unknown> | undefined;
+            if (!row || !row.id) return;
+            setRawChatRooms((prev) =>
+              prev.map((r) => (String(r.id) === String(row.id) ? row : r))
+            );
+          } else if (payload.eventType === 'DELETE') {
+            const row = payload.old as Record<string, unknown> | undefined;
+            if (!row || !row.id) return;
+            setRawChatRooms((prev) => prev.filter((r) => String(r.id) !== String(row.id)));
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'chat_room_members' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            const row = payload.new as Record<string, unknown> | undefined;
+            if (!row) return;
+            setRawChatRoomMembers((prev) => [row, ...prev]);
+          } else if (payload.eventType === 'DELETE') {
+            const row = payload.old as Record<string, unknown> | undefined;
+            if (!row) return;
+            setRawChatRoomMembers((prev) =>
+              prev.filter(
+                (r) =>
+                  !(
+                    String(r.room_id) === String(row.room_id) &&
+                    String(r.user_id) === String(row.user_id)
+                  )
+              )
+            );
+          }
         }
       )
       .on(
@@ -1248,6 +1364,7 @@ export function useVesperStore() {
     if (!cloud) return fallback;
     const isAdminFlag = Boolean(
       cloud.isAdmin === true ||
+        cloud.accountRole === 'admin' ||
         (session.user.email ?? '').trim().toLowerCase() === ADMIN_EMAIL
     );
     return {
@@ -1272,6 +1389,7 @@ export function useVesperStore() {
       monthlyGoal: cloud.monthlyGoal ?? fallback.monthlyGoal ?? 300000,
       defaultNiche: cloud.defaultNiche ?? fallback.defaultNiche ?? 'all',
       language: cloud.language ?? fallback.language ?? 'ru',
+      passwordChangedAt: cloud.passwordChangedAt,
     };
   }, [session, profileMap]);
 
@@ -1311,6 +1429,125 @@ export function useVesperStore() {
     });
     return grouped;
   }, [rawMessages, profileMap, currentUserId]);
+
+  const chatRooms = useMemo<ChatRoom[]>(() => {
+    const membersByRoom = new Map<string, Set<string>>();
+    rawChatRoomMembers.forEach((row) => {
+      const rId = String(row.room_id ?? '').trim();
+      const uId = String(row.user_id ?? '').trim();
+      if (!rId || !uId) return;
+      if (!membersByRoom.has(rId)) membersByRoom.set(rId, new Set<string>());
+      membersByRoom.get(rId)!.add(uId);
+    });
+
+    const roomMap = new Map<string, ChatRoom>();
+
+    // Always include General community room pinned first
+    roomMap.set(GENERAL_ROOM_ID, {
+      id: GENERAL_ROOM_ID,
+      type: 'general',
+      name: 'Общий чат комьюнити',
+      memberIds: platformUsers.map((u) => u.id),
+      createdAt: new Date(0).toISOString(),
+    });
+
+    // Include rooms from public.chat_rooms
+    rawChatRooms.forEach((row) => {
+      const rawId = String(row.id ?? '').trim();
+      if (!rawId) return;
+      const roomType = String(row.type ?? '').toLowerCase() === 'dm' ? 'dm' : 'group';
+      const dmKey = typeof row.dm_key === 'string' && row.dm_key.trim() ? row.dm_key.trim() : undefined;
+      const roomId = roomType === 'dm' && dmKey ? dmKey : String(row.room_id ?? rawId);
+      const memberSet = membersByRoom.get(rawId) ?? membersByRoom.get(roomId) ?? new Set<string>();
+      const memberIds = Array.from(memberSet);
+
+      if (roomType === 'dm') {
+        const peerId =
+          memberIds.find((id) => id !== currentUserId) ??
+          extractPeerIdFromDmRoom(roomId, currentUserId);
+        if (!peerId && currentUserId && !memberSet.has(currentUserId)) return;
+        const peerUser = peerId ? profileMap.get(peerId) : undefined;
+        roomMap.set(roomId, {
+          id: roomId,
+          type: 'dm',
+          name: peerUser?.name ?? String(row.name ?? 'Личный чат'),
+          peerUser,
+          memberIds: memberIds.length > 0 ? memberIds : [currentUserId, peerId].filter((x): x is string => Boolean(x)),
+          avatarUrl: peerUser?.avatarUrl,
+          createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
+        });
+      } else {
+        if (currentUserId && memberIds.length > 0 && !memberIds.includes(currentUserId)) return;
+        roomMap.set(roomId, {
+          id: roomId,
+          type: 'group',
+          name: String(row.name ?? 'Групповой чат'),
+          avatarUrl: safeMediaUrl(row.avatar_url ? String(row.avatar_url) : undefined),
+          memberIds,
+          createdBy: row.created_by ? String(row.created_by) : undefined,
+          createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
+        });
+      }
+    });
+
+    // Include legacy groups table + local cached groups
+    groups.forEach((g) => {
+      if (currentUserId && g.memberIds.length > 0 && !g.memberIds.includes(currentUserId)) return;
+      if (!roomMap.has(g.roomId)) {
+        roomMap.set(g.roomId, {
+          id: g.roomId,
+          type: 'group',
+          name: g.name,
+          avatarUrl: g.avatarUrl,
+          memberIds: g.memberIds,
+          createdBy: g.creatorId,
+          createdAt: g.createdAt,
+        });
+      }
+    });
+
+    // Ensure DM rooms discovered from messages are surfaced automatically
+    if (currentUserId) {
+      Object.keys(roomMessages).forEach((roomId) => {
+        if (!roomId.startsWith('dm_')) return;
+        const peerId = extractPeerIdFromDmRoom(roomId, currentUserId);
+        if (!peerId) return;
+        if (!roomMap.has(roomId)) {
+          const peerUser = profileMap.get(peerId);
+          roomMap.set(roomId, {
+            id: roomId,
+            type: 'dm',
+            name: peerUser?.name ?? `@${peerUser?.username ?? peerId.slice(0, 6)}`,
+            peerUser,
+            memberIds: [currentUserId, peerId],
+            avatarUrl: peerUser?.avatarUrl,
+            createdAt: roomMessages[roomId]?.[0]?.createdAt ?? new Date().toISOString(),
+          });
+        }
+      });
+    }
+
+    // Attach last message metadata and sort (General first, then newest activity)
+    const enriched = Array.from(roomMap.values()).map((room) => {
+      const msgs = roomMessages[room.id] ?? [];
+      const lastMsg = msgs[msgs.length - 1];
+      return {
+        ...room,
+        lastMessageText: lastMsg
+          ? lastMsg.content || (lastMsg.attachments?.length ? 'Вложение' : '')
+          : undefined,
+        lastMessageAt: lastMsg?.createdAt ?? room.createdAt,
+      };
+    });
+
+    return enriched.sort((a, b) => {
+      if (a.type === 'general') return -1;
+      if (b.type === 'general') return 1;
+      const aTs = new Date(a.lastMessageAt ?? a.createdAt).getTime();
+      const bTs = new Date(b.lastMessageAt ?? b.createdAt).getTime();
+      return bTs - aTs;
+    });
+  }, [rawChatRooms, rawChatRoomMembers, groups, roomMessages, profileMap, platformUsers, currentUserId]);
 
   const friendUsernames = useMemo(
     () =>
@@ -1663,15 +1900,26 @@ export function useVesperStore() {
     setSession(null);
     setShowLoginSplash(false);
     setCompanies([]);
+    setCompaniesTotalCount(0);
     setRawProfiles([]);
     setFriendIds([]);
     setRawCases([]);
     setRawArticles([]);
     setRawMessages([]);
+    setRawChatRooms([]);
+    setRawChatRoomMembers([]);
   }, []);
 
   const dismissLoginSplash = useCallback(() => setShowLoginSplash(false), []);
-  const completePasswordRecovery = useCallback(() => setPasswordRecoveryOpen(false), []);
+  const completePasswordRecovery = useCallback(() => {
+    setPasswordRecoveryOpen(false);
+    if (typeof window !== 'undefined') {
+      const path = window.location.pathname.toLowerCase();
+      if (path.startsWith('/reset-password') || window.location.hash.includes('recovery')) {
+        window.history.replaceState(null, '', '/');
+      }
+    }
+  }, []);
   const dismissProCeremony = useCallback(() => setProCeremonyTargetName(null), []);
 
   // 5. Cloud & Community mutations
@@ -1777,7 +2025,35 @@ export function useVesperStore() {
         createdAt: new Date().toISOString(),
       };
 
-      // Try syncing to public.groups if table exists
+      // Sync to public.chat_rooms + public.chat_room_members if configured
+      try {
+        const { data: insertedRoom } = await supabase
+          .from('chat_rooms')
+          .insert({
+            type: 'group',
+            name: cleanName,
+            room_id: roomId,
+            avatar_url: avatarUrl ?? null,
+            created_by: currentUserId,
+          })
+          .select('*')
+          .maybeSingle();
+
+        const targetDbRoomId = String((insertedRoom as Record<string, unknown> | null)?.id ?? roomId);
+        if (insertedRoom) {
+          setRawChatRooms((prev) => [insertedRoom as Record<string, unknown>, ...prev]);
+        }
+        await supabase.from('chat_room_members').insert(
+          uniqueMembers.map((uid) => ({
+            room_id: targetDbRoomId,
+            user_id: uid,
+          }))
+        );
+      } catch {
+        // Resilient fallback handled via groups table + local cache
+      }
+
+      // Sync to public.groups as fallback/companion table
       try {
         await supabase.from('groups').insert({
           room_id: roomId,
@@ -1794,6 +2070,83 @@ export function useVesperStore() {
       return { group: newGroup };
     },
     [currentUserId]
+  );
+
+  const openOrCreateDmRoom = useCallback(
+    async (targetUser: PlatformUser): Promise<{ roomId: string; error?: string }> => {
+      if (!currentUserId) return { roomId: GENERAL_ROOM_ID, error: 'Нужна авторизация' };
+      const dmRoomId = buildDmRoomId(currentUserId, targetUser.id);
+      const existsInRooms = chatRooms.some((r) => r.id === dmRoomId);
+
+      if (!existsInRooms) {
+        const nowIso = new Date().toISOString();
+        const optimisticRoom: Record<string, unknown> = {
+          id: dmRoomId,
+          room_id: dmRoomId,
+          type: 'dm',
+          dm_key: dmRoomId,
+          name: targetUser.name,
+          created_by: currentUserId,
+          created_at: nowIso,
+        };
+        setRawChatRooms((prev) =>
+          prev.some((r) => String(r.dm_key ?? r.id) === dmRoomId) ? prev : [optimisticRoom, ...prev]
+        );
+        setRawChatRoomMembers((prev) => [
+          { room_id: dmRoomId, user_id: currentUserId },
+          { room_id: dmRoomId, user_id: targetUser.id },
+          ...prev,
+        ]);
+
+        try {
+          const { data: existingDm } = await supabase
+            .from('chat_rooms')
+            .select('*')
+            .eq('dm_key', dmRoomId)
+            .maybeSingle();
+
+          if (!existingDm) {
+            const { data: created } = await supabase
+              .from('chat_rooms')
+              .insert({
+                type: 'dm',
+                dm_key: dmRoomId,
+                room_id: dmRoomId,
+                name: targetUser.name,
+                created_by: currentUserId,
+              })
+              .select('*')
+              .maybeSingle();
+
+            const dbId = String((created as Record<string, unknown> | null)?.id ?? dmRoomId);
+            await supabase.from('chat_room_members').insert([
+              { room_id: dbId, user_id: currentUserId },
+              { room_id: dbId, user_id: targetUser.id },
+            ]);
+          }
+        } catch {
+          // Works cleanly via deterministic dm_* room_id in messages even if chat_rooms table differs
+        }
+      }
+
+      return { roomId: dmRoomId };
+    },
+    [currentUserId, chatRooms]
+  );
+
+  const createGroupRoom = useCallback(
+    async (params: {
+      name: string;
+      memberIds: string[];
+    }): Promise<{ roomId?: string; error?: string }> => {
+      const res = await createGroupChat({
+        name: params.name,
+        memberIds: params.memberIds,
+      });
+      if (res.error) return { error: res.error };
+      return { roomId: res.group?.roomId };
+    },
+    [createGroupChat]
   );
 
   const leaveGroupChat = useCallback(
@@ -2335,18 +2688,90 @@ export function useVesperStore() {
   );
 
   const changePassword = useCallback(
-    async (newPassword: string): Promise<{ error?: string }> => {
-      const clean = newPassword.trim();
-      if (clean.length < 6) {
-        return { error: 'Пароль должен содержать минимум 6 символов.' };
+    async (params: {
+      currentPassword: string;
+      newPassword: string;
+    }): Promise<{ error?: string }> => {
+      const lang = profile.language === 'en' ? 'en' : 'ru';
+      const currentPwd = params.currentPassword;
+      const newPwd = params.newPassword;
+
+      if (!currentUserId || !session?.user) {
+        return { error: lang === 'en' ? 'Authentication required.' : 'Требуется авторизация.' };
       }
-      const { error } = await supabase.auth.updateUser({ password: clean });
-      if (error) {
-        return { error: error.message };
+
+      if (session.user.email && !currentPwd) {
+        return {
+          error:
+            lang === 'en'
+              ? 'Please enter your current password.'
+              : 'Введите текущий пароль для подтверждения.',
+        };
       }
+
+      if (currentPwd && currentPwd === newPwd) {
+        return {
+          error:
+            lang === 'en'
+              ? 'New password must be different from your current password.'
+              : 'Новый пароль должен отличаться от текущего.',
+        };
+      }
+
+      // 1. Validate password complexity, 24h cooldown, and last 5 SHA-256 hashes
+      const secCheck = await checkPasswordSecurityRules({
+        userId: currentUserId,
+        newPassword: newPwd,
+        enforceCooldown: true,
+        fallbackChangedAt: profile.passwordChangedAt,
+        lang,
+      });
+      if (secCheck.error || !secCheck.newHash) {
+        return { error: secCheck.error };
+      }
+
+      // 2. Verify current password via signInWithPassword while suppressing auth splash
+      if (session.user.email && currentPwd) {
+        suppressSplashRef.current = true;
+        try {
+          const { error: verifyErr } = await supabase.auth.signInWithPassword({
+            email: session.user.email,
+            password: currentPwd,
+          });
+          if (verifyErr) {
+            return {
+              error:
+                lang === 'en'
+                  ? 'Current password is incorrect.'
+                  : 'Неверный текущий пароль.',
+            };
+          }
+        } finally {
+          suppressSplashRef.current = false;
+        }
+      }
+
+      // 3. Apply new password via Supabase Auth
+      const { error: updateErr } = await supabase.auth.updateUser({ password: newPwd });
+      if (updateErr) {
+        return { error: updateErr.message };
+      }
+
+      // 4. Record SHA-256 hash into password_history and update profiles.password_changed_at
+      const { changedAt } = await recordPasswordSecurityChange({
+        userId: currentUserId,
+        passwordHash: secCheck.newHash,
+      });
+
+      setRawProfiles((prev) =>
+        prev.map((p) =>
+          String(p.id) === currentUserId ? { ...p, password_changed_at: changedAt } : p
+        )
+      );
+
       return {};
     },
-    []
+    [currentUserId, session?.user, profile.language, profile.passwordChangedAt]
   );
 
   // Admin actions strictly gated to ADMIN_EMAIL or profiles.is_admin === true
@@ -2388,8 +2813,28 @@ export function useVesperStore() {
           ? patch.customBadge.trim()
           : (target.customBadge ?? '');
 
-      setRawProfiles((prev) =>
-        prev.map((row) =>
+      setRawProfiles((prev) => {
+        const exists = prev.some((row) => String(row.id) === targetUserId);
+        if (!exists) {
+          return [
+            {
+              id: targetUserId,
+              username: target.username,
+              name: target.name,
+              city: target.city,
+              role: target.role,
+              level: target.level,
+              account_role: nextRole,
+              is_admin: nextRole === 'admin',
+              is_verified: nextIsVerified,
+              is_pro: nextIsPro,
+              custom_badge: nextCustomBadge || null,
+              badges: nextBadges,
+            },
+            ...prev,
+          ];
+        }
+        return prev.map((row) =>
           String(row.id) === targetUserId
             ? {
                 ...row,
@@ -2401,8 +2846,8 @@ export function useVesperStore() {
                 badges: nextBadges,
               }
             : row
-        )
-      );
+        );
+      });
 
       if (!wasPro && nextIsPro) {
         setProCeremonyTargetName(target.username.replace(/^@+/, ''));
@@ -2429,6 +2874,12 @@ export function useVesperStore() {
           account_role: nextRole,
           is_verified: nextIsVerified,
           is_pro: nextIsPro,
+          custom_badge: nextCustomBadge || null,
+        },
+        {
+          account_role: nextRole,
+          is_verified: nextIsVerified,
+          is_pro: nextIsPro,
           badges: nextBadges,
         },
         {
@@ -2448,19 +2899,36 @@ export function useVesperStore() {
       ];
 
       for (const payload of payloads) {
-        const { error } = await supabase
+        const { data: updatedRow, error } = await supabase
           .from('profiles')
           .update(payload)
-          .eq('id', targetUserId);
-        if (!error) return {};
+          .eq('id', targetUserId)
+          .select('*')
+          .maybeSingle();
+
+        if (!error) {
+          if (updatedRow) {
+            const freshRow = updatedRow as Record<string, unknown>;
+            setRawProfiles((prev) =>
+              prev.some((row) => String(row.id) === targetUserId)
+                ? prev.map((row) => (String(row.id) === targetUserId ? freshRow : row))
+                : [freshRow, ...prev]
+            );
+          }
+          // Re-read authoritative profiles from Supabase so admin list & profile header stay synced
+          await refreshProfiles();
+          return {};
+        }
         if (!isSchemaColumnError(error)) {
+          await refreshProfiles();
           return { error: error.message };
         }
       }
 
+      await refreshProfiles();
       return {};
     },
-    [isAdmin]
+    [isAdmin, refreshProfiles]
   );
 
   const adminCreateCompany = useCallback(
@@ -4042,6 +4510,7 @@ export function useVesperStore() {
     profile,
     isAdmin,
     companies,
+    companiesTotalCount,
     companiesError,
     refreshingCompanies,
     platformUsers,
@@ -4051,6 +4520,7 @@ export function useVesperStore() {
     allArticles,
     communityScripts,
     groups,
+    chatRooms,
     roomMessages,
     pinnedRoomIds: workspace.pinnedRoomIds,
     favorites: workspace.favorites,
@@ -4074,6 +4544,8 @@ export function useVesperStore() {
     submitSupportTicket,
     toggleFriend,
     createGroupChat,
+    createGroupRoom,
+    openOrCreateDmRoom,
     leaveGroupChat,
     deleteGroupChat,
     publishCommunityScript,
