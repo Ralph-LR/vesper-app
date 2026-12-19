@@ -148,6 +148,7 @@ export interface PlatformUser {
   isVerified?: boolean;
   customBadge?: string;
   telegramUrl?: string;
+  whatsapp?: string;
   portfolioUrl?: string;
   defaultNiche?: string;
   language?: 'ru' | 'en';
@@ -215,18 +216,20 @@ export interface GroupChat {
   id: string;
   roomId: string;
   name: string;
+  description?: string;
   avatarUrl?: string;
   memberIds: string[];
   creatorId: string;
   createdAt: string;
 }
 
-export type ChatRoomType = 'general' | 'dm' | 'group';
+export type ChatRoomType = 'general' | 'dm' | 'group' | 'support';
 
 export interface ChatRoom {
   id: string;
   type: ChatRoomType;
   name: string;
+  description?: string;
   dmKey?: string;
   avatarUrl?: string;
   creatorId?: string;
@@ -349,6 +352,7 @@ export interface UserProfile {
   isVerified?: boolean;
   customBadge?: string;
   telegramUrl?: string;
+  whatsapp?: string;
   joinedLabel: string;
   senderRole: string;
   portfolioUrl: string;

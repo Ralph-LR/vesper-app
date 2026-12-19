@@ -473,7 +473,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Slide-Out Notification & Releases Center Drawer */}
       <AnimatePresence>
         {drawerOpen && (
-          <div className="fixed inset-0 z-[90] flex justify-end">
+          <div className="fixed inset-0 z-[100] flex justify-end">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -724,7 +724,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={copy.topbar.ticketTitle}
-            className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
             onClick={() => setTicketModalOpen(false)}
           >
             <motion.div

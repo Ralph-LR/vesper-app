@@ -62,6 +62,7 @@ import {
   safeHref,
   safeMediaUrl,
   supabase,
+  SUPPORT_ROOM_ID,
   uploadMediaOrFallback,
   uploadProfileMediaToAvatars,
   validateReportWebsiteDomain,
@@ -255,11 +256,21 @@ function buildFallbackProfileFromAuth(user: User): UserProfile {
     senderRole: String(meta.specialization ?? meta.role ?? 'Веб-дизайнер и разработчик'),
     portfolioUrl: String(meta.portfolio_url ?? ''),
     telegramUrl: normalizeTelegramUrl(meta.telegram_url ?? meta.telegram) ?? '',
+    whatsapp: String(meta.whatsapp ?? meta.whatsapp_url ?? ''),
     bio: String(meta.bio ?? ''),
     monthlyGoal: resolvedGoal,
     defaultNiche,
     language,
   };
+}
+
+function extractMissingColumnName(message?: string | null): string | null {
+  if (!message) return null;
+  const pgrstMatch = message.match(/Could not find the ['"]([a-z0-9_]+)['"] column/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1].toLowerCase();
+  const pgMatch = message.match(/column\s+["']?(?:[a-z0-9_]+\.)?([a-z0-9_]+)["']?\s+(?:of relation|does not exist)/i);
+  if (pgMatch?.[1]) return pgMatch[1].toLowerCase();
+  return null;
 }
 
 async function upsertProfileResilient(params: {
@@ -277,6 +288,7 @@ async function upsertProfileResilient(params: {
   isPro?: boolean;
   portfolioUrl?: string;
   telegramUrl?: string;
+  whatsapp?: string;
   bio?: string;
   monthlyGoal?: number;
   defaultNiche?: string;
@@ -290,155 +302,93 @@ async function upsertProfileResilient(params: {
       ? Math.round(params.monthlyGoal)
       : undefined;
 
-  const attempts: Record<string, unknown>[] = [
-    {
-      id: params.id,
-      username: params.username,
-      name: params.name,
-      full_name: params.name,
-      city: params.city,
-      specialization: params.specialization,
-      role: params.specialization,
-      avatar_url: params.avatarUrl || null,
-      banner_url: params.bannerUrl || null,
-      badges: params.badges ?? [],
-      is_verified: Boolean(params.isVerified),
-      custom_badge: params.customBadge || null,
-      account_role: params.accountRole ?? 'member',
-      is_pro: Boolean(params.isPro),
-      portfolio_url: params.portfolioUrl || null,
-      telegram_url: params.telegramUrl || null,
-      bio: params.bio || null,
-      ...(safeGoal !== undefined ? { monthly_goal: safeGoal } : {}),
-      ...(params.defaultNiche !== undefined ? { default_niche: params.defaultNiche || null } : {}),
-      ...(params.language !== undefined ? { language: params.language } : {}),
-      level: params.level ?? 1,
-    },
-    {
-      id: params.id,
-      username: params.username,
-      name: params.name,
-      full_name: params.name,
-      city: params.city,
-      specialization: params.specialization,
-      role: params.specialization,
-      avatar_url: params.avatarUrl || null,
-      banner_url: params.bannerUrl || null,
-      badges: params.badges ?? [],
-      is_verified: Boolean(params.isVerified),
-      custom_badge: params.customBadge || null,
-      account_role: params.accountRole ?? 'member',
-      is_pro: Boolean(params.isPro),
-      portfolio_url: params.portfolioUrl || null,
-      telegram_url: params.telegramUrl || null,
-      bio: params.bio || null,
-      level: params.level ?? 1,
-    },
-    {
-      id: params.id,
-      username: params.username,
-      name: params.name,
-      city: params.city,
-      specialization: params.specialization,
-      avatar_url: params.avatarUrl || null,
-      banner_url: params.bannerUrl || null,
-      badges: params.badges ?? [],
-      is_verified: Boolean(params.isVerified),
-      custom_badge: params.customBadge || null,
-      account_role: params.accountRole ?? 'member',
-      is_pro: Boolean(params.isPro),
-      portfolio_url: params.portfolioUrl || null,
-      telegram_url: params.telegramUrl || null,
-      bio: params.bio || null,
-      level: params.level ?? 1,
-    },
-    {
-      id: params.id,
-      username: params.username,
-      name: params.name,
-      city: params.city,
-      specialization: params.specialization,
-      avatar_url: params.avatarUrl || null,
-      banner_url: params.bannerUrl || null,
-      badges: params.badges ?? [],
-      account_role: params.accountRole ?? 'member',
-      is_pro: Boolean(params.isPro),
-      portfolio_url: params.portfolioUrl || null,
-      telegram_url: params.telegramUrl || null,
-      bio: params.bio || null,
-      level: params.level ?? 1,
-    },
-    {
-      id: params.id,
-      username: params.username,
-      name: params.name,
-      city: params.city,
-      specialization: params.specialization,
-      avatar_url: params.avatarUrl || null,
-      portfolio_url: params.portfolioUrl || null,
-      telegram_url: params.telegramUrl || null,
-      bio: params.bio || null,
-      level: params.level ?? 1,
-    },
-    {
-      id: params.id,
-      username: params.username,
-      name: params.name,
-      city: params.city,
-      specialization: params.specialization,
-      avatar_url: params.avatarUrl || null,
-      portfolio_url: params.portfolioUrl || null,
-      bio: params.bio || null,
-      level: params.level ?? 1,
-    },
-    {
-      id: params.id,
-      username: params.username,
-      full_name: params.name,
-      city: params.city,
-      role: params.specialization,
-      avatar_url: params.avatarUrl || null,
-      portfolio_url: params.portfolioUrl || null,
-      bio: params.bio || null,
-      level: params.level ?? 1,
-    },
-    {
-      id: params.id,
-      username: params.username,
-      name: params.name,
-      city: params.city,
-      role: params.specialization,
-      avatar_url: params.avatarUrl || null,
-      level: params.level ?? 1,
-    },
-    {
-      id: params.id,
-      username: params.username,
-      full_name: params.name,
-      city: params.city,
-      specialization: params.specialization,
-    },
-    {
-      id: params.id,
-      username: params.username,
-      name: params.name,
-    },
-  ];
+  const basePayload: Record<string, unknown> = {
+    username: params.username,
+    name: params.name,
+    full_name: params.name,
+    city: params.city,
+    specialization: params.specialization,
+    role: params.specialization,
+    avatar_url: params.avatarUrl ? params.avatarUrl : null,
+    banner_url: params.bannerUrl ? params.bannerUrl : null,
+    badges: params.badges ?? [],
+    is_verified: Boolean(params.isVerified),
+    custom_badge: params.customBadge || null,
+    account_role: params.accountRole ?? 'member',
+    is_pro: Boolean(params.isPro),
+    portfolio_url: params.portfolioUrl || null,
+    telegram_url: params.telegramUrl || null,
+    telegram: params.telegramUrl || null,
+    whatsapp: params.whatsapp || null,
+    bio: params.bio || null,
+    ...(safeGoal !== undefined ? { monthly_goal: safeGoal } : {}),
+    ...(params.defaultNiche !== undefined ? { default_niche: params.defaultNiche || null } : {}),
+    ...(params.language !== undefined ? { language: params.language } : {}),
+    level: params.level ?? 1,
+  };
 
+  const working: Record<string, unknown> = { ...basePayload };
+  const maxRetries = Object.keys(working).length + 2;
+
+  // Step 1: Try UPDATE directly so existing rows never trigger unique constraint edge cases
+  for (let i = 0; i < maxRetries; i++) {
+    if (Object.keys(working).length === 0) break;
+    const { data, error } = await supabase
+      .from('profiles')
+      .update(working)
+      .eq('id', params.id)
+      .select('id');
+
+    if (!error) {
+      if (Array.isArray(data) && data.length > 0) {
+        return {};
+      }
+      // Row didn't exist yet -> fall through to upsert with the validated working columns
+      break;
+    }
+
+    if (error.code === '23505') {
+      return { error: `Никнейм @${params.username} уже занят другим пользователем.` };
+    }
+
+    if (isSchemaColumnError(error)) {
+      const missingCol = extractMissingColumnName(error.message);
+      if (missingCol && missingCol in working) {
+        delete working[missingCol];
+        continue;
+      }
+      // Unrecognized schema error -> fall through to upsert fallback
+      break;
+    }
+
+    return { error: error.message };
+  }
+
+  // Step 2: UPSERT fallback if profile row does not yet exist
+  const upsertWorking: Record<string, unknown> = { id: params.id, ...working };
   let lastMessage = 'Не удалось сохранить профиль в базе данных.';
-  for (const payload of attempts) {
+  for (let i = 0; i < maxRetries; i++) {
     const { error } = await supabase
       .from('profiles')
-      .upsert(payload, { onConflict: 'id' });
+      .upsert(upsertWorking, { onConflict: 'id' });
+
     if (!error) return {};
     lastMessage = error.message;
-    if (!isSchemaColumnError(error)) {
-      if (error.code === '23505') {
-        return { error: `Никнейм @${params.username} уже занят другим пользователем.` };
-      }
-      return { error: error.message };
+
+    if (error.code === '23505') {
+      return { error: `Никнейм @${params.username} уже занят другим пользователем.` };
     }
+
+    if (isSchemaColumnError(error)) {
+      const missingCol = extractMissingColumnName(error.message);
+      if (missingCol && missingCol !== 'id' && missingCol in upsertWorking) {
+        delete upsertWorking[missingCol];
+        continue;
+      }
+    }
+    return { error: error.message };
   }
+
   return { error: lastMessage };
 }
 
@@ -1317,6 +1267,7 @@ export function useVesperStore() {
         isPro: Boolean(fb.isPro),
         portfolioUrl: fb.portfolioUrl || undefined,
         telegramUrl: normalizeTelegramUrl(fb.telegramUrl),
+        whatsapp: fb.whatsapp || undefined,
         monthlyGoal: fb.monthlyGoal ?? 300000,
         defaultNiche: fb.defaultNiche,
         language: fb.language,
@@ -1385,6 +1336,7 @@ export function useVesperStore() {
       senderRole: cloud.role || fallback.senderRole,
       portfolioUrl: cloud.portfolioUrl ?? fallback.portfolioUrl ?? '',
       telegramUrl: cloud.telegramUrl ?? fallback.telegramUrl ?? '',
+      whatsapp: cloud.whatsapp ?? fallback.whatsapp ?? '',
       bio: cloud.bio ?? fallback.bio ?? '',
       monthlyGoal: cloud.monthlyGoal ?? fallback.monthlyGoal ?? 300000,
       defaultNiche: cloud.defaultNiche ?? fallback.defaultNiche ?? 'all',
@@ -1442,13 +1394,22 @@ export function useVesperStore() {
 
     const roomMap = new Map<string, ChatRoom>();
 
-    // Always include General community room pinned first
+    // Always include General community room & Support room pinned at top
     roomMap.set(GENERAL_ROOM_ID, {
       id: GENERAL_ROOM_ID,
       type: 'general',
       name: 'Общий чат комьюнити',
       memberIds: platformUsers.map((u) => u.id),
       createdAt: new Date(0).toISOString(),
+    });
+
+    roomMap.set(SUPPORT_ROOM_ID, {
+      id: SUPPORT_ROOM_ID,
+      type: 'support',
+      name: 'Поддержка',
+      description: 'Прямой канал связи с командой VesperX',
+      memberIds: currentUserId ? [currentUserId] : [],
+      createdAt: new Date(1).toISOString(),
     });
 
     // Include rooms from public.chat_rooms
@@ -1482,6 +1443,7 @@ export function useVesperStore() {
           id: roomId,
           type: 'group',
           name: String(row.name ?? 'Групповой чат'),
+          description: row.description ? String(row.description) : undefined,
           avatarUrl: safeMediaUrl(row.avatar_url ? String(row.avatar_url) : undefined),
           memberIds,
           createdBy: row.created_by ? String(row.created_by) : undefined,
@@ -1498,6 +1460,7 @@ export function useVesperStore() {
           id: g.roomId,
           type: 'group',
           name: g.name,
+          description: g.description,
           avatarUrl: g.avatarUrl,
           memberIds: g.memberIds,
           createdBy: g.creatorId,
@@ -1543,6 +1506,8 @@ export function useVesperStore() {
     return enriched.sort((a, b) => {
       if (a.type === 'general') return -1;
       if (b.type === 'general') return 1;
+      if (a.type === 'support') return -1;
+      if (b.type === 'support') return 1;
       const aTs = new Date(a.lastMessageAt ?? a.createdAt).getTime();
       const bTs = new Date(b.lastMessageAt ?? b.createdAt).getTime();
       return bTs - aTs;
@@ -2149,6 +2114,101 @@ export function useVesperStore() {
     [createGroupChat]
   );
 
+  const updateGroupRoom = useCallback(
+    async (params: {
+      roomId: string;
+      name?: string;
+      description?: string;
+      avatarUrl?: string;
+      addMemberId?: string;
+    }): Promise<{ error?: string }> => {
+      const cleanName = params.name?.trim();
+      if (params.name !== undefined && (!cleanName || cleanName.length < 2)) {
+        return { error: 'Название группы должно быть не короче 2 символов.' };
+      }
+
+      const targetRoomId = params.roomId;
+      let dbRoomId = targetRoomId;
+
+      setRawChatRooms((prev) =>
+        prev.map((row) => {
+          const rid = String(row.room_id ?? row.id ?? '');
+          if (rid !== targetRoomId && String(row.id ?? '') !== targetRoomId) return row;
+          dbRoomId = String(row.id ?? targetRoomId);
+          return {
+            ...row,
+            ...(cleanName ? { name: cleanName } : {}),
+            ...(params.description !== undefined ? { description: params.description.trim() || null } : {}),
+            ...(params.avatarUrl !== undefined ? { avatar_url: params.avatarUrl || null } : {}),
+          };
+        })
+      );
+
+      setGroups((prev) =>
+        prev.map((g) => {
+          if (g.roomId !== targetRoomId) return g;
+          const nextMembers = params.addMemberId
+            ? Array.from(new Set([...g.memberIds, params.addMemberId]))
+            : g.memberIds;
+          return {
+            ...g,
+            ...(cleanName ? { name: cleanName } : {}),
+            ...(params.description !== undefined ? { description: params.description.trim() || undefined } : {}),
+            ...(params.avatarUrl !== undefined ? { avatarUrl: params.avatarUrl || undefined } : {}),
+            memberIds: nextMembers,
+          };
+        })
+      );
+
+      if (params.addMemberId) {
+        setRawChatRoomMembers((prev) => {
+          const exists = prev.some(
+            (m) =>
+              (String(m.room_id ?? '') === dbRoomId || String(m.room_id ?? '') === targetRoomId) &&
+              String(m.user_id ?? '') === params.addMemberId
+          );
+          if (exists) return prev;
+          return [...prev, { room_id: dbRoomId, user_id: params.addMemberId }];
+        });
+      }
+
+      try {
+        const patch: Record<string, unknown> = {};
+        if (cleanName) patch.name = cleanName;
+        if (params.description !== undefined) patch.description = params.description.trim() || null;
+        if (params.avatarUrl !== undefined) patch.avatar_url = params.avatarUrl || null;
+        if (Object.keys(patch).length > 0) {
+          const { error } = await supabase
+            .from('chat_rooms')
+            .update(patch)
+            .or(`room_id.eq.${targetRoomId},id.eq.${dbRoomId}`);
+          if (error && isSchemaColumnError(error)) {
+            const safePatch = { ...patch };
+            delete safePatch.description;
+            if (Object.keys(safePatch).length > 0) {
+              await supabase
+                .from('chat_rooms')
+                .update(safePatch)
+                .or(`room_id.eq.${targetRoomId},id.eq.${dbRoomId}`);
+            }
+          }
+          await supabase.from('groups').update(patch).eq('room_id', targetRoomId);
+        }
+        if (params.addMemberId) {
+          await supabase.from('chat_room_members').insert({
+            room_id: dbRoomId,
+            user_id: params.addMemberId,
+          });
+        }
+      } catch {
+        // Optimistic state stays synced cleanly even if optional columns differ
+      }
+
+      return {};
+    },
+    []
+  );
+
   const leaveGroupChat = useCallback(
     async (roomId: string): Promise<{ error?: string }> => {
       if (!currentUserId) return { error: 'Нужна авторизация' };
@@ -2591,6 +2651,8 @@ export function useVesperStore() {
       const rawTelegram =
         patch.telegramUrl !== undefined ? patch.telegramUrl.trim() : (profile.telegramUrl ?? '');
       const nextTelegram = rawTelegram ? (normalizeTelegramUrl(rawTelegram) ?? rawTelegram) : '';
+      const nextWhatsapp =
+        patch.whatsapp !== undefined ? patch.whatsapp.trim() : (profile.whatsapp ?? '');
       const nextAvatar =
         patch.avatarUrl !== undefined ? patch.avatarUrl.trim() : profile.avatarUrl;
       const nextBanner =
@@ -2626,6 +2688,7 @@ export function useVesperStore() {
         isPro: profile.isPro,
         portfolioUrl: nextPortfolio,
         telegramUrl: nextTelegram,
+        whatsapp: nextWhatsapp,
         bio: nextBio,
         monthlyGoal: nextMonthlyGoal,
         defaultNiche: nextDefaultNiche,
@@ -2645,6 +2708,7 @@ export function useVesperStore() {
             role: nextRole,
             portfolio_url: nextPortfolio,
             telegram_url: nextTelegram,
+            whatsapp: nextWhatsapp,
             bio: nextBio ?? '',
             monthly_goal: nextMonthlyGoal,
             default_niche: nextDefaultNiche,
@@ -2669,6 +2733,8 @@ export function useVesperStore() {
             badges: nextBadges,
             portfolio_url: nextPortfolio || null,
             telegram_url: nextTelegram || null,
+            telegram: nextTelegram || null,
+            whatsapp: nextWhatsapp || null,
             bio: nextBio || null,
             monthly_goal: nextMonthlyGoal,
             default_niche: nextDefaultNiche,
@@ -4545,6 +4611,7 @@ export function useVesperStore() {
     toggleFriend,
     createGroupChat,
     createGroupRoom,
+    updateGroupRoom,
     openOrCreateDmRoom,
     leaveGroupChat,
     deleteGroupChat,

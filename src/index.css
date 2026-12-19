@@ -20,12 +20,12 @@
     text-wrap: balance;
   }
 
-  button, a, [role="button"], select, summary, input[type="submit"], input[type="button"], input[type="checkbox"], label {
-    cursor: pointer;
+  a, button, [role="button"], select, summary, input[type="submit"], input[type="button"], input[type="checkbox"], input[type="radio"], label[for], .cursor-pointer, [data-clickable="true"] {
+    cursor: pointer !important;
   }
 
   button:disabled, input:disabled, select:disabled {
-    cursor: not-allowed;
+    cursor: not-allowed !important;
   }
 }
 

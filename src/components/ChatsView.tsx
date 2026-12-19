@@ -4,11 +4,14 @@ import {
   ArrowLeft,
   ArrowUpRight,
   BadgeCheck,
+  BarChart2,
+  Camera,
   Check,
   Code2,
   Crown,
   ExternalLink,
   Hash,
+  Headphones,
   ImagePlus,
   Link2,
   Loader2,
@@ -17,7 +20,9 @@ import {
   Plus,
   Search,
   Send,
+  Settings,
   Sparkles,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -31,11 +36,13 @@ import {
 } from '../types';
 import {
   buildDmRoomId,
+  compressImageToDataUrl,
   GENERAL_ROOM_ID,
   normalizeTelegramUrl,
   readFileAsDataUrl,
   safeHref,
   safeMediaUrl,
+  SUPPORT_ROOM_ID,
   uploadMediaOrFallback,
 } from '../lib/supabase';
 import { useLanguage } from '../contexts/LanguageContext';
@@ -61,6 +68,13 @@ interface ChatsViewProps {
     name: string;
     memberIds: string[];
   }) => Promise<{ roomId?: string; error?: string }>;
+  onUpdateGroupRoom?: (params: {
+    roomId: string;
+    name?: string;
+    description?: string;
+    avatarUrl?: string;
+    addMemberId?: string;
+  }) => Promise<{ error?: string }>;
   onSendRoomMessage: (params: {
     roomId: string;
     content: string;
@@ -165,11 +179,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   profile,
   onOpenOrCreateDm,
   onCreateGroupRoom,
+  onUpdateGroupRoom,
   onSendRoomMessage,
   onNotify,
 }) => {
   const { language, copy } = useLanguage();
-  const [activeRoomId, setActiveRoomId] = useState<string>(GENERAL_ROOM_ID);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [mobileShowFeed, setMobileShowFeed] = useState<boolean>(false);
   const [sidebarSearch, setSidebarSearch] = useState('');
 
@@ -192,7 +207,15 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
 
+  // Group settings editor state
+  const [editGroupName, setEditGroupName] = useState('');
+  const [editGroupDesc, setEditGroupDesc] = useState('');
+  const [editGroupAvatar, setEditGroupAvatar] = useState('');
+  const [addMemberQuery, setAddMemberQuery] = useState('');
+  const [savingGroupSettings, setSavingGroupSettings] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const groupAvatarInputRef = useRef<HTMLInputElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -239,37 +262,54 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     return { byId, byUsername, list: Array.from(byId.values()) };
   }, [platformUsers, profile, language]);
 
-  // Normalized rooms list with fallback General room
+  // Normalized rooms list with fallback General + Support rooms
   const rooms = useMemo<ChatRoom[]>(() => {
-    if (chatRooms.length > 0) return chatRooms;
-    return [
-      {
+    const base = [...chatRooms];
+    if (!base.some((r) => r.id === GENERAL_ROOM_ID)) {
+      base.unshift({
         id: GENERAL_ROOM_ID,
         type: 'general',
         name: copy.chats.generalChatTitle,
         memberIds: usersMap.list.map((u) => u.id),
         createdAt: new Date(0).toISOString(),
-      },
-    ];
-  }, [chatRooms, usersMap.list, copy.chats.generalChatTitle]);
+      });
+    }
+    if (!base.some((r) => r.id === SUPPORT_ROOM_ID)) {
+      const idx = base.findIndex((r) => r.id === GENERAL_ROOM_ID);
+      base.splice(idx + 1, 0, {
+        id: SUPPORT_ROOM_ID,
+        type: 'support',
+        name: language === 'en' ? 'Support' : 'Поддержка',
+        description:
+          language === 'en'
+            ? 'Direct line to VesperX team'
+            : 'Прямой канал связи с командой VesperX',
+        memberIds: [profile.id],
+        createdAt: new Date(1).toISOString(),
+      });
+    }
+    return base;
+  }, [chatRooms, usersMap.list, copy.chats.generalChatTitle, language, profile.id]);
 
-  const activeRoom = useMemo<ChatRoom>(
-    () =>
-      rooms.find((r) => r.id === activeRoomId) ??
-      rooms[0] ?? {
-        id: GENERAL_ROOM_ID,
-        type: 'general',
-        name: copy.chats.generalChatTitle,
-        memberIds: usersMap.list.map((u) => u.id),
-        createdAt: new Date(0).toISOString(),
-      },
-    [rooms, activeRoomId, copy.chats.generalChatTitle, usersMap.list]
+  const activeRoom = useMemo<ChatRoom | null>(
+    () => (activeRoomId ? rooms.find((r) => r.id === activeRoomId) ?? null : null),
+    [rooms, activeRoomId]
   );
 
   const messages = useMemo(
-    () => roomMessages[activeRoom.id] ?? [],
-    [roomMessages, activeRoom.id]
+    () => (activeRoom ? roomMessages[activeRoom.id] ?? [] : []),
+    [roomMessages, activeRoom]
   );
+
+  // Sync group settings fields when opening a group room
+  useEffect(() => {
+    if (activeRoom && activeRoom.type === 'group') {
+      setEditGroupName(activeRoom.name);
+      setEditGroupDesc(activeRoom.description ?? '');
+      setEditGroupAvatar(activeRoom.avatarUrl ?? '');
+      setAddMemberQuery('');
+    }
+  }, [activeRoom?.id, activeRoom?.name, activeRoom?.description, activeRoom?.avatarUrl, activeRoom?.type]);
 
   // Filter users for sidebar @username search
   const matchedSearchUsers = useMemo(() => {
@@ -291,7 +331,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     const clean = sidebarSearch.trim().replace(/^@+/, '').toLowerCase();
     if (!clean) return rooms;
     return rooms.filter((r) => {
-      if (r.type === 'general') return true;
+      if (r.type === 'general' || r.type === 'support') return true;
       const roomName = r.name.toLowerCase();
       const peerUsername = r.peerUser?.username.toLowerCase() ?? '';
       return roomName.includes(clean) || peerUsername.includes(clean);
@@ -307,8 +347,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     [filteredRooms]
   );
   const generalRoom = useMemo(
-    () => filteredRooms.find((r) => r.type === 'general') ?? rooms[0],
-    [filteredRooms, rooms]
+    () => filteredRooms.find((r) => r.type === 'general') ?? null,
+    [filteredRooms]
+  );
+  const supportRoom = useMemo(
+    () => filteredRooms.find((r) => r.type === 'support') ?? null,
+    [filteredRooms]
   );
 
   // Consume optional initial draft / DM focus when navigated from another screen
@@ -335,15 +379,17 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
           setMobileShowFeed(true);
         }
       }
-    } else if (initialTarget?.type === 'general') {
-      setActiveRoomId(GENERAL_ROOM_ID);
+    } else if (initialTarget?.type === 'support') {
+      setActiveRoomId(SUPPORT_ROOM_ID);
+      setMobileShowFeed(true);
     }
   }, [initialTarget, usersMap.byUsername, profile.id, onOpenOrCreateDm]);
 
   // Smooth scroll to bottom when new messages arrive or switching room
   useEffect(() => {
+    if (!activeRoom) return;
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, activeRoom.id]);
+  }, [messages.length, activeRoom?.id]);
 
   // Escape closes modals / lightbox
   useEffect(() => {
@@ -439,8 +485,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             file.name,
             MAX_SCREENSHOT_BYTES
           );
+          if (mediaUrl.startsWith('data:image/')) {
+            const compressed = await compressImageToDataUrl(file, 1080, 0.78);
+            if (compressed) mediaUrl = compressed;
+          }
         } catch {
-          mediaUrl = await readFileAsDataUrl(file);
+          mediaUrl = (await compressImageToDataUrl(file, 1080, 0.78)) || (await readFileAsDataUrl(file));
         }
 
         nextItems.push({
@@ -491,6 +541,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   };
 
   const handleSend = async () => {
+    if (!activeRoom) return;
     const cleanText = draft.trim();
     if ((!cleanText && pendingAttachments.length === 0) || sending || uploadingImage) {
       return;
@@ -570,11 +621,71 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       );
   }, [usersMap.list, profile.id, groupMemberSearch]);
 
+  const handleSaveGroupSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRoom || activeRoom.type !== 'group' || !onUpdateGroupRoom) return;
+    setSavingGroupSettings(true);
+    const res = await onUpdateGroupRoom({
+      roomId: activeRoom.id,
+      name: editGroupName.trim(),
+      description: editGroupDesc.trim(),
+      avatarUrl: editGroupAvatar.trim(),
+    });
+    setSavingGroupSettings(false);
+    if (res.error) {
+      onNotify(res.error);
+      return;
+    }
+    onNotify(language === 'en' ? 'Group settings saved' : 'Настройки группы сохранены');
+  };
+
+  const handleGroupAvatarFile = async (file: File | undefined) => {
+    if (!file || !file.type.startsWith('image/')) return;
+    const dataUrl = await compressImageToDataUrl(file, 360, 0.8);
+    if (dataUrl) {
+      setEditGroupAvatar(dataUrl);
+    }
+  };
+
+  const handleAddMemberToGroup = async (user: PlatformUser) => {
+    if (!activeRoom || activeRoom.type !== 'group' || !onUpdateGroupRoom) return;
+    const res = await onUpdateGroupRoom({
+      roomId: activeRoom.id,
+      addMemberId: user.id,
+    });
+    if (res.error) {
+      onNotify(res.error);
+      return;
+    }
+    setAddMemberQuery('');
+    onNotify(
+      language === 'en'
+        ? `@${user.username} added to group`
+        : `@${user.username} добавлен в группу`
+    );
+  };
+
   const activeRoomParticipants = useMemo(() => {
+    if (!activeRoom) return [];
     if (activeRoom.type === 'general') return usersMap.list;
     const setIds = new Set(activeRoom.memberIds);
     return usersMap.list.filter((u) => setIds.has(u.id));
   }, [activeRoom, usersMap.list]);
+
+  const addableGroupCandidates = useMemo(() => {
+    if (!activeRoom || activeRoom.type !== 'group') return [];
+    const clean = addMemberQuery.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean) return [];
+    const existingIds = new Set(activeRoom.memberIds);
+    return usersMap.list
+      .filter((u) => !existingIds.has(u.id))
+      .filter(
+        (u) =>
+          u.username.toLowerCase().includes(clean) ||
+          u.name.toLowerCase().includes(clean)
+      )
+      .slice(0, 6);
+  }, [activeRoom, addMemberQuery, usersMap.list]);
 
   const selectedUserTelegramHref = selectedUser
     ? normalizeTelegramUrl(selectedUser.telegramUrl)
@@ -583,12 +694,17 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     ? safeHref(selectedUser.portfolioUrl)
     : undefined;
 
-  const composerPlaceholder =
-    activeRoom.type === 'general'
+  const composerPlaceholder = !activeRoom
+    ? ''
+    : activeRoom.type === 'general'
       ? copy.chats.composerPlaceholderGeneral
-      : activeRoom.type === 'dm'
-        ? copy.chats.composerPlaceholderDm
-        : copy.chats.composerPlaceholderGroup;
+      : activeRoom.type === 'support'
+        ? language === 'en'
+          ? 'Describe your question or issue...'
+          : 'Опишите вопрос или проблему...'
+        : activeRoom.type === 'dm'
+          ? copy.chats.composerPlaceholderDm
+          : copy.chats.composerPlaceholderGroup;
 
   return (
     <div className="mx-auto max-w-[1280px] px-4 pb-24 pt-5 sm:px-6 md:pb-10 lg:px-8">
@@ -690,14 +806,14 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               </div>
             )}
 
-            {/* Pinned General Community Chat */}
-            {generalRoom && (
-              <div>
+            {/* Pinned General Community Chat & Support */}
+            <div className="space-y-1">
+              {generalRoom && (
                 <button
                   type="button"
                   onClick={() => handleSelectRoom(generalRoom.id)}
                   className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                    activeRoom.id === generalRoom.id
+                    activeRoom?.id === generalRoom.id
                       ? 'border-white/20 bg-white/[0.09]'
                       : 'border-transparent hover:bg-white/[0.04]'
                   }`}
@@ -721,8 +837,40 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                     </p>
                   </div>
                 </button>
-              </div>
-            )}
+              )}
+
+              {supportRoom && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectRoom(supportRoom.id)}
+                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                    activeRoom?.id === supportRoom.id
+                      ? 'border-white/20 bg-white/[0.09]'
+                      : 'border-transparent hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-500/30 bg-sky-500/10 text-sky-300">
+                    <Headphones className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="truncate text-[13.5px] font-semibold text-white">
+                        {language === 'en' ? 'Support' : 'Поддержка'}
+                      </span>
+                      {supportRoom.lastMessageAt && (roomMessages[supportRoom.id]?.length ?? 0) > 0 && (
+                        <span className="shrink-0 font-mono text-[10px] text-neutral-500">
+                          {formatTime(supportRoom.lastMessageAt, language)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[12px] text-neutral-400">
+                      {supportRoom.lastMessageText ||
+                        (language === 'en' ? 'Direct line to VesperX team' : 'Связь с командой VesperX')}
+                    </p>
+                  </div>
+                </button>
+              )}
+            </div>
 
             {/* Direct Messages */}
             {dmRooms.length > 0 && (
@@ -732,7 +880,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 </p>
                 <div className="space-y-1">
                   {dmRooms.map((room) => {
-                    const isSelected = activeRoom.id === room.id;
+                    const isSelected = activeRoom?.id === room.id;
                     return (
                       <button
                         key={room.id}
@@ -782,7 +930,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 </p>
                 <div className="space-y-1">
                   {groupRooms.map((room) => {
-                    const isSelected = activeRoom.id === room.id;
+                    const isSelected = activeRoom?.id === room.id;
                     return (
                       <button
                         key={room.id}
@@ -794,8 +942,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                             : 'border-transparent hover:bg-white/[0.04]'
                         }`}
                       >
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#121212] text-neutral-200">
-                          <Users className="h-4.5 w-4.5" />
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#27272a] bg-[#121212] text-neutral-200">
+                          {room.avatarUrl ? (
+                            <img src={room.avatarUrl} alt={room.name} className="h-full w-full object-cover" />
+                          ) : (
+                            <Users className="h-4.5 w-4.5" />
+                          )}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-1.5">
@@ -822,12 +974,30 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
           </div>
         </aside>
 
-        {/* RIGHT COLUMN: ACTIVE CONVERSATION */}
+        {/* RIGHT COLUMN: ACTIVE CONVERSATION OR EMPTY PLACEHOLDER */}
         <div
           className={`${
             mobileShowFeed ? 'flex' : 'hidden md:flex'
           } min-w-0 flex-1 flex-col`}
         >
+          {!activeRoom ? (
+            <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#27272a] bg-[#121212] text-neutral-400">
+                <MessageSquare className="h-6 w-6" />
+              </div>
+              <p className="mt-4 font-display text-[17px] font-semibold text-white">
+                {language === 'en'
+                  ? 'Select a chat to start messaging'
+                  : 'Выберите чат, чтобы начать общение'}
+              </p>
+              <p className="mt-1.5 max-w-xs text-[13px] text-neutral-400">
+                {language === 'en'
+                  ? 'Open Community chat, Support, a DM by @username, or create a group.'
+                  : 'Откройте общий чат, поддержку, личку по @username или создайте группу.'}
+              </p>
+            </div>
+          ) : (
+            <>
           {/* Header */}
           <header className="flex items-center justify-between gap-3 border-b border-[#27272a] bg-[#121212]/90 px-4 py-3.5 sm:px-5">
             <div className="flex min-w-0 items-center gap-3">
@@ -853,9 +1023,17 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   )}
                 </button>
               ) : (
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] text-white">
-                  {activeRoom.type === 'group' ? (
+                <div className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border ${
+                  activeRoom.type === 'support'
+                    ? 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                    : 'border-[#27272a] bg-[#09090b] text-white'
+                }`}>
+                  {activeRoom.type === 'group' && activeRoom.avatarUrl ? (
+                    <img src={activeRoom.avatarUrl} alt={activeRoom.name} className="h-full w-full object-cover" />
+                  ) : activeRoom.type === 'group' ? (
                     <Users className="h-4.5 w-4.5" />
+                  ) : activeRoom.type === 'support' ? (
+                    <Headphones className="h-4.5 w-4.5" />
                   ) : (
                     <Hash className="h-4.5 w-4.5" />
                   )}
@@ -865,7 +1043,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h1 className="truncate font-display text-[15.5px] font-bold text-white sm:text-[16.5px]">
-                    {activeRoom.type === 'general' ? copy.chats.generalChatTitle : activeRoom.name}
+                    {activeRoom.type === 'general'
+                      ? copy.chats.generalChatTitle
+                      : activeRoom.type === 'support'
+                        ? language === 'en' ? 'Support' : 'Поддержка'
+                        : activeRoom.name}
                   </h1>
                   <span className="hidden items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 sm:inline-flex">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -875,14 +1057,19 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 <p className="truncate text-[12px] text-neutral-400">
                   {activeRoom.type === 'general'
                     ? copy.chats.generalChatSubtitle
-                    : activeRoom.type === 'dm'
-                      ? `${activeRoom.peerUser ? `@${activeRoom.peerUser.username} · ` : ''}${copy.chats.dmSubtitle}`
-                      : `${activeRoomParticipants.length} ${copy.chats.groupMembersCount}`}
+                    : activeRoom.type === 'support'
+                      ? language === 'en'
+                        ? 'Direct line to VesperX team'
+                        : 'Прямой канал связи с командой VesperX'
+                      : activeRoom.type === 'dm'
+                        ? `${activeRoom.peerUser ? `@${activeRoom.peerUser.username} · ` : ''}${copy.chats.dmSubtitle}`
+                        : activeRoom.description ||
+                          `${activeRoomParticipants.length} ${copy.chats.groupMembersCount}`}
                 </p>
               </div>
             </div>
 
-            {activeRoom.type !== 'dm' ? (
+            {activeRoom.type === 'general' || activeRoom.type === 'group' ? (
               <button
                 type="button"
                 onClick={() => setMembersOpen((prev) => !prev)}
@@ -892,23 +1079,29 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                     : 'border-[#27272a] bg-[#09090b] text-neutral-300 hover:border-neutral-500 hover:text-white'
                 }`}
               >
-                <Users className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{copy.chats.membersBtn}</span>
+                {activeRoom.type === 'group' ? (
+                  <Settings className="h-3.5 w-3.5" />
+                ) : (
+                  <Users className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {activeRoom.type === 'group'
+                    ? language === 'en' ? 'Settings' : 'Настройки'
+                    : copy.chats.membersBtn}
+                </span>
                 <span className="font-mono text-[11.5px] opacity-80">
                   {activeRoomParticipants.length}
                 </span>
               </button>
-            ) : (
-              activeRoom.peerUser && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedUser(activeRoom.peerUser!)}
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12.5px] font-medium text-neutral-300 transition-colors hover:border-neutral-500 hover:text-white"
-                >
-                  <span>@{activeRoom.peerUser.username}</span>
-                </button>
-              )
-            )}
+            ) : activeRoom.type === 'dm' && activeRoom.peerUser ? (
+              <button
+                type="button"
+                onClick={() => setSelectedUser(activeRoom.peerUser!)}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12.5px] font-medium text-neutral-300 transition-colors hover:border-neutral-500 hover:text-white"
+              >
+                <span>@{activeRoom.peerUser.username}</span>
+              </button>
+            ) : null}
           </header>
 
           {/* Message Feed */}
@@ -916,13 +1109,25 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#27272a] bg-[#121212] text-neutral-300">
-                  <Sparkles className="h-5 w-5" />
+                  {activeRoom.type === 'support' ? (
+                    <Headphones className="h-5 w-5 text-sky-300" />
+                  ) : (
+                    <Sparkles className="h-5 w-5" />
+                  )}
                 </div>
                 <p className="mt-3 font-display text-[15.5px] font-semibold text-white">
-                  {activeRoom.type === 'general' ? copy.chats.generalChatTitle : activeRoom.name}
+                  {activeRoom.type === 'general'
+                    ? copy.chats.generalChatTitle
+                    : activeRoom.type === 'support'
+                      ? language === 'en' ? 'VesperX Support' : 'Поддержка VesperX'
+                      : activeRoom.name}
                 </p>
                 <p className="mt-1 max-w-sm text-[13px] text-neutral-400">
-                  {copy.chats.emptyFeedDesc}
+                  {activeRoom.type === 'support'
+                    ? language === 'en'
+                      ? 'Send us a message with screenshots or questions — the team will reply here.'
+                      : 'Напишите вопрос или прикрепите скриншот — команда ответит прямо здесь.'
+                    : copy.chats.emptyFeedDesc}
                 </p>
               </div>
             ) : (
@@ -1256,6 +1461,22 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   <Link2 className="h-4 w-4" />
                   <span className="hidden sm:inline">{copy.chats.attachProjectBtn}</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onNotify(
+                      language === 'en'
+                        ? 'Polls are coming in the next update'
+                        : 'Опросы появятся в следующем обновлении'
+                    )
+                  }
+                  title={language === 'en' ? 'Poll' : 'Опрос'}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12.5px] font-medium text-neutral-300 transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <BarChart2 className="h-4 w-4" />
+                  <span className="hidden lg:inline">{language === 'en' ? 'Poll' : 'Опрос'}</span>
+                </button>
               </div>
 
               <textarea
@@ -1293,14 +1514,18 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               </button>
             </div>
           </div>
+            </>
+          )}
         </div>
 
-        {/* TOGGLEABLE PARTICIPANTS SIDEBAR */}
-        {membersOpen && activeRoom.type !== 'dm' && (
-          <aside className="hidden w-60 shrink-0 flex-col border-l border-[#27272a] bg-[#121212]/90 lg:flex">
+        {/* TOGGLEABLE PARTICIPANTS & GROUP SETTINGS SIDEBAR */}
+        {membersOpen && activeRoom && (activeRoom.type === 'general' || activeRoom.type === 'group') && (
+          <aside className="hidden w-72 shrink-0 flex-col border-l border-[#27272a] bg-[#121212]/95 lg:flex">
             <div className="flex items-center justify-between border-b border-[#27272a] px-4 py-3.5">
               <p className="text-[12.5px] font-semibold text-white">
-                {copy.chats.membersTitle} ({activeRoomParticipants.length})
+                {activeRoom.type === 'group'
+                  ? language === 'en' ? 'Group Settings' : 'Настройки группы'
+                  : `${copy.chats.membersTitle} (${activeRoomParticipants.length})`}
               </p>
               <button
                 type="button"
@@ -1312,40 +1537,160 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 space-y-1 overflow-y-auto p-2.5">
-              {activeRoomParticipants.map((member) => (
-                <button
-                  key={member.id}
-                  type="button"
-                  onClick={() => setSelectedUser(member)}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-white/[0.06]"
-                >
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#27272a] bg-[#09090b] text-[11px] font-bold text-white">
-                    {member.avatarUrl ? (
-                      <img
-                        src={member.avatarUrl}
-                        alt={member.name}
-                        className="h-full w-full object-cover"
+            <div className="flex-1 space-y-4 overflow-y-auto p-3">
+              {activeRoom.type === 'group' && (
+                <>
+                  <form
+                    onSubmit={(e) => void handleSaveGroupSettings(e)}
+                    onPaste={(e) => {
+                      const items = e.clipboardData?.items;
+                      if (!items) return;
+                      for (let i = 0; i < items.length; i++) {
+                        if (items[i].type.startsWith('image/')) {
+                          const blob = items[i].getAsFile();
+                          if (blob) {
+                            e.preventDefault();
+                            void handleGroupAvatarFile(blob as File);
+                          }
+                          break;
+                        }
+                      }
+                    }}
+                    className="space-y-2.5 rounded-xl border border-[#27272a] bg-[#09090b] p-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => groupAvatarInputRef.current?.click()}
+                        className="group relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#27272a] bg-[#121212] text-neutral-300"
+                        title={language === 'en' ? 'Change avatar' : 'Сменить аватар'}
+                      >
+                        {editGroupAvatar ? (
+                          <img src={editGroupAvatar} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          <Camera className="h-4 w-4" />
+                        )}
+                      </button>
+                      <input
+                        ref={groupAvatarInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          void handleGroupAvatarFile(e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
                       />
-                    ) : (
-                      getInitials(member.name)
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] text-neutral-400">
+                          {language === 'en' ? 'Group avatar (or Ctrl+V)' : 'Аватар группы (или Ctrl+V)'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => groupAvatarInputRef.current?.click()}
+                          className="mt-1 text-[11.5px] font-medium text-sky-400 hover:text-sky-300"
+                        >
+                          {language === 'en' ? 'Upload image' : 'Загрузить файл'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={editGroupName}
+                      onChange={(e) => setEditGroupName(e.target.value)}
+                      placeholder={language === 'en' ? 'Group name' : 'Название группы'}
+                      className="h-9 w-full rounded-lg border border-[#27272a] bg-[#121212] px-2.5 text-[12.5px] text-white focus:border-white/30 focus:outline-none"
+                    />
+                    <textarea
+                      rows={2}
+                      value={editGroupDesc}
+                      onChange={(e) => setEditGroupDesc(e.target.value)}
+                      placeholder={language === 'en' ? 'Description...' : 'Описание группы...'}
+                      className="w-full resize-none rounded-lg border border-[#27272a] bg-[#121212] p-2.5 text-[12px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingGroupSettings}
+                      className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-white text-[12px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-50"
+                    >
+                      {savingGroupSettings && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {language === 'en' ? 'Save' : 'Сохранить'}
+                    </button>
+                  </form>
+
+                  {/* Add member by @username */}
+                  <div className="space-y-2 rounded-xl border border-[#27272a] bg-[#09090b] p-3">
+                    <p className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-neutral-300">
+                      <UserPlus className="h-3.5 w-3.5" />
+                      {language === 'en' ? 'Add member by @username' : 'Добавить по @username'}
+                    </p>
+                    <input
+                      type="text"
+                      value={addMemberQuery}
+                      onChange={(e) => setAddMemberQuery(e.target.value)}
+                      placeholder="@username"
+                      className="h-8.5 w-full rounded-lg border border-[#27272a] bg-[#121212] px-2.5 font-mono text-[12px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                    {addableGroupCandidates.length > 0 && (
+                      <div className="space-y-1">
+                        {addableGroupCandidates.map((cand) => (
+                          <button
+                            key={cand.id}
+                            type="button"
+                            onClick={() => void handleAddMemberToGroup(cand)}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] hover:bg-white/[0.06]"
+                          >
+                            <span className="truncate text-white">@{cand.username}</span>
+                            <Plus className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1">
-                      <span className="truncate text-[12.5px] font-medium text-white">
-                        {member.name}
-                      </span>
-                      {(member.isVerified ?? member.badges?.includes('verified')) && (
-                        <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                      )}
-                    </div>
-                    <p className="truncate text-[11px] text-neutral-500">
-                      @{member.username} · {getCityLabel(member.city, language)}
-                    </p>
-                  </div>
-                </button>
-              ))}
+                </>
+              )}
+
+              <div>
+                <p className="mb-1.5 px-1 text-[10.5px] font-semibold uppercase tracking-wider text-neutral-500">
+                  {copy.chats.membersTitle} ({activeRoomParticipants.length})
+                </p>
+                <div className="space-y-1">
+                  {activeRoomParticipants.map((member) => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      onClick={() => setSelectedUser(member)}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-white/[0.06]"
+                    >
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[#27272a] bg-[#09090b] text-[11px] font-bold text-white">
+                        {member.avatarUrl ? (
+                          <img
+                            src={member.avatarUrl}
+                            alt={member.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          getInitials(member.name)
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1">
+                          <span className="truncate text-[12.5px] font-medium text-white">
+                            {member.name}
+                          </span>
+                          {(member.isVerified ?? member.badges?.includes('verified')) && (
+                            <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                          )}
+                        </div>
+                        <p className="truncate text-[11px] text-neutral-500">
+                          @{member.username} · {getCityLabel(member.city, language)}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </aside>
         )}

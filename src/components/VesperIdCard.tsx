@@ -108,7 +108,7 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
         ) : (
           <img
             src={cleanBannerUrl}
-            alt="Баннер профиля"
+            alt={language === 'en' ? 'Profile banner' : 'Баннер профиля'}
             referrerPolicy="no-referrer"
             onError={() => setBannerFailed(true)}
             className="h-full w-full object-cover"
@@ -152,8 +152,8 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
                 </h2>
                 {data.isVerified && (
                   <span
-                    title="Верифицирован"
-                    aria-label="Верифицирован"
+                    title={language === 'en' ? 'Verified' : 'Верифицирован'}
+                    aria-label={language === 'en' ? 'Verified' : 'Верифицирован'}
                     className="inline-flex items-center text-sky-400"
                   >
                     <BadgeCheck className="h-5 w-5" />
@@ -167,7 +167,11 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
                     ) : (
                       <Code2 className="h-3 w-3" />
                     )}
-                    {customBadgeLabel}
+                    {customBadgeLabel === 'Основатель' && language === 'en'
+                      ? 'Founder'
+                      : customBadgeLabel === 'Разработчик' && language === 'en'
+                        ? 'Developer'
+                        : customBadgeLabel}
                   </span>
                 )}
               </div>
@@ -239,7 +243,7 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
               >
                 <div className="flex items-start justify-between gap-3">
                   <p className="font-display text-[14px] font-semibold text-white">
-                    {service.title}
+                    {language === 'en' ? service.titleEn : service.title}
                   </p>
                   <span className="shrink-0 font-mono text-[13px] font-bold tabular-nums text-white">
                     {language === 'en' ? 'from ' : 'от '}
@@ -248,7 +252,7 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
                 </div>
                 <div className="mt-1.5 flex items-end justify-between gap-3">
                   <p className="text-[12px] leading-snug text-neutral-400">
-                    {service.subtitle}
+                    {language === 'en' ? service.subtitleEn : service.subtitle}
                   </p>
                   <span className="shrink-0 font-mono text-[11px] text-neutral-500">
                     {service.days} {language === 'en' ? 'd' : 'дн.'}
@@ -337,7 +341,11 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
 
                       <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5 font-mono text-[11.5px] text-neutral-400">
                         <span className="truncate">
-                          {href ? href.replace(/^https?:\/\//, '') : 'Подтверждённый запуск'}
+                          {href
+                            ? href.replace(/^https?:\/\//, '')
+                            : language === 'en'
+                              ? 'Verified launch'
+                              : 'Подтверждённый запуск'}
                         </span>
                         {proj.durationLabel && (
                           <span className="shrink-0 text-neutral-300">{proj.durationLabel}</span>

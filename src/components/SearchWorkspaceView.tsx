@@ -240,14 +240,15 @@ function formatFullAddress(business: Business): string {
   return city ? `${city}, ${address}` : address;
 }
 
-function formatSourcesText(sources: ('yandex' | '2gis')[]): string {
+function formatSourcesText(sources: ('yandex' | '2gis')[], isEn = false): string {
   const labels: string[] = [];
-  if (sources.includes('yandex')) labels.push('Яндекс Карты');
-  if (sources.includes('2gis')) labels.push('2ГИС');
-  return labels.length > 0 ? labels.join(' / ') : 'Яндекс Карты';
+  if (sources.includes('yandex')) labels.push(isEn ? 'Yandex Maps' : 'Яндекс Карты');
+  if (sources.includes('2gis')) labels.push(isEn ? '2GIS' : '2ГИС');
+  return labels.length > 0 ? labels.join(' / ') : isEn ? 'Yandex Maps' : 'Яндекс Карты';
 }
 
-function pluralizeReviewsShort(count: number): string {
+function pluralizeReviewsShort(count: number, isEn = false): string {
+  if (isEn) return `${count} ${count === 1 ? 'review' : 'reviews'}`;
   const mod10 = count % 10;
   const mod100 = count % 100;
   if (mod10 === 1 && mod100 !== 11) return `${count} отзыв`;
@@ -255,7 +256,8 @@ function pluralizeReviewsShort(count: number): string {
   return `${count} отзывов`;
 }
 
-function pluralizeLeads(count: number): string {
+function pluralizeLeads(count: number, isEn = false): string {
+  if (isEn) return `${count} ${count === 1 ? 'lead' : 'leads'}`;
   const mod10 = count % 10;
   const mod100 = count % 100;
   if (mod10 === 1 && mod100 !== 11) return `${count} лид`;
@@ -263,10 +265,26 @@ function pluralizeLeads(count: number): string {
   return `${count} лидов`;
 }
 
-function buildWhyNeedsSiteInsight(business: Business): string {
+function buildWhyNeedsSiteInsight(business: Business, isEn = false): string {
   const ratingText = business.rating > 0 ? business.rating.toFixed(1) : null;
   const reviewsText =
-    business.reviewCount > 0 ? pluralizeReviewsShort(business.reviewCount) : null;
+    business.reviewCount > 0 ? pluralizeReviewsShort(business.reviewCount, isEn) : null;
+
+  if (isEn) {
+    if (business.status === 'no_site') {
+      if (ratingText && reviewsText) {
+        return `Strong reputation on maps (${ratingText} · ${reviewsText}), yet no website. Search visitors can't see pricing, portfolio, or a booking form — warm leads go to competitors.`;
+      }
+      return `Listed on maps with no website linked. A clean landing page with services, pricing, and quick booking lets them capture direct search leads.`;
+    }
+    if (business.status === 'broken_site') {
+      return `The current website link returns an error or won't load. The business loses trust from map visitors checking prices and details.`;
+    }
+    if (business.status === 'weak_site') {
+      return `The website looks outdated and isn't mobile-friendly, where most map traffic comes from. Refreshing the layout and adding direct chat buttons will lift conversion.`;
+    }
+    return `Already getting steady map traffic (${getCityLabel(business.city, 'en')}). A focused service landing page with messenger booking can increase conversions.`;
+  }
 
   if (business.status === 'no_site') {
     if (ratingText && reviewsText) {
@@ -551,7 +569,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       .then((res) => {
         if (cancelled) return;
         if (res.addedCount > 0) {
-          onNotify(`Подобрали ещё ${res.addedCount} свежих компаний без сайта (${selectedCity})`);
+          onNotify(
+            language === 'en'
+              ? `Found ${res.addedCount} more fresh leads without a website (${getCityLabel(selectedCity, 'en')})`
+              : `Подобрали ещё ${res.addedCount} свежих компаний без сайта (${selectedCity})`
+          );
         }
       })
       .finally(() => {
@@ -603,16 +625,23 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     const resolvedCity =
       leadCity === '__custom__' ? leadCustomCity.trim() : leadCity.trim();
     if (leadName.trim().length < 2) {
-      setLeadFormError('Укажите название компании (минимум 2 символа).');
+      setLeadFormError(
+        language === 'en'
+          ? 'Enter company name (at least 2 characters).'
+          : 'Укажите название компании (минимум 2 символа).'
+      );
       return;
     }
     if (!resolvedCity) {
-      setLeadFormError('Укажите город компании.');
+      setLeadFormError(
+        language === 'en' ? 'Enter company city.' : 'Укажите город компании.'
+      );
       return;
     }
 
     const nicheMeta = CATALOG_NICHES.find((n) => n.id === leadNiche);
-    const resolvedSphere = leadSphere.trim() || nicheMeta?.label || 'Локальный бизнес';
+    const resolvedSphere =
+      leadSphere.trim() || nicheMeta?.label || (language === 'en' ? 'Local business' : 'Локальный бизнес');
 
     setLeadSubmitting(true);
     const res = await onSubmitCrowdLead({
@@ -645,7 +674,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       setSelectedId(res.company.id);
     }
     onNotify(
-      `Лид добавлен в базу VesperX! Начислено +${res.bonusReveals ?? BONUS_REVEALS_LEAD} бонусных открытий контактов`
+      language === 'en'
+        ? `Lead added to VesperX! Earned +${res.bonusReveals ?? BONUS_REVEALS_LEAD} bonus contact reveals`
+        : `Лид добавлен в базу VesperX! Начислено +${res.bonusReveals ?? BONUS_REVEALS_LEAD} бонусных открытий контактов`
     );
   };
 
@@ -667,11 +698,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     setReportSiteUrl('');
     if (res.autoApproved) {
       onNotify(
-        `Сайт ${res.cleanDomain} подтверждён! Начислено +${res.bonusReveals ?? BONUS_REVEALS_SITE_REPORT} открытий контактов`
+        language === 'en'
+          ? `Website ${res.cleanDomain} verified! Earned +${res.bonusReveals ?? BONUS_REVEALS_SITE_REPORT} reveals`
+          : `Сайт ${res.cleanDomain} подтверждён! Начислено +${res.bonusReveals ?? BONUS_REVEALS_SITE_REPORT} открытий контактов`
       );
     } else {
       onNotify(
-        `Репорт по домену ${res.cleanDomain ?? ''} принят — +${BONUS_REVEALS_SITE_REPORT} открытий начислятся после подтверждения`
+        language === 'en'
+          ? `Report for ${res.cleanDomain ?? ''} received — +${BONUS_REVEALS_SITE_REPORT} reveals after confirmation`
+          : `Репорт по домену ${res.cleanDomain ?? ''} принят — +${BONUS_REVEALS_SITE_REPORT} открытий начислятся после подтверждения`
       );
     }
   };
@@ -795,10 +830,10 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     try {
       await navigator.clipboard.writeText(messageDraft);
       setCopiedOffer(true);
-      onNotify('Текст сообщения скопирован');
+      onNotify(language === 'en' ? 'Message copied' : 'Текст сообщения скопирован');
       window.setTimeout(() => setCopiedOffer(false), 1800);
     } catch {
-      onNotify('Не удалось скопировать текст');
+      onNotify(language === 'en' ? 'Failed to copy text' : 'Не удалось скопировать текст');
     }
   };
 
@@ -816,7 +851,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     if (!res.allowed) {
       onNotify(
         res.error ??
-          'Дневной лимит открытий исчерпан. Добавьте компанию или сообщите о сайте.'
+          (language === 'en'
+            ? 'Daily reveal limit reached. Add a company or report a website.'
+            : 'Дневной лимит открытий исчерпан. Добавьте компанию или сообщите о сайте.')
       );
       return false;
     }
@@ -829,25 +866,34 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     try {
       await navigator.clipboard.writeText(selectedBusiness.phone);
       setCopiedPhone(true);
-      onNotify(`Номер ${selectedBusiness.phone} скопирован`);
+      onNotify(
+        language === 'en'
+          ? `Phone ${selectedBusiness.phone} copied`
+          : `Номер ${selectedBusiness.phone} скопирован`
+      );
       window.setTimeout(() => setCopiedPhone(false), 1800);
     } catch {
-      onNotify('Не удалось скопировать номер');
+      onNotify(language === 'en' ? 'Failed to copy phone' : 'Не удалось скопировать номер');
     }
   };
 
   const handleAddToDealsClick = () => {
     if (!selectedBusiness) return;
     const styleLabel =
-      OFFER_AGENT_STYLES.find((s) => s.id === offerStyle)?.label ?? 'Оффер';
+      OFFER_AGENT_STYLES.find((s) => s.id === offerStyle)?.label ??
+      (language === 'en' ? 'Offer' : 'Оффер');
     const notePayload = messageDraft.trim()
       ? `[${styleLabel}] ${messageDraft.trim()}`
       : selectedBusiness.recommendedFormat;
     onAddToDeals(selectedBusiness, notePayload);
     onNotify(
       deals[selectedBusiness.id]
-        ? `Оффер для «${selectedBusiness.name}» обновлён в сделках`
-        : `«${selectedBusiness.name}» добавлена в сделки с оффером`
+        ? language === 'en'
+          ? `Offer for "${selectedBusiness.name}" updated in deals`
+          : `Оффер для «${selectedBusiness.name}» обновлён в сделках`
+        : language === 'en'
+          ? `"${selectedBusiness.name}" added to deals with offer`
+          : `«${selectedBusiness.name}» добавлена в сделки с оффером`
     );
   };
 
@@ -862,12 +908,12 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedStyleId(styleId);
-      onNotify('Вариант сообщения скопирован');
+      onNotify(language === 'en' ? 'Message variant copied' : 'Вариант сообщения скопирован');
       window.setTimeout(() => {
         setCopiedStyleId((prev) => (prev === styleId ? null : prev));
       }, 1800);
     } catch {
-      onNotify('Не удалось скопировать текст');
+      onNotify(language === 'en' ? 'Failed to copy text' : 'Не удалось скопировать текст');
     }
   };
 
@@ -1408,11 +1454,13 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
       {/* Matched Platform Users Strip (when searching @username or member name) */}
       {matchedUsers.length > 0 && (
         <section
-          aria-label="Участники VesperX"
+          aria-label={language === 'en' ? 'VesperX members' : 'Участники VesperX'}
           className="mb-3.5 rounded-2xl border border-white/[0.08] bg-[#111113]/85 p-3.5 backdrop-blur-md shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
         >
           <div className="mb-2.5 flex items-center justify-between text-[12px] text-neutral-400">
-            <span>Участники VesperX · {matchedUsers.length}</span>
+            <span>
+              {language === 'en' ? 'VesperX members' : 'Участники VesperX'} · {matchedUsers.length}
+            </span>
             <span className="font-mono text-[11px] text-neutral-500">@username</span>
           </div>
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-3">
@@ -1446,7 +1494,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         {user.isPro && <VesperProBadge size="xs" />}
                       </div>
                       <p className="truncate font-mono text-[11.5px] text-neutral-400">
-                        @{user.username} · {user.city}
+                        @{user.username} · {getCityLabel(user.city, language)}
                       </p>
                     </div>
                   </div>
@@ -1458,7 +1506,15 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onToggleFriend(user.username)}
-                        aria-label={isFriend ? 'В друзьях' : 'В друзья'}
+                        aria-label={
+                          language === 'en'
+                            ? isFriend
+                              ? 'Friend'
+                              : 'Add friend'
+                            : isFriend
+                              ? 'В друзьях'
+                              : 'В друзья'
+                        }
                         className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#141418] text-neutral-300 transition-colors hover:border-white/25 hover:text-white"
                       >
                         {isFriend ? (
@@ -1470,7 +1526,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onMessageUser(user.username)}
-                        aria-label="Написать"
+                        aria-label={language === 'en' ? 'Message' : 'Написать'}
                         className="flex h-7 w-7 items-center justify-center rounded-lg bg-white text-black transition-colors hover:bg-neutral-200"
                       >
                         <MessageSquare className="h-3.5 w-3.5" />
@@ -1868,7 +1924,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     {/* Clean unboxed metadata strip + freshness + in_work_count */}
                     <div className="mt-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[12px] text-neutral-400">
                       <span className="font-medium text-neutral-200">
-                        {formatSourcesText(selectedBusiness.sources)}
+                        {formatSourcesText(selectedBusiness.sources, language === 'en')}
                       </span>
                       <span aria-hidden="true" className="text-neutral-700">
                         ·
@@ -1932,7 +1988,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                         {copy.search.whyNeedsSiteTitle}
                       </p>
                       <p className="mt-1 text-[13px] leading-[1.5] text-neutral-200">
-                        {buildWhyNeedsSiteInsight(selectedBusiness)}
+                        {buildWhyNeedsSiteInsight(selectedBusiness, language === 'en')}
                       </p>
                     </div>
 
@@ -2510,7 +2566,7 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                             rel="noopener noreferrer"
                             className="inline-flex shrink-0 items-center gap-1 font-medium text-neutral-200 hover:text-white"
                           >
-                            <span>Сайт</span>
+                            <span>{language === 'en' ? 'Website' : 'Сайт'}</span>
                             <ArrowUpRight className="h-3 w-3" />
                           </a>
                         )}
@@ -2530,9 +2586,9 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Добавить компанию без сайта"
+            aria-label={copy.search.addLeadModalTitle}
             onClick={() => !leadSubmitting && setAddLeadOpen(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.97, y: 8 }}
@@ -2577,7 +2633,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     required
                     value={leadName}
                     onChange={(e) => setLeadName(e.target.value)}
-                    placeholder="Например: Детейлинг-студия Гранит"
+                    placeholder={
+                      language === 'en'
+                        ? 'e.g. Granit Detailing Studio'
+                        : 'Например: Детейлинг-студия Гранит'
+                    }
                     className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                   />
                 </div>
@@ -2642,7 +2702,11 @@ export const SearchWorkspaceView: React.FC<SearchWorkspaceViewProps> = ({
                     type="text"
                     value={leadSphere}
                     onChange={(e) => setLeadSphere(e.target.value)}
-                    placeholder="Например: Полировка, химчистка и керамика"
+                    placeholder={
+                      language === 'en'
+                        ? 'e.g. Polishing, detailing, ceramic coating'
+                        : 'Например: Полировка, химчистка и керамика'
+                    }
                     className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                   />
                 </div>

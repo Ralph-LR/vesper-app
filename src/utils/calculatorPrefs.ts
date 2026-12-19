@@ -5,7 +5,9 @@ export type ProjectTierId = 'mini' | 'landing' | 'multipage' | 'shop';
 export interface ProjectTierConfig {
   id: ProjectTierId;
   title: string;
+  titleEn: string;
   subtitle: string;
+  subtitleEn: string;
   startPrice: number;
   experiencedPrice: number;
   startDays: number;
@@ -15,7 +17,9 @@ export interface ProjectTierConfig {
 export interface AddonModuleConfig {
   id: string;
   label: string;
+  labelEn: string;
   detail: string;
+  detailEn: string;
   startPrice: number;
   experiencedPrice: number;
   days: number;
@@ -32,7 +36,9 @@ export interface SavedCalculatorState {
 export interface CardServiceTier {
   id: ProjectTierId;
   title: string;
+  titleEn: string;
   subtitle: string;
+  subtitleEn: string;
   price: number;
   days: number;
 }
@@ -41,7 +47,9 @@ export const PROJECT_TIERS: ProjectTierConfig[] = [
   {
     id: 'mini',
     title: 'Мини-лендинг / первый кейс',
+    titleEn: 'Mini landing / first case',
     subtitle: 'Аккуратный одноэкранник с услугами, адресом и заявкой в Telegram',
+    subtitleEn: 'Clean single-screen site with services, address, and Telegram lead form',
     startPrice: 5000,
     experiencedPrice: 15000,
     startDays: 2,
@@ -50,7 +58,9 @@ export const PROJECT_TIERS: ProjectTierConfig[] = [
   {
     id: 'landing',
     title: 'Лендинг',
+    titleEn: 'Landing page',
     subtitle: 'Полноценная продающая страница под ключевую услугу или акцию',
+    subtitleEn: 'Full high-converting page for a core service or promo offer',
     startPrice: 10000,
     experiencedPrice: 25000,
     startDays: 5,
@@ -59,7 +69,9 @@ export const PROJECT_TIERS: ProjectTierConfig[] = [
   {
     id: 'multipage',
     title: 'Многостраничный',
+    titleEn: 'Multi-page website',
     subtitle: 'Главная, услуги, портфолио, о компании, отзывы и контакты',
+    subtitleEn: 'Home, services, portfolio, about, reviews, and contacts pages',
     startPrice: 25000,
     experiencedPrice: 50000,
     startDays: 10,
@@ -68,7 +80,9 @@ export const PROJECT_TIERS: ProjectTierConfig[] = [
   {
     id: 'shop',
     title: 'Магазин',
+    titleEn: 'Online store',
     subtitle: 'Каталог с категориями, карточками товаров, корзиной и оформлением',
+    subtitleEn: 'Catalog with categories, product cards, cart, and checkout',
     startPrice: 45000,
     experiencedPrice: 85000,
     startDays: 14,
@@ -80,7 +94,9 @@ export const CALCULATOR_ADDONS: AddonModuleConfig[] = [
   {
     id: 'quiz',
     label: 'Квиз-форма расчёта стоимости',
+    labelEn: 'Interactive cost-estimate quiz',
     detail: 'Интерактивный подбор услуги и сбор тёплых заявок',
+    detailEn: 'Guides visitors to pick a service and captures warm leads',
     startPrice: 2000,
     experiencedPrice: 6000,
     days: 1,
@@ -88,7 +104,9 @@ export const CALCULATOR_ADDONS: AddonModuleConfig[] = [
   {
     id: 'telegram_crm',
     label: 'Уведомления в Telegram и таблица заявок',
+    labelEn: 'Telegram alerts & leads sheet',
     detail: 'Мгновенная отправка лидов с сайта в Telegram-бот и Google Таблицу',
+    detailEn: 'Instant lead forwarding to a Telegram bot and spreadsheet',
     startPrice: 2000,
     experiencedPrice: 5000,
     days: 1,
@@ -96,7 +114,9 @@ export const CALCULATOR_ADDONS: AddonModuleConfig[] = [
   {
     id: 'seo',
     label: 'Мобильный адаптив + базовое SEO',
+    labelEn: 'Mobile responsive + basic SEO',
     detail: 'Мета-теги, фавикон, Яндекс.Метрика и оптимизация загрузки',
+    detailEn: 'Meta tags, favicon, analytics setup, and speed optimization',
     startPrice: 1500,
     experiencedPrice: 4500,
     days: 1,
@@ -104,7 +124,9 @@ export const CALCULATOR_ADDONS: AddonModuleConfig[] = [
   {
     id: 'copywriting',
     label: 'Тексты и структура под нишу',
+    labelEn: 'Niche copywriting & structure',
     detail: 'Офферы, блоки доверия и ответы на частые возражения клиентов',
+    detailEn: 'Offers, trust blocks, and answers to common client objections',
     startPrice: 2500,
     experiencedPrice: 7000,
     days: 2,
@@ -191,7 +213,9 @@ export function getServicePackagesForCard(userId?: string): CardServiceTier[] {
     return {
       id: tier.id,
       title: tier.title,
+      titleEn: tier.titleEn,
       subtitle: tier.subtitle,
+      subtitleEn: tier.subtitleEn,
       price,
       days: getTierDays(tier, saved.mode),
     };

@@ -548,6 +548,7 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
                 profile={store.profile}
                 onOpenOrCreateDm={store.openOrCreateDmRoom}
                 onCreateGroupRoom={store.createGroupRoom}
+                onUpdateGroupRoom={store.updateGroupRoom}
                 onSendRoomMessage={store.sendRoomMessage}
                 onNotify={notify}
               />

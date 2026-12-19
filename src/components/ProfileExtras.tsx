@@ -112,7 +112,11 @@ export const ProfileAnalyticsTab: React.FC<ProfileAnalyticsTabProps> = ({
     );
     setGoalDraft(String(numeric));
     onUpdateMonthlyGoal(numeric);
-    onNotify(`Цель на месяц обновлена: ${formatRub(numeric)}`);
+    onNotify(
+      language === 'en'
+        ? `Monthly goal updated: ${formatRub(numeric)}`
+        : `Цель на месяц обновлена: ${formatRub(numeric)}`
+    );
   };
 
   return (
@@ -400,7 +404,11 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
     setCustomBasePrices({});
     setSelectedAddons(def.selectedAddons);
     setClientName('');
-    onNotify('Калькулятор цены сброшен к стартовым чекам');
+    onNotify(
+      language === 'en'
+        ? 'Price calculator reset to starter rates'
+        : 'Калькулятор цены сброшен к стартовым чекам'
+    );
   };
 
   const toggleAddon = (id: string) => {
@@ -410,37 +418,66 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
   };
 
   const handleCopyProposal = async () => {
+    const isEn = language === 'en';
     const header = clientName.trim()
-      ? `Расчёт стоимости для «${clientName.trim()}»`
-      : 'Предварительный расчёт стоимости сайта';
+      ? isEn
+        ? `Price estimate for "${clientName.trim()}"`
+        : `Расчёт стоимости для «${clientName.trim()}»`
+      : isEn
+        ? 'Preliminary website cost estimate'
+        : 'Предварительный расчёт стоимости сайта';
 
-    const lines = [
-      header,
-      '',
-      `Формат проекта: ${projectTier.title} — ${formatRub(basePrice)} (${baseDays} р.д.)`,
-      ...(activeAddons.length > 0
-        ? [
-            'Дополнительные модули:',
-            ...activeAddons.map((m) => `• ${m.label} — ${formatRub(m.price)}`),
-          ]
-        : []),
-      '',
-      `Итого стоимость: ${formatRub(totalPrice)}`,
-      `Ориентировочный срок: ${totalDays} рабочих дней`,
-      `Условия оплаты: 50% старт (${formatRub(prepay)}) / 50% после запуска`,
-      '',
-      `Подготовил: ${profile.name} (${profile.senderRole})${
-        profile.portfolioUrl ? ` · ${profile.portfolioUrl}` : ''
-      }`,
-    ];
+    const lines = isEn
+      ? [
+          header,
+          '',
+          `Project format: ${projectTier.titleEn} — ${formatRub(basePrice)} (${baseDays} business days)`,
+          ...(activeAddons.length > 0
+            ? [
+                'Add-on modules:',
+                ...activeAddons.map((m) => `• ${m.labelEn} — ${formatRub(m.price)}`),
+              ]
+            : []),
+          '',
+          `Total price: ${formatRub(totalPrice)}`,
+          `Estimated timeline: ${totalDays} business days`,
+          `Payment terms: 50% upfront (${formatRub(prepay)}) / 50% on launch`,
+          '',
+          `Prepared by: ${profile.name} (${profile.senderRole})${
+            profile.portfolioUrl ? ` · ${profile.portfolioUrl}` : ''
+          }`,
+        ]
+      : [
+          header,
+          '',
+          `Формат проекта: ${projectTier.title} — ${formatRub(basePrice)} (${baseDays} р.д.)`,
+          ...(activeAddons.length > 0
+            ? [
+                'Дополнительные модули:',
+                ...activeAddons.map((m) => `• ${m.label} — ${formatRub(m.price)}`),
+              ]
+            : []),
+          '',
+          `Итого стоимость: ${formatRub(totalPrice)}`,
+          `Ориентировочный срок: ${totalDays} рабочих дней`,
+          `Условия оплаты: 50% старт (${formatRub(prepay)}) / 50% после запуска`,
+          '',
+          `Подготовил: ${profile.name} (${profile.senderRole})${
+            profile.portfolioUrl ? ` · ${profile.portfolioUrl}` : ''
+          }`,
+        ];
 
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       setCopiedQuote(true);
-      onNotify('Расчёт цены скопирован — можно отправлять клиенту');
+      onNotify(
+        isEn
+          ? 'Estimate copied — ready to send to the client'
+          : 'Расчёт цены скопирован — можно отправлять клиенту'
+      );
       window.setTimeout(() => setCopiedQuote(false), 1800);
     } catch {
-      onNotify('Не удалось скопировать расчёт');
+      onNotify(isEn ? 'Failed to copy estimate' : 'Не удалось скопировать расчёт');
     }
   };
 
@@ -538,19 +575,21 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
                   }`}
                 >
                   <div>
-                    <p className="font-display text-[14.5px] font-semibold">{option.title}</p>
+                    <p className="font-display text-[14.5px] font-semibold">
+                      {language === 'en' ? option.titleEn : option.title}
+                    </p>
                     <p
                       className={`mt-1 text-[12px] leading-snug ${
                         active ? 'text-neutral-700' : 'text-neutral-400'
                       }`}
                     >
-                      {option.subtitle}
+                      {language === 'en' ? option.subtitleEn : option.subtitle}
                     </p>
                   </div>
                   <div className="mt-4 flex items-center justify-between font-mono text-[12.5px] tabular-nums">
                     <span className="font-semibold">{formatRub(tierPrice)}</span>
                     <span className={active ? 'text-neutral-700' : 'text-neutral-500'}>
-                      {tierDays} дн.
+                      {tierDays} {language === 'en' ? 'd' : 'дн.'}
                     </span>
                   </div>
                 </button>
@@ -566,7 +605,9 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
               htmlFor="calc-base-price"
               className="text-[12.5px] font-medium text-neutral-300"
             >
-              Базовая цена за «{projectTier.title}»
+              {language === 'en'
+                ? `Base price for "${projectTier.titleEn}"`
+                : `Базовая цена за «${projectTier.title}»`}
             </label>
             {typeof customBasePrices[selectedTypeId] === 'number' &&
               customBasePrices[selectedTypeId] !== presetPrice && (
@@ -575,7 +616,9 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
                   onClick={handleResetBasePrice}
                   className="text-[11.5px] text-neutral-400 underline decoration-white/20 underline-offset-4 hover:text-white"
                 >
-                  Вернуть {formatRub(presetPrice)}
+                  {language === 'en'
+                    ? `Reset to ${formatRub(presetPrice)}`
+                    : `Вернуть ${formatRub(presetPrice)}`}
                 </button>
               )}
           </div>
@@ -640,8 +683,12 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
                       <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
                     </span>
                     <div>
-                      <p className="text-[13.5px] font-medium text-white">{mod.label}</p>
-                      <p className="mt-0.5 text-[12px] text-neutral-400">{mod.detail}</p>
+                      <p className="text-[13.5px] font-medium text-white">
+                        {language === 'en' ? mod.labelEn : mod.label}
+                      </p>
+                      <p className="mt-0.5 text-[12px] text-neutral-400">
+                        {language === 'en' ? mod.detailEn : mod.detail}
+                      </p>
                     </div>
                   </div>
 
@@ -678,14 +725,18 @@ export const ProfileCalculatorTab: React.FC<ProfileCalculatorTabProps> = ({
 
         <div className="mt-4 divide-y divide-white/[0.07] text-[13.5px]">
           <div className="flex items-center justify-between gap-2 py-2.5">
-            <span className="text-neutral-200">{projectTier.title}</span>
+            <span className="text-neutral-200">
+              {language === 'en' ? projectTier.titleEn : projectTier.title}
+            </span>
             <span className="font-mono tabular-nums text-white">
               {formatRub(basePrice)}
             </span>
           </div>
           {activeAddons.map((mod) => (
             <div key={mod.id} className="flex items-center justify-between gap-2 py-2.5">
-              <span className="text-neutral-300">{mod.label}</span>
+              <span className="text-neutral-300">
+                {language === 'en' ? mod.labelEn : mod.label}
+              </span>
               <span className="font-mono tabular-nums text-neutral-200">
                 {formatRub(mod.price)}
               </span>

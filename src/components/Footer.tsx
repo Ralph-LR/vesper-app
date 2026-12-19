@@ -212,7 +212,7 @@ export const Footer: React.FC<FooterProps> = ({
           <div className="flex items-center gap-1.5">
             <span>
               {language === 'en'
-                ? '© 2026 VesperX · Built by Ralph'
+                ? '© 2026 VesperX · Created by Ralph'
                 : '© 2026 VesperX · Создано Ralph'}
             </span>
           </div>

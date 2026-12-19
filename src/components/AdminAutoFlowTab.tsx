@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Database,
+  Download,
   FileSpreadsheet,
   Globe,
   Loader2,
@@ -14,6 +15,8 @@ import {
 } from 'lucide-react';
 import { AutoFlowLeadInput, AutoFlowRunLog, Business } from '../types';
 import { CATALOG_NICHES, NicheFilterId } from '../data/offerGenerator';
+import { useLanguage } from '../contexts/LanguageContext';
+import { getCityLabel, getNicheLabel } from '../utils/i18n';
 
 interface AdminAutoFlowTabProps {
   businesses: Business[];
@@ -23,10 +26,12 @@ interface AdminAutoFlowTabProps {
   onNotify: (message: string) => void;
 }
 
-interface ProviderStatusState {
-  twogis: { connected: boolean; envVar: string | null };
-  yandex: { connected: boolean; envVar: string | null };
-  osm: { connected: boolean; envVar: string | null };
+interface CsvImportReport {
+  fileName: string;
+  added: number;
+  duplicates: number;
+  filteredWithSite: number;
+  errors: number;
 }
 
 interface CsvPreviewState {
@@ -211,14 +216,10 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
   onBulkInsertCompanies,
   onNotify,
 }) => {
+  const { language } = useLanguage();
+  const isEn = language === 'en';
   const [selectedCity, setSelectedCity] = useState<string>('Москва');
   const [selectedNiche, setSelectedNiche] = useState<NicheFilterId>('auto');
-  const [providers, setProviders] = useState<ProviderStatusState>({
-    twogis: { connected: false, envVar: 'TWOGIS_API_KEY' },
-    yandex: { connected: false, envVar: 'YANDEX_GEOSEARCH_API_KEY' },
-    osm: { connected: true, envVar: null },
-  });
-  const [loadingStatus, setLoadingStatus] = useState(true);
   const [collecting, setCollecting] = useState(false);
   const [collectResult, setCollectResult] = useState<{
     added: number;
@@ -234,32 +235,29 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
   // CSV Drag & Drop state
   const [isDragging, setIsDragging] = useState(false);
   const [csvPreview, setCsvPreview] = useState<CsvPreviewState | null>(null);
+  const [csvImportReport, setCsvImportReport] = useState<CsvImportReport | null>(null);
   const [csvError, setCsvError] = useState<string | null>(null);
   const [importingCsv, setImportingCsv] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    const loadStatus = async () => {
-      try {
-        const res = await fetch('/api/autoflow/status');
-        if (res.ok) {
-          const data = (await res.json()) as { providers?: ProviderStatusState };
-          if (active && data.providers) {
-            setProviders(data.providers);
-          }
-        }
-      } catch {
-        // keep defaults
-      } finally {
-        if (active) setLoadingStatus(false);
-      }
-    };
-    void loadStatus();
-    return () => {
-      active = false;
-    };
-  }, []);
+  const handleDownloadSampleCsv = () => {
+    const header = 'Название;Город;Категория;Телефон;Telegram;WhatsApp;Сайт;Рейтинг;Отзывы';
+    const sampleRows = [
+      'ДентаЛюкс;Москва;Стоматология;+7 999 123-45-67;@dentalux_msk;+7 999 123-45-67;;4.9;84',
+      'АвтоБлеск;Санкт-Петербург;Авто и детейлинг;+7 921 555-00-11;;+7 921 555-00-11;;4.8;52',
+    ];
+    const csvContent = `\uFEFF${header}\n${sampleRows.join('\n')}\n`;
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'vesperx_companies_sample.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    onNotify(isEn ? 'Sample CSV downloaded' : 'Пример CSV скачан');
+  };
 
   const existingIndex = useMemo(() => {
     const nameCity = new Set<string>();
@@ -535,26 +533,46 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
     if (!csvPreview || csvPreview.cleanLeads.length === 0) return;
     setImportingCsv(true);
     setCsvError(null);
+    setCsvImportReport(null);
 
     const res = await onBulkInsertCompanies(csvPreview.cleanLeads);
     setImportingCsv(false);
 
     if (res.error) {
       setCsvError(res.error);
+      setCsvImportReport({
+        fileName: csvPreview.fileName,
+        added: 0,
+        duplicates: csvPreview.duplicatesCount,
+        filteredWithSite: csvPreview.filteredWithSite,
+        errors: 1,
+      });
       onNotify(res.error);
       return;
     }
 
     const totalDups = csvPreview.duplicatesCount + res.duplicateCount;
     appendRunLog({
-      source: 'CSV-импорт',
-      scope: `${csvPreview.fileName} (${csvPreview.totalRows} строк)`,
+      source: isEn ? 'CSV Import' : 'CSV-импорт',
+      scope: `${csvPreview.fileName} (${csvPreview.totalRows})`,
       addedCount: res.insertedCount,
       duplicatesCount: totalDups,
       filteredWithSiteCount: csvPreview.filteredWithSite,
     });
 
-    onNotify(`Импортировано +${res.insertedCount} чистых лидов без сайта в базу платформы`);
+    setCsvImportReport({
+      fileName: csvPreview.fileName,
+      added: res.insertedCount,
+      duplicates: totalDups,
+      filteredWithSite: csvPreview.filteredWithSite,
+      errors: 0,
+    });
+
+    onNotify(
+      isEn
+        ? `Imported +${res.insertedCount} clean leads without websites`
+        : `Импортировано +${res.insertedCount} чистых лидов без сайта в базу платформы`
+    );
     setCsvPreview(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -584,78 +602,28 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
             <div className="inline-flex items-center gap-2">
               <Radio className="h-4 w-4 text-emerald-400" />
               <h3 className="font-display text-[16px] font-semibold text-white">
-                Автопоток 24/7 — сбор компаний без сайта
+                {isEn
+                  ? 'AutoFlow 24/7 — collect companies without a website'
+                  : 'Автопоток 24/7 — сбор компаний без сайта'}
               </h3>
             </div>
             <p className="mt-1 text-[12.5px] text-neutral-400">
-              Живой сбор организаций напрямую из открытых и подключённых гео-API с автоотсевом компаний с сайтами и дублей перед записью в{' '}
-              <span className="font-mono text-neutral-300">public.companies</span>.
+              {isEn
+                ? 'Live collection from open OpenStreetMap geo-data with automatic website & duplicate filtering.'
+                : 'Живой сбор организаций напрямую из открытых данных OpenStreetMap с автоотсевом компаний с сайтами и дублей.'}
             </p>
           </div>
-        </div>
 
-        {/* API Connection Status Row */}
-        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <div className="flex items-center justify-between rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5">
-            <div className="min-w-0">
-              <p className="text-[12.5px] font-medium text-neutral-200">2ГИС Places API</p>
-              <p className="mt-0.5 truncate font-mono text-[11px] text-neutral-500">
-                {providers.twogis.connected ? 'Ключ активен' : 'Env: TWOGIS_API_KEY'}
-              </p>
-            </div>
-            <span
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
-                loadingStatus
-                  ? 'border-white/10 bg-white/[0.04] text-neutral-400'
-                  : providers.twogis.connected
-                    ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                    : 'border-zinc-700 bg-zinc-800/70 text-zinc-400'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  providers.twogis.connected ? 'bg-emerald-400' : 'bg-zinc-500'
-                }`}
-              />
-              {loadingStatus ? '...' : providers.twogis.connected ? 'Подключён' : 'Нужен ключ'}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5">
-            <div className="min-w-0">
-              <p className="text-[12.5px] font-medium text-neutral-200">Яндекс Геопоиск</p>
-              <p className="mt-0.5 truncate font-mono text-[11px] text-neutral-500">
-                {providers.yandex.connected ? 'Ключ активен' : 'Env: YANDEX_GEOSEARCH_API_KEY'}
-              </p>
-            </div>
-            <span
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
-                loadingStatus
-                  ? 'border-white/10 bg-white/[0.04] text-neutral-400'
-                  : providers.yandex.connected
-                    ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                    : 'border-zinc-700 bg-zinc-800/70 text-zinc-400'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  providers.yandex.connected ? 'bg-emerald-400' : 'bg-zinc-500'
-                }`}
-              />
-              {loadingStatus ? '...' : providers.yandex.connected ? 'Подключён' : 'Нужен ключ'}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2.5">
+          <div className="flex items-center gap-3 rounded-xl border border-[#27272a] bg-[#09090b] px-3.5 py-2">
             <div className="min-w-0">
               <p className="text-[12.5px] font-medium text-neutral-200">OpenStreetMap</p>
-              <p className="mt-0.5 truncate font-mono text-[11px] text-neutral-500">
-                Overpass Geo API · без ключа
+              <p className="truncate font-mono text-[10.5px] text-neutral-500">
+                {isEn ? 'Overpass Geo API · no key required' : 'Overpass Geo API · без ключа'}
               </p>
             </div>
             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              Активен
+              {isEn ? 'Active' : 'Активен'}
             </span>
           </div>
         </div>
@@ -663,7 +631,9 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
         {/* Selectors + Manual Run Button */}
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
           <div>
-            <label className="text-[11.5px] text-neutral-400">Город сбора</label>
+            <label className="text-[11.5px] text-neutral-400">
+              {isEn ? 'Target city' : 'Город сбора'}
+            </label>
             <select
               value={selectedCity}
               onChange={(e) => setSelectedCity(e.target.value)}
@@ -672,14 +642,18 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
             >
               {AUTOFLOW_CITY_OPTIONS.map((city) => (
                 <option key={city} value={city} className="bg-[#09090b]">
-                  {city}
+                  {city === 'Все 8 городов'
+                    ? isEn ? 'All 8 cities' : 'Все 8 городов'
+                    : getCityLabel(city, language)}
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label className="text-[11.5px] text-neutral-400">Ниша VesperX</label>
+            <label className="text-[11.5px] text-neutral-400">
+              {isEn ? 'Niche' : 'Ниша VesperX'}
+            </label>
             <select
               value={selectedNiche}
               onChange={(e) => setSelectedNiche(e.target.value as NicheFilterId)}
@@ -688,7 +662,9 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
             >
               {AUTOFLOW_NICHE_OPTIONS.map((niche) => (
                 <option key={niche.id} value={niche.id} className="bg-[#09090b]">
-                  {niche.label}
+                  {niche.id === 'all'
+                    ? isEn ? 'All 6 niches' : 'Все 6 ниш'
+                    : getNicheLabel(niche.id, language)}
                 </option>
               ))}
             </select>
@@ -703,12 +679,12 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
             {collecting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Собираем компании...</span>
+                <span>{isEn ? 'Collecting...' : 'Собираем компании...'}</span>
               </>
             ) : (
               <>
                 <Play className="h-3.5 w-3.5 fill-black" />
-                <span>Запустить цикл сбора вручную</span>
+                <span>{isEn ? 'Run collection manually' : 'Запустить цикл сбора вручную'}</span>
               </>
             )}
           </button>
@@ -727,12 +703,9 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
               <span>
-                Цикл завершён ({collectResult.sources.join(', ')}): добавлено{' '}
-                <strong className="font-mono text-white">+{collectResult.added}</strong> без сайта,
-                отсеяно дублей:{' '}
-                <strong className="font-mono text-white">{collectResult.duplicates}</strong>,
-                с сайтом пропущено:{' '}
-                <strong className="font-mono text-white">{collectResult.filteredWithSite}</strong>.
+                {isEn
+                  ? `Done (${collectResult.sources.join(', ')}): added +${collectResult.added} without website, duplicates skipped: ${collectResult.duplicates}, with website skipped: ${collectResult.filteredWithSite}.`
+                  : `Цикл завершён (${collectResult.sources.join(', ')}): добавлено +${collectResult.added} без сайта, отсеяно дублей: ${collectResult.duplicates}, с сайтом пропущено: ${collectResult.filteredWithSite}.`}
               </span>
             </div>
             {collectResult.warning && (
@@ -742,21 +715,52 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
         )}
       </div>
 
-      {/* 2. DRAG & DROP CSV IMPORT WITH AUTO-FILTER & PREVIEW */}
+      {/* 2. DRAG & DROP CSV IMPORT WITH SAMPLE DOWNLOAD, PREVIEW & REPORT */}
       <div className="rounded-2xl border border-[#27272a] bg-[#121212]/90 p-5 backdrop-blur-md">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="inline-flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4 text-neutral-300" />
               <h3 className="font-display text-[15.5px] font-semibold text-white">
-                Импорт CSV-выгрузок (2ГИС / Яндекс / парсеры)
+                {isEn ? 'CSV Import' : 'Импорт CSV'}
               </h3>
             </div>
             <p className="mt-1 text-[12.5px] text-neutral-400">
-              Компании с указанным сайтом и дубли по названию/телефону отфильтровываются автоматически до записи в облачную базу.
+              {isEn
+                ? 'Companies with websites and name/phone duplicates are filtered out automatically before saving.'
+                : 'Компании с указанным сайтом и дубли по названию/телефону отфильтровываются автоматически до записи в базу.'}
             </p>
           </div>
+          <button
+            type="button"
+            onClick={handleDownloadSampleCsv}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-white/25 hover:text-white"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>{isEn ? 'Download sample CSV' : 'Скачать пример CSV'}</span>
+          </button>
         </div>
+
+        {csvImportReport && (
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-[12.5px] text-emerald-100">
+            <div className="flex flex-wrap items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span>
+                {isEn
+                  ? `Import report (${csvImportReport.fileName}): added +${csvImportReport.added}, duplicates skipped: ${csvImportReport.duplicates}, with website skipped: ${csvImportReport.filteredWithSite}, errors: ${csvImportReport.errors}.`
+                  : `Отчёт импорта (${csvImportReport.fileName}): добавлено +${csvImportReport.added}, пропущено дублей: ${csvImportReport.duplicates}, с сайтом отсеяно: ${csvImportReport.filteredWithSite}, ошибок: ${csvImportReport.errors}.`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCsvImportReport(null)}
+              aria-label="Close"
+              className="text-emerald-200 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         <input
           ref={fileInputRef}
@@ -796,10 +800,14 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
               <Upload className="h-5 w-5" />
             </div>
             <p className="mt-3 text-[13.5px] font-medium text-white">
-              Перетащите .csv файл сюда или нажмите для выбора
+              {isEn
+                ? 'Drag a .csv file here or click to browse'
+                : 'Перетащите .csv файл сюда или нажмите для выбора'}
             </p>
             <p className="mt-1 text-[12px] text-neutral-500">
-              Колонки: Название, Город, Ниша/Категория, Телефон, Telegram, WhatsApp, Сайт, Рейтинг, Отзывы
+              {isEn
+                ? 'Columns: Name, City, Category, Phone, Telegram, WhatsApp, Website, Rating, Reviews'
+                : 'Колонки: Название, Город, Ниша/Категория, Телефон, Telegram, WhatsApp, Сайт, Рейтинг, Отзывы'}
             </p>
           </div>
         ) : (
@@ -809,16 +817,17 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
                 <span className="font-mono font-medium text-white">{csvPreview.fileName}</span>
                 <span className="text-neutral-600">·</span>
                 <span className="text-neutral-400">
-                  Строк: <strong className="font-mono text-neutral-200">{csvPreview.totalRows}</strong>
+                  {isEn ? 'Rows:' : 'Строк:'}{' '}
+                  <strong className="font-mono text-neutral-200">{csvPreview.totalRows}</strong>
                 </span>
                 <span className="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 font-mono text-[11.5px] text-emerald-300">
-                  Чистых без сайта: {csvPreview.cleanLeads.length}
+                  {isEn ? 'No website:' : 'Чистых без сайта:'} {csvPreview.cleanLeads.length}
                 </span>
                 <span className="rounded-md border border-zinc-700 bg-zinc-800/70 px-2 py-0.5 font-mono text-[11.5px] text-zinc-300">
-                  С сайтом отсеяно: {csvPreview.filteredWithSite}
+                  {isEn ? 'With website:' : 'С сайтом отсеяно:'} {csvPreview.filteredWithSite}
                 </span>
                 <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[11.5px] text-amber-200">
-                  Дублей: {csvPreview.duplicatesCount}
+                  {isEn ? 'Duplicates:' : 'Дублей:'} {csvPreview.duplicatesCount}
                 </span>
               </div>
               <button
@@ -839,11 +848,11 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
                 <table className="w-full text-left text-[12px]">
                   <thead className="sticky top-0 border-b border-[#27272a] bg-[#121212] text-[11px] text-neutral-400">
                     <tr>
-                      <th className="px-3.5 py-2 font-medium">Компания</th>
-                      <th className="px-3.5 py-2 font-medium">Город</th>
-                      <th className="px-3.5 py-2 font-medium">Ниша</th>
-                      <th className="px-3.5 py-2 font-medium">Телефон</th>
-                      <th className="px-3.5 py-2 text-right font-medium">Рейтинг</th>
+                      <th className="px-3.5 py-2 font-medium">{isEn ? 'Company' : 'Компания'}</th>
+                      <th className="px-3.5 py-2 font-medium">{isEn ? 'City' : 'Город'}</th>
+                      <th className="px-3.5 py-2 font-medium">{isEn ? 'Niche' : 'Ниша'}</th>
+                      <th className="px-3.5 py-2 font-medium">{isEn ? 'Phone' : 'Телефон'}</th>
+                      <th className="px-3.5 py-2 text-right font-medium">{isEn ? 'Rating' : 'Рейтинг'}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#27272a]/70 text-neutral-300">
@@ -883,7 +892,7 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
                 }}
                 className="h-9.5 rounded-xl border border-[#27272a] bg-[#09090b] px-4 text-[12.5px] font-medium text-neutral-300 hover:border-white/25 hover:text-white"
               >
-                Отменить
+                {isEn ? 'Cancel' : 'Отменить'}
               </button>
               <button
                 type="button"
@@ -894,12 +903,16 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
                 {importingCsv ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Загружаем в базу...</span>
+                    <span>{isEn ? 'Importing...' : 'Загружаем в базу...'}</span>
                   </>
                 ) : (
                   <>
                     <Database className="h-3.5 w-3.5" />
-                    <span>Импортировать {csvPreview.cleanLeads.length} лидов в базу</span>
+                    <span>
+                      {isEn
+                        ? `Import ${csvPreview.cleanLeads.length} leads`
+                        : `Импортировать ${csvPreview.cleanLeads.length} лидов в базу`}
+                    </span>
                   </>
                 )}
               </button>
@@ -920,11 +933,12 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-[15.5px] font-semibold text-white">
-              Лог последних запусков автопотока
+              {isEn ? 'Recent AutoFlow runs' : 'Лог последних запусков автопотока'}
             </h3>
             <p className="mt-0.5 text-[12px] text-neutral-400">
-              История ручных циклов сбора и CSV-импортов в таблицу{' '}
-              <span className="font-mono text-neutral-300">public.companies</span>.
+              {isEn
+                ? 'History of manual runs and CSV imports.'
+                : 'История ручных циклов сбора и CSV-импортов.'}
             </p>
           </div>
           {runLogs.length > 0 && (
@@ -934,7 +948,7 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#09090b] px-2.5 text-[12px] text-neutral-400 transition-colors hover:border-white/25 hover:text-white"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>Очистить лог</span>
+              <span>{isEn ? 'Clear log' : 'Очистить лог'}</span>
             </button>
           )}
         </div>
@@ -943,10 +957,12 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
           <div className="mt-4 flex flex-col items-center justify-center rounded-xl border border-[#27272a] bg-[#09090b] px-5 py-8 text-center">
             <Globe className="h-5 w-5 text-neutral-500" />
             <p className="mt-2.5 text-[13px] font-medium text-neutral-300">
-              Запусков пока не было
+              {isEn ? 'No runs yet' : 'Запусков пока не было'}
             </p>
             <p className="mt-1 text-[12px] text-neutral-500">
-              Нажмите «Запустить цикл сбора вручную» или загрузите .csv файл выше — статистика каждого прогона появится здесь.
+              {isEn
+                ? 'Run a collection cycle manually or import a .csv file above.'
+                : 'Нажмите «Запустить цикл сбора вручную» или загрузите .csv файл выше — статистика каждого прогона появится здесь.'}
             </p>
           </div>
         ) : (
@@ -954,11 +970,11 @@ export const AdminAutoFlowTab: React.FC<AdminAutoFlowTabProps> = ({
             <table className="w-full min-w-[600px] text-left text-[12.5px]">
               <thead className="border-b border-[#27272a] bg-[#121212] text-[11px] text-neutral-400">
                 <tr>
-                  <th className="px-4 py-2.5 font-medium">Дата</th>
-                  <th className="px-4 py-2.5 font-medium">Источник</th>
-                  <th className="px-4 py-2.5 font-medium">Город / Ниша</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Добавлено без сайта</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Отсеяно дублей</th>
+                  <th className="px-4 py-2.5 font-medium">{isEn ? 'Date' : 'Дата'}</th>
+                  <th className="px-4 py-2.5 font-medium">{isEn ? 'Source' : 'Источник'}</th>
+                  <th className="px-4 py-2.5 font-medium">{isEn ? 'City / Niche' : 'Город / Ниша'}</th>
+                  <th className="px-4 py-2.5 text-right font-medium">{isEn ? 'Added (no site)' : 'Добавлено без сайта'}</th>
+                  <th className="px-4 py-2.5 text-right font-medium">{isEn ? 'Duplicates skipped' : 'Отсеяно дублей'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#27272a]/70 text-neutral-300">

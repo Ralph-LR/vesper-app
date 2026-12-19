@@ -47,12 +47,6 @@ interface DisplayScript {
   customId?: string;
 }
 
-const SCRIPT_TABS: { id: ScriptTab; label: string }[] = [
-  { id: 'all', label: 'Все' },
-  { id: 'outreach', label: 'Первое сообщение' },
-  { id: 'objection', label: 'Возражения' },
-  { id: 'mine', label: 'Мои скрипты' },
-];
 
 const TAG_SPLIT_RE = /(\[(?:Компания|Город|Ниша|Рейтинг|Отзывы|4\.9|200\+)\])/gi;
 
@@ -236,7 +230,11 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
     setCategory('outreach');
     setModalOpen(false);
     setActiveTab('mine');
-    onNotify('Скрипт добавлен в «Мои скрипты» и доступен в разделе «Поиск»');
+    onNotify(
+      language === 'en'
+        ? 'Script saved to My Scripts and available in Search'
+        : 'Скрипт добавлен в «Мои скрипты» и доступен в разделе «Поиск»'
+    );
   };
 
   return (
@@ -478,8 +476,8 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Добавить свой скрипт"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          aria-label={copy.scripts.modalTitle}
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
           onClick={() => setModalOpen(false)}
         >
           <div
@@ -588,7 +586,11 @@ export const ScriptsView: React.FC<ScriptsViewProps> = ({
                   required
                   value={body}
                   onChange={(e) => setBody(e.target.value)}
-                  placeholder="Добрый день! Нашёл [Компания] в [Город] — у вас рейтинг [Рейтинг] и [Отзывы] отзывов..."
+                  placeholder={
+                    language === 'en'
+                      ? 'Hi! Found [Компания] in [Город] — great [Рейтинг] rating and [Отзывы] reviews...'
+                      : 'Добрый день! Нашёл [Компания] в [Город] — у вас рейтинг [Рейтинг] и [Отзывы] отзывов...'
+                  }
                   className="mt-2 w-full resize-none rounded-lg border border-[#27272a] bg-[#09090b] p-3 text-[13.5px] leading-[1.65] text-white placeholder:text-neutral-600 focus:border-neutral-500 focus:outline-none"
                 />
               </div>

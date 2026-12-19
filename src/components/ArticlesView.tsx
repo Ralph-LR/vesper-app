@@ -34,8 +34,11 @@ interface DealTemplate {
   id: string;
   category: DocumentCategory;
   title: string;
+  titleEn: string;
   description: string;
+  descriptionEn: string;
   meta: string;
+  metaEn: string;
   fileName: string;
   variables: string[];
   icon: 'contract' | 'brief' | 'proposal' | 'checklist';
@@ -54,9 +57,13 @@ const DEAL_TEMPLATES: DealTemplate[] = [
     id: 'tpl-contract-website',
     category: 'Договоры',
     title: 'Договор на разработку сайта (для самозанятого и ИП)',
+    titleEn: 'Website development contract (freelancer & sole proprietor)',
     description:
       'Понятный договор без лишней канцелярщины: предмет работ, оплата 50% предоплата / 50% после сдачи, 2 круга правок, сроки и передача прав.',
+    descriptionEn:
+      'Clear plain-language contract: scope of work, 50% upfront / 50% on launch payment, 2 revision rounds, timeline, and IP transfer.',
     meta: 'Самозанятый / ИП · 7 разделов',
+    metaEn: 'Freelancer / LLC · 7 sections',
     fileName: 'dogovor-razrabotka-saita-vesperx.txt',
     variables: ['[Исполнитель]', '[Заказчик]', '[Стоимость]', '[Срок]'],
     icon: 'contract',
@@ -114,9 +121,13 @@ const DEAL_TEMPLATES: DealTemplate[] = [
     id: 'tpl-express-brief',
     category: 'Брифы',
     title: 'Экспресс-бриф для клиента в Telegram / WhatsApp',
+    titleEn: 'Express client brief for Telegram / WhatsApp',
     description:
       '7 коротких вопросов простыми словами — без таблиц и сложных анкет. Клиент отвечает текстом или голосовым за 5 минут прямо в чате.',
+    descriptionEn:
+      '7 short plain-English questions with no clunky forms. Clients reply by text or voice note in 5 minutes right inside chat.',
     meta: '7 вопросов · Для мессенджера',
+    metaEn: '7 questions · Messenger-ready',
     fileName: 'express-brief-telegram-whatsapp.txt',
     variables: ['[Заказчик]', '[Компания]', '[Город]'],
     icon: 'brief',
@@ -149,9 +160,13 @@ const DEAL_TEMPLATES: DealTemplate[] = [
     id: 'tpl-proposal-local',
     category: 'Коммерческие предложения',
     title: 'Структура КП для локального бизнеса без сайта',
+    titleEn: 'Sales proposal structure for local businesses',
     description:
       'Готовое коммерческое предложение для компаний с хорошим рейтингом на картах: почему бизнес теряет заявки из поиска и 3 понятных тарифа.',
+    descriptionEn:
+      'Ready-to-send proposal for high-rated map businesses: why they lose search leads and 3 clear pricing tiers.',
     meta: '4 блока · 3 тарифа на выбор',
+    metaEn: '4 blocks · 3 pricing tiers',
     fileName: 'kp-lokalnyi-biznes-bez-saita.txt',
     variables: ['[Заказчик]', '[Компания]', '[Город]', '[Стоимость]', '[Срок]', '[Исполнитель]'],
     icon: 'proposal',
@@ -204,9 +219,13 @@ const DEAL_TEMPLATES: DealTemplate[] = [
     id: 'tpl-prelaunch-checklist',
     category: 'Брифы',
     title: 'Чек-лист перед сдачей сайта клиенту',
+    titleEn: 'Pre-launch QA checklist before handover',
     description:
       'Финальная проверка перед отправкой ссылки заказчику: мобильная вёрстка, заявки в Telegram/WhatsApp, SSL, Метрика, превью и скорость.',
+    descriptionEn:
+      'Final verification before sending the link: mobile layout, Telegram/WhatsApp forms, SSL, analytics, OG previews, and speed.',
     meta: '6 блоков · 24 пункта проверки',
+    metaEn: '6 sections · 24 checkpoints',
     fileName: 'checklist-pered-sdachei-saita.txt',
     variables: ['[Компания]', '[Домен]', '[Исполнитель]'],
     icon: 'checklist',
@@ -339,7 +358,10 @@ function renderTemplateIcon(icon: DealTemplate['icon']) {
   }
 }
 
-const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon'] }> = ({ icon }) => {
+const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon']; isEn: boolean }> = ({
+  icon,
+  isEn,
+}) => {
   if (icon === 'contract') {
     return (
       <div
@@ -350,7 +372,7 @@ const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon'] }> = ({ icon })
           <div className="flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-white/45" />
             <span className="font-mono text-[10px] tracking-[0.12em] text-neutral-300">
-              ДОГОВОР ПОДРЯДА · РФ
+              {isEn ? 'SERVICE AGREEMENT · RU' : 'ДОГОВОР ПОДРЯДА · РФ'}
             </span>
           </div>
           <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9.5px] text-neutral-400">
@@ -365,7 +387,9 @@ const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon'] }> = ({ icon })
             <div className="h-1.5 w-2/3 rounded-full bg-white/[0.06]" />
           </div>
           <div className="flex flex-col justify-between rounded-lg border border-white/[0.07] bg-white/[0.025] p-2">
-            <span className="font-mono text-[9px] text-neutral-400">АКТ · ПРАВА</span>
+            <span className="font-mono text-[9px] text-neutral-400">
+              {isEn ? 'ACT · IP' : 'АКТ · ПРАВА'}
+            </span>
             <div className="mt-2 flex items-center justify-between">
               <div className="h-1 w-9 rounded-full bg-white/25" />
               <div className="h-3.5 w-3.5 rounded-full border border-emerald-400/40 bg-emerald-400/15" />
@@ -386,12 +410,12 @@ const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon'] }> = ({ icon })
           <div className="flex items-center gap-2 self-start rounded-lg rounded-bl-sm border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5">
             <span className="font-mono text-[9.5px] text-sky-300">01</span>
             <span className="text-[10.5px] text-neutral-300">
-              Главные услуги и средний чек?
+              {isEn ? 'Core services & avg ticket?' : 'Главные услуги и средний чек?'}
             </span>
           </div>
           <div className="flex items-center gap-2 self-end rounded-lg rounded-br-sm border border-[#0088cc]/30 bg-[#0088cc]/15 px-2.5 py-1.5">
             <span className="text-[10.5px] text-sky-200">
-              Детейлинг, полировка · чек 35 тыс. ₽
+              {isEn ? 'Detailing, polishing · 35k ₽' : 'Детейлинг, полировка · чек 35 тыс. ₽'}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -404,7 +428,7 @@ const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon'] }> = ({ icon })
                 />
               ))}
               <span className="ml-1.5 font-mono text-[9.5px] text-neutral-500">
-                10 вопросов · 5 мин
+                {isEn ? '7 questions · 5 min' : '10 вопросов · 5 мин'}
               </span>
             </div>
             <span className="font-mono text-[9.5px] text-neutral-400">TG / WA</span>
@@ -422,20 +446,24 @@ const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon'] }> = ({ icon })
       >
         <div className="mb-2 flex items-center justify-between">
           <span className="font-mono text-[9.5px] tracking-[0.1em] text-neutral-400">
-            КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ · 3 ТАРИФА
+            {isEn ? 'SALES PROPOSAL · 3 TIERS' : 'КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ · 3 ТАРИФА'}
           </span>
           <span className="h-1.5 w-10 rounded-full bg-white/20" />
         </div>
         <div className="grid grid-cols-3 gap-2">
           <div className="rounded-lg border border-white/[0.07] bg-white/[0.025] p-2">
-            <p className="text-[9.5px] font-medium text-neutral-400">Старт</p>
+            <p className="text-[9.5px] font-medium text-neutral-400">
+              {isEn ? 'Start' : 'Старт'}
+            </p>
             <div className="mt-1.5 h-1.5 w-3/4 rounded-full bg-white/20" />
             <div className="mt-1.5 h-1 w-full rounded-full bg-white/[0.08]" />
             <div className="mt-1 h-1 w-4/5 rounded-full bg-white/[0.08]" />
           </div>
           <div className="rounded-lg border border-white/25 bg-white/[0.08] p-2 shadow-[0_0_20px_rgba(255,255,255,0.06)]">
             <div className="flex items-center justify-between">
-              <p className="text-[9.5px] font-semibold text-white">Бизнес</p>
+              <p className="text-[9.5px] font-semibold text-white">
+                {isEn ? 'Business' : 'Бизнес'}
+              </p>
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             </div>
             <div className="mt-1.5 h-1.5 w-4/5 rounded-full bg-white/45" />
@@ -443,7 +471,9 @@ const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon'] }> = ({ icon })
             <div className="mt-1 h-1 w-5/6 rounded-full bg-white/20" />
           </div>
           <div className="rounded-lg border border-white/[0.07] bg-white/[0.025] p-2">
-            <p className="text-[9.5px] font-medium text-neutral-400">Под ключ</p>
+            <p className="text-[9.5px] font-medium text-neutral-400">
+              {isEn ? 'Turnkey' : 'Под ключ'}
+            </p>
             <div className="mt-1.5 h-1.5 w-3/4 rounded-full bg-white/20" />
             <div className="mt-1.5 h-1 w-full rounded-full bg-white/[0.08]" />
             <div className="mt-1 h-1 w-4/5 rounded-full bg-white/[0.08]" />
@@ -460,21 +490,22 @@ const DocumentMiniPreview: React.FC<{ icon: DealTemplate['icon'] }> = ({ icon })
     >
       <div className="mb-2 flex items-center justify-between">
         <span className="font-mono text-[9.5px] tracking-[0.1em] text-neutral-400">
-          ПРОВЕРКА ПЕРЕД РЕЛИЗОМ
+          {isEn ? 'PRE-LAUNCH CHECK' : 'ПРОВЕРКА ПЕРЕД РЕЛИЗОМ'}
         </span>
         <span className="font-mono text-[9.5px] text-emerald-400">12 / 12 OK</span>
       </div>
       <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
-        {['SSL и редирект', 'Формы в TG', 'Политика 152-ФЗ', 'SEO и OG-теги', 'Яндекс.Метрика', 'Адаптив 360px'].map(
-          (item) => (
-            <div key={item} className="flex items-center gap-1.5">
-              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-emerald-400/35 bg-emerald-400/15">
-                <Check className="h-2.5 w-2.5 text-emerald-400" strokeWidth={2.5} />
-              </span>
-              <span className="truncate text-[10.5px] text-neutral-300">{item}</span>
-            </div>
-          )
-        )}
+        {(isEn
+          ? ['SSL & redirects', 'TG lead forms', 'Privacy policy', 'SEO & OG tags', 'Analytics', 'Mobile 360px']
+          : ['SSL и редирект', 'Формы в TG', 'Политика 152-ФЗ', 'SEO и OG-теги', 'Яндекс.Метрика', 'Адаптив 360px']
+        ).map((item) => (
+          <div key={item} className="flex items-center gap-1.5">
+            <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border border-emerald-400/35 bg-emerald-400/15">
+              <Check className="h-2.5 w-2.5 text-emerald-400" strokeWidth={2.5} />
+            </span>
+            <span className="truncate text-[10.5px] text-neutral-300">{item}</span>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -600,7 +631,10 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
         </header>
 
         {/* Templates Grid */}
-        <section aria-label="Список шаблонов документов" className="mt-6 grid gap-4 md:grid-cols-2">
+        <section
+          aria-label={language === 'en' ? 'Document templates list' : 'Список шаблонов документов'}
+          className="mt-6 grid gap-4 md:grid-cols-2"
+        >
           {visibleTemplates.map((tpl) => {
             const isCopied = copiedId === tpl.id;
             return (
@@ -611,7 +645,7 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
               >
                 <div>
                   {/* Stylized Graphic Document Mini-Preview */}
-                  <DocumentMiniPreview icon={tpl.icon} />
+                  <DocumentMiniPreview icon={tpl.icon} isEn={language === 'en'} />
 
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
@@ -623,17 +657,19 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
                         <span aria-hidden="true" className="text-neutral-600">
                           ·
                         </span>
-                        <span className="text-neutral-500">{tpl.meta}</span>
+                        <span className="text-neutral-500">
+                          {language === 'en' ? tpl.metaEn : tpl.meta}
+                        </span>
                       </div>
                     </div>
                   </div>
 
                   <h2 className="mt-3.5 font-display text-[17px] font-semibold leading-snug tracking-[-0.015em] text-white group-hover:text-white">
-                    {tpl.title}
+                    {language === 'en' ? tpl.titleEn : tpl.title}
                   </h2>
 
                   <p className="mt-1.5 text-[13.5px] leading-relaxed text-neutral-400">
-                    {tpl.description}
+                    {language === 'en' ? tpl.descriptionEn : tpl.description}
                   </p>
 
                   {/* Highlighted key variables preview */}
@@ -701,7 +737,7 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
       {/* Document Preview Modal */}
       <AnimatePresence>
         {activeDoc && (
-          <div className="fixed inset-0 z-[95] flex items-center justify-center p-3 sm:p-6">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -729,13 +765,13 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({ onNotify }) => {
                     <span aria-hidden="true" className="text-neutral-600">
                       ·
                     </span>
-                    <span>{activeDoc.meta}</span>
+                    <span>{language === 'en' ? activeDoc.metaEn : activeDoc.meta}</span>
                   </div>
                   <h2
                     id="doc-preview-title"
                     className="mt-1 font-display text-[18px] font-semibold leading-snug text-white sm:text-[20px]"
                   >
-                    {activeDoc.title}
+                    {language === 'en' ? activeDoc.titleEn : activeDoc.title}
                   </h2>
                 </div>
 

@@ -32,6 +32,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
 });
 
 export const GENERAL_ROOM_ID = 'general';
+export const SUPPORT_ROOM_ID = 'support';
 export const ADMIN_EMAIL = 'rsekretev@gmail.com';
 
 export function buildDmRoomId(userIdA: string, userIdB: string): string {
@@ -199,17 +200,84 @@ export async function uploadMediaOrFallback(
 }
 
 /**
- * Dedicated cloud upload for user avatars, banners & portfolio cases into Storage bucket `avatars`.
- * Returns a public HTTPS URL so media syncs across all devices.
+ * Compresses and resizes an image file on the client side to a compact Data URL
+ * so avatars, banners, logos, and chat screenshots save reliably without hitting size limits.
+ */
+export async function compressImageToDataUrl(
+  file: File | Blob,
+  maxWidth = 800,
+  quality = 0.82
+): Promise<string> {
+  const mime = file.type || '';
+  if (mime === 'image/gif' && file.size <= 450 * 1024) {
+    return readFileAsDataUrl(file);
+  }
+  if (!mime.startsWith('image/')) {
+    return readFileAsDataUrl(file);
+  }
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const drawScaled = (limitW: number, q: number): string => {
+          let targetW = img.naturalWidth || img.width || limitW;
+          let targetH = img.naturalHeight || img.height || limitW;
+          if (targetW > limitW) {
+            targetH = Math.max(1, Math.round((targetH * limitW) / targetW));
+            targetW = limitW;
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return '';
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const prefersWebp = mime === 'image/png' || mime === 'image/webp';
+          const outMime = prefersWebp ? 'image/webp' : 'image/jpeg';
+          return canvas.toDataURL(outMime, q);
+        };
+
+        let result = drawScaled(maxWidth, quality);
+        if (result.length > 260_000) {
+          result = drawScaled(Math.min(maxWidth, 640), Math.min(quality, 0.68));
+        }
+        if (result.length > 260_000) {
+          result = drawScaled(Math.min(maxWidth, 420), 0.6);
+        }
+        URL.revokeObjectURL(objectUrl);
+        if (result) {
+          resolve(result);
+        } else {
+          void readFileAsDataUrl(file).then(resolve).catch(() => resolve(''));
+        }
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        void readFileAsDataUrl(file).then(resolve).catch(() => resolve(''));
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      void readFileAsDataUrl(file).then(resolve).catch(() => resolve(''));
+    };
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Dedicated upload for user avatars, banners & portfolio cases.
+ * Tries cloud Storage bucket `avatars` first; falls back to client-side compressed Data URL
+ * so uploads succeed cleanly even if bucket policies reject direct writes.
  */
 export async function uploadProfileMediaToAvatars(
   file: File,
   userId: string,
   kind: 'avatar' | 'banner' | 'case',
-  maxBytes = 4 * 1024 * 1024
+  maxBytes = 8 * 1024 * 1024
 ): Promise<{ publicUrl?: string; error?: string }> {
   if (!userId) {
-    return { error: 'Авторизуйтесь, чтобы загрузить изображение в облако.' };
+    return { error: 'Авторизуйтесь, чтобы загрузить изображение.' };
   }
   if (!file.type.startsWith('image/')) {
     return { error: 'Поддерживаются изображения PNG, JPG, WebP и GIF.' };
@@ -226,26 +294,36 @@ export async function uploadProfileMediaToAvatars(
   const folderPrefix = kind === 'case' ? `${userId}/cases` : userId;
   const objectPath = `${folderPrefix}/${kind}-${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
 
-  const { error: uploadError } = await supabase.storage
-    .from('avatars')
-    .upload(objectPath, file, {
-      cacheControl: '3600',
-      upsert: true,
-      contentType: file.type || undefined,
-    });
+  try {
+    const { error: uploadError } = await supabase.storage
+      .from('avatars')
+      .upload(objectPath, file, {
+        cacheControl: '3600',
+        upsert: true,
+        contentType: file.type || undefined,
+      });
 
-  if (uploadError) {
-    return {
-      error: `Не удалось загрузить изображение в облако: ${uploadError.message}`,
-    };
+    if (!uploadError) {
+      const { data } = supabase.storage.from('avatars').getPublicUrl(objectPath);
+      if (data?.publicUrl) {
+        return { publicUrl: data.publicUrl };
+      }
+    }
+  } catch {
+    // Fallback to compressed Data URL below
   }
 
-  const { data } = supabase.storage.from('avatars').getPublicUrl(objectPath);
-  if (!data?.publicUrl) {
-    return { error: 'Не удалось получить публичную ссылку на изображение.' };
+  try {
+    const limitW = kind === 'avatar' ? 420 : kind === 'banner' ? 1280 : 1080;
+    const dataUrl = await compressImageToDataUrl(file, limitW, 0.8);
+    if (dataUrl) {
+      return { publicUrl: dataUrl };
+    }
+  } catch {
+    // Fall through to error
   }
 
-  return { publicUrl: data.publicUrl };
+  return { error: 'Не удалось обработать изображение. Попробуйте другой файл.' };
 }
 
 const BLOCKED_REPORT_DOMAINS = [
@@ -1018,6 +1096,12 @@ export function mapProfileRow(
     isPro: Boolean(row.is_pro ?? false),
     portfolioUrl: safeHref(row.portfolio_url ? String(row.portfolio_url) : undefined),
     telegramUrl: normalizeTelegramUrl(row.telegram_url ?? row.telegram),
+    whatsapp:
+      row.whatsapp && String(row.whatsapp).trim()
+        ? String(row.whatsapp).trim()
+        : row.whatsapp_url && String(row.whatsapp_url).trim()
+          ? String(row.whatsapp_url).trim()
+          : undefined,
     defaultNiche: rawDefaultNiche,
     language,
     monthlyGoal,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Briefcase,
@@ -16,6 +16,7 @@ import {
   Globe,
   Loader2,
   MapPin,
+  Paperclip,
   Pencil,
   Plus,
   Radio,
@@ -40,13 +41,16 @@ import {
   SupportTicketCategory,
   SupportTicketStatus,
 } from '../types';
+import { NicheFilterId } from '../data/offerGenerator';
 import { STATUS_META } from '../data/businesses';
+import { compressImageToDataUrl } from '../lib/supabase';
 import { formatRub } from '../utils/vesperHelpers';
 import { CompanyLogo } from './BrandIcons';
 import { CatalogPagination } from './CatalogPagination';
 import { VesperProBadge } from './VesperProBadge';
 import { AdminAutoFlowTab } from './AdminAutoFlowTab';
 import { useLanguage } from '../contexts/LanguageContext';
+import { getCityLabel, getNicheLabel } from '../utils/i18n';
 
 interface AdminPanelTabProps {
   platformUsers: PlatformUser[];
@@ -117,25 +121,7 @@ interface AdminPanelTabProps {
   onNotify: (message: string) => void;
 }
 
-const ADMIN_ROLE_OPTIONS: { value: AccountRole; label: string }[] = [
-  { value: 'member', label: 'Участник' },
-  { value: 'moderator', label: 'Модератор' },
-  { value: 'admin', label: 'Админ' },
-];
-
-const CUSTOM_BADGE_OPTIONS = [
-  { value: '', label: 'Без бейджа' },
-  { value: 'Основатель', label: 'Основатель' },
-  { value: 'Разработчик', label: 'Разработчик' },
-];
-
-const WEBSITE_STATUS_OPTIONS: { value: SiteStatus; label: string }[] = [
-  { value: 'no_site', label: 'Нет сайта' },
-  { value: 'weak_site', label: 'Слабый сайт' },
-  { value: 'broken_site', label: 'Сломанный сайт' },
-  { value: 'running_ads', label: 'Запускают рекламу' },
-  { value: 'has_site', label: 'Есть сайт' },
-];
+type CompanyFilter = 'all' | 'no_site' | 'has_site' | 'duplicates';
 
 const PAGE_SIZE = 20;
 
@@ -148,29 +134,426 @@ function normalizePhoneDigits(phone: string): string {
   return digits.length >= 10 ? digits.slice(-10) : '';
 }
 
-const TICKET_STATUS_META: Record<
-  SupportTicketStatus,
-  { label: string; badgeCls: string }
-> = {
-  new: {
-    label: 'Новая',
-    badgeCls: 'border-amber-400/30 bg-amber-500/15 text-amber-300',
-  },
-  in_progress: {
-    label: 'В работе',
-    badgeCls: 'border-sky-400/30 bg-sky-500/15 text-sky-300',
-  },
-  resolved: {
-    label: 'Решено',
-    badgeCls: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300',
-  },
-};
+function getSiteStatusLabel(status: SiteStatus, isEn: boolean): string {
+  switch (status) {
+    case 'no_site':
+      return isEn ? 'No website' : 'Нет сайта';
+    case 'weak_site':
+      return isEn ? 'Weak website' : 'Слабый сайт';
+    case 'broken_site':
+      return isEn ? 'Broken website' : 'Сломанный сайт';
+    case 'running_ads':
+      return isEn ? 'Running ads' : 'Запускают рекламу';
+    case 'has_site':
+      return isEn ? 'Has website' : 'Есть сайт';
+    default:
+      return status;
+  }
+}
 
-const TICKET_CATEGORY_LABELS: Record<SupportTicketCategory, string> = {
-  bug: 'Баг / ошибка',
-  idea: 'Идея',
-  question: 'Вопрос',
-};
+function getTicketStatusMeta(
+  status: SupportTicketStatus,
+  isEn: boolean
+): { label: string; badgeCls: string } {
+  switch (status) {
+    case 'new':
+      return {
+        label: isEn ? 'New' : 'Новая',
+        badgeCls: 'border-amber-400/30 bg-amber-500/15 text-amber-300',
+      };
+    case 'in_progress':
+      return {
+        label: isEn ? 'In progress' : 'В работе',
+        badgeCls: 'border-sky-400/30 bg-sky-500/15 text-sky-300',
+      };
+    case 'resolved':
+      return {
+        label: isEn ? 'Resolved' : 'Решено',
+        badgeCls: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300',
+      };
+  }
+}
+
+function getTicketCategoryLabel(category: SupportTicketCategory, isEn: boolean): string {
+  switch (category) {
+    case 'bug':
+      return isEn ? 'Bug / issue' : 'Баг / ошибка';
+    case 'idea':
+      return isEn ? 'Idea' : 'Идея';
+    case 'question':
+      return isEn ? 'Question' : 'Вопрос';
+  }
+}
+
+const WEBSITE_STATUS_VALUES: SiteStatus[] = [
+  'no_site',
+  'weak_site',
+  'broken_site',
+  'running_ads',
+  'has_site',
+];
+
+function extractImageFileFromPaste(e: React.ClipboardEvent): File | null {
+  const items = Array.from(e.clipboardData?.items ?? []);
+  const imgItem = items.find((item) => item.kind === 'file' && item.type.startsWith('image/'));
+  return imgItem ? imgItem.getAsFile() : null;
+}
+
+interface AdminCompanyRowProps {
+  company: Business;
+  isDup: boolean;
+  isEditing: boolean;
+  isSaving: boolean;
+  isDeleting: boolean;
+  isEn: boolean;
+  onToggleEdit: (companyId: string) => void;
+  onSaveEdit: (
+    companyId: string,
+    patch: {
+      phone: string;
+      telegram: string;
+      rating?: number;
+      logoUrl: string;
+      mapUrl: string;
+      websiteStatus: SiteStatus;
+    }
+  ) => Promise<void>;
+  onDelete: (companyId: string) => Promise<void>;
+  onNotify: (message: string) => void;
+}
+
+const AdminCompanyRow = React.memo<AdminCompanyRowProps>(({
+  company,
+  isDup,
+  isEditing,
+  isSaving,
+  isDeleting,
+  isEn,
+  onToggleEdit,
+  onSaveEdit,
+  onDelete,
+  onNotify,
+}) => {
+  const statusMeta = STATUS_META[company.status];
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [editPhone, setEditPhone] = useState(company.phone || '');
+  const [editTelegram, setEditTelegram] = useState(
+    company.telegramHandle ? `@${company.telegramHandle}` : ''
+  );
+  const [editRating, setEditRating] = useState(String(company.rating || ''));
+  const [editLogoUrl, setEditLogoUrl] = useState(company.logoUrl || '');
+  const [editMapUrl, setEditMapUrl] = useState(company.mapUrl || '');
+  const [editStatus, setEditStatus] = useState<SiteStatus>(company.status);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+
+  useEffect(() => {
+    if (isEditing) {
+      setEditPhone(company.phone || '');
+      setEditTelegram(company.telegramHandle ? `@${company.telegramHandle}` : '');
+      setEditRating(String(company.rating || ''));
+      setEditLogoUrl(company.logoUrl || '');
+      setEditMapUrl(company.mapUrl || '');
+      setEditStatus(company.status);
+    }
+  }, [isEditing, company]);
+
+  const handleLogoFile = async (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify(isEn ? 'Please select an image file' : 'Выберите файл изображения');
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      onNotify(isEn ? 'Image is too large (max 6 MB)' : 'Файл слишком большой (макс. 6 МБ)');
+      return;
+    }
+    setUploadingLogo(true);
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 360, 0.85);
+      setEditLogoUrl(dataUrl);
+      onNotify(isEn ? 'Logo attached — click Save' : 'Логотип загружен — нажмите «Сохранить»');
+    } catch {
+      onNotify(isEn ? 'Failed to process image' : 'Не удалось обработать изображение');
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleLogoPaste = (e: React.ClipboardEvent) => {
+    const file = extractImageFileFromPaste(e);
+    if (!file) return;
+    e.preventDefault();
+    void handleLogoFile(file);
+  };
+
+  const handleSave = () => {
+    const parsedRating = Number(editRating.replace(',', '.'));
+    void onSaveEdit(company.id, {
+      phone: editPhone,
+      telegram: editTelegram,
+      rating: Number.isFinite(parsedRating) && editRating.trim() !== '' ? parsedRating : undefined,
+      logoUrl: editLogoUrl,
+      mapUrl: editMapUrl,
+      websiteStatus: editStatus,
+    });
+  };
+
+  return (
+    <div className="vesper-glass rounded-2xl px-4 py-3.5">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div className="flex min-w-0 items-start gap-3">
+          <CompanyLogo
+            logoUrl={company.logoUrl}
+            websiteUrl={company.currentUrl}
+            niche={company.niche}
+            nicheLabel={company.nicheLabel}
+            monogram={company.monogram}
+            name={company.name}
+            size="sm"
+          />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-display text-[14.5px] font-semibold text-white">
+                {company.name}
+              </p>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium ${statusMeta.textClass}`}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: statusMeta.dotColor }}
+                />
+                {getSiteStatusLabel(company.status, isEn)}
+              </span>
+              {isDup && (
+                <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-200">
+                  {isEn ? 'Duplicate' : 'Дубль'}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-neutral-400">
+              <span>{getCityLabel(company.city, isEn ? 'en' : 'ru')}</span>
+              <span className="text-neutral-600">·</span>
+              <span>
+                {getNicheLabel(company.niche as NicheFilterId, isEn ? 'en' : 'ru') ||
+                  company.nicheLabel}
+              </span>
+              {company.rating > 0 && (
+                <>
+                  <span className="text-neutral-600">·</span>
+                  <span className="inline-flex items-center gap-1 font-mono text-neutral-200">
+                    <Star className="h-3 w-3 fill-amber-300 text-amber-300" />
+                    {company.rating.toFixed(1)}
+                  </span>
+                </>
+              )}
+              {company.phone && (
+                <>
+                  <span className="text-neutral-600">·</span>
+                  <span className="font-mono text-neutral-300">{company.phone}</span>
+                </>
+              )}
+              {company.telegramHandle && (
+                <>
+                  <span className="text-neutral-600">·</span>
+                  <span className="inline-flex items-center gap-1 font-mono text-sky-300">
+                    <Send className="h-3 w-3" />@{company.telegramHandle}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            disabled={isDeleting || isSaving}
+            onClick={() => onToggleEdit(company.id)}
+            className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] transition-colors disabled:opacity-50 ${
+              isEditing
+                ? 'border-white/30 bg-white/[0.14] text-white'
+                : 'border-white/[0.1] bg-white/[0.03] text-neutral-300 hover:border-white/25 hover:text-white'
+            }`}
+          >
+            {isEditing ? (
+              <>
+                <X className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Close' : 'Закрыть'}</span>
+              </>
+            ) : (
+              <>
+                <Pencil className="h-3.5 w-3.5" />
+                <span>{isEn ? 'Edit' : 'Править'}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={isDeleting || isSaving}
+            onClick={() => void onDelete(company.id)}
+            aria-label={isEn ? `Delete ${company.name}` : `Удалить ${company.name}`}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[12px] text-neutral-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200 disabled:opacity-50"
+          >
+            {isDeleting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-300" />
+            ) : (
+              <Trash2 className="h-3.5 w-3.5" />
+            )}
+            <span>{isEn ? 'Delete' : 'Удалить'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Quick Edit Form */}
+      {isEditing && (
+        <div
+          onPaste={handleLogoPaste}
+          className="mt-3.5 grid grid-cols-1 gap-2.5 border-t border-white/[0.07] pt-3.5 sm:grid-cols-2 lg:grid-cols-5"
+        >
+          <div>
+            <label className="text-[11px] text-neutral-500">
+              {isEn ? 'Phone' : 'Телефон'}
+            </label>
+            <input
+              type="text"
+              value={editPhone}
+              onChange={(e) => setEditPhone(e.target.value)}
+              placeholder="+7 (999) 123-45-67"
+              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="text-[11px] text-neutral-500">Telegram</label>
+            <input
+              type="text"
+              value={editTelegram}
+              onChange={(e) => setEditTelegram(e.target.value)}
+              placeholder="@username"
+              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="text-[11px] text-neutral-500">
+              {isEn ? 'Rating' : 'Рейтинг'}
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={5}
+              step={0.1}
+              value={editRating}
+              onChange={(e) => setEditRating(e.target.value)}
+              placeholder="4.8"
+              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="text-[11px] text-neutral-500">
+              {isEn ? 'Website status' : 'Статус сайта'}
+            </label>
+            <select
+              value={editStatus}
+              onChange={(e) => setEditStatus(e.target.value as SiteStatus)}
+              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12.5px] text-white focus:border-white/30 focus:outline-none"
+            >
+              {WEBSITE_STATUS_VALUES.map((val) => (
+                <option key={val} value={val} className="bg-[#0B0B0F]">
+                  {getSiteStatusLabel(val, isEn)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-2">
+            <label className="text-[11px] text-neutral-500">
+              {isEn ? 'Logo (URL, file or Ctrl+V)' : 'Логотип (URL, файл или Ctrl+V)'}
+            </label>
+            <div className="mt-1 flex items-center gap-1.5">
+              <input
+                type="text"
+                value={editLogoUrl}
+                onChange={(e) => setEditLogoUrl(e.target.value)}
+                placeholder="https://example.com/logo.png"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  e.target.value = '';
+                  void handleLogoFile(file);
+                }}
+              />
+              <button
+                type="button"
+                disabled={uploadingLogo}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.06] px-2.5 text-[11.5px] font-medium text-neutral-200 transition-colors hover:border-white/30 hover:bg-white/[0.12] disabled:opacity-50"
+              >
+                {uploadingLogo ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Paperclip className="h-3.5 w-3.5" />
+                )}
+                <span>{isEn ? 'Upload file' : 'Загрузить файл'}</span>
+              </button>
+              {editLogoUrl && (
+                <img
+                  src={editLogoUrl}
+                  alt="logo"
+                  referrerPolicy="no-referrer"
+                  className="h-9 w-9 shrink-0 rounded-lg border border-white/[0.12] bg-black object-cover"
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-2">
+            <label className="text-[11px] text-neutral-500">
+              {isEn ? 'Map link (map_url)' : 'Карточка на карте (map_url)'}
+            </label>
+            <input
+              type="text"
+              value={editMapUrl}
+              onChange={(e) => setEditMapUrl(e.target.value)}
+              placeholder={
+                isEn
+                  ? 'https://yandex.ru/maps/... or https://2gis.ru/...'
+                  : 'https://yandex.ru/maps/... или https://2gis.ru/...'
+              }
+              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex items-end gap-1.5">
+            <button
+              type="button"
+              disabled={isSaving || uploadingLogo}
+              onClick={handleSave}
+              className="inline-flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-white px-3 text-[12.5px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
+            >
+              {isSaving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="h-3.5 w-3.5" />
+              )}
+              <span>{isEn ? 'Save' : 'Сохранить'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
+AdminCompanyRow.displayName = 'AdminCompanyRow';
 
 export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   platformUsers,
@@ -194,6 +577,9 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   onNotify,
 }) => {
   const { language, copy } = useLanguage();
+  const isEn = language === 'en';
+  const dateLocale = isEn ? 'en-US' : 'ru-RU';
+
   const [subTab, setSubTab] = useState<
     'companies' | 'autoflow' | 'reports' | 'tickets' | 'cases' | 'members'
   >('companies');
@@ -236,7 +622,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     if (res.error) {
       onNotify(res.error);
     } else {
-      onNotify(`Список участников обновлён: ${res.count}`);
+      onNotify(isEn ? `Members refreshed: ${res.count}` : `Список участников обновлён: ${res.count}`);
     }
   };
 
@@ -248,16 +634,17 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     if (res.error) {
       onNotify(res.error);
     } else {
-      onNotify(`Обращения обновлены: ${res.count}`);
+      onNotify(isEn ? `Tickets refreshed: ${res.count}` : `Обращения обновлены: ${res.count}`);
     }
   };
 
   // Companies state
   const [companyQuery, setCompanyQuery] = useState('');
-  const [onlyDuplicates, setOnlyDuplicates] = useState(false);
+  const [companyFilter, setCompanyFilter] = useState<CompanyFilter>('all');
   const [showAddCompanyForm, setShowAddCompanyForm] = useState(false);
   const [companyPage, setCompanyPage] = useState(1);
   const companiesListTopRef = useRef<HTMLDivElement | null>(null);
+  const quickLogoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Quick-add company form state
   const [newName, setNewName] = useState('');
@@ -268,18 +655,13 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   const [newRating, setNewRating] = useState('4.8');
   const [newMapUrl, setNewMapUrl] = useState('');
   const [newLogoUrl, setNewLogoUrl] = useState('');
+  const [uploadingQuickLogo, setUploadingQuickLogo] = useState(false);
   const [newWebsiteStatus, setNewWebsiteStatus] = useState<SiteStatus>('no_site');
   const [creatingCompany, setCreatingCompany] = useState(false);
   const [companyFormError, setCompanyFormError] = useState<string | null>(null);
 
   // Inline company edit & 1-click delete state
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
-  const [editPhone, setEditPhone] = useState('');
-  const [editTelegram, setEditTelegram] = useState('');
-  const [editRating, setEditRating] = useState('');
-  const [editLogoUrl, setEditLogoUrl] = useState('');
-  const [editMapUrl, setEditMapUrl] = useState('');
-  const [editStatus, setEditStatus] = useState<SiteStatus>('no_site');
   const [savingCompanyId, setSavingCompanyId] = useState<string | null>(null);
   const [deletingCompanyId, setDeletingCompanyId] = useState<string | null>(null);
 
@@ -287,8 +669,8 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   const [caseClient, setCaseClient] = useState('');
   const [caseCity, setCaseCity] = useState(defaultCity);
   const [caseNiche, setCaseNiche] = useState('');
-  const [caseFormat, setCaseFormat] = useState('Лендинг под заявки');
-  const [caseDuration, setCaseDuration] = useState('10 дней');
+  const [caseFormat, setCaseFormat] = useState(isEn ? 'Lead-gen landing page' : 'Лендинг под заявки');
+  const [caseDuration, setCaseDuration] = useState(isEn ? '10 days' : '10 дней');
   const [caseAmount, setCaseAmount] = useState('120000');
   const [caseResult, setCaseResult] = useState('');
   const [caseUrl, setCaseUrl] = useState('');
@@ -298,6 +680,11 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
   const noSiteCount = useMemo(
     () => businesses.filter((b) => b.status === 'no_site').length,
+    [businesses]
+  );
+
+  const hasSiteCount = useMemo(
+    () => businesses.filter((b) => b.status !== 'no_site').length,
     [businesses]
   );
 
@@ -342,7 +729,9 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   const filteredCompanies = useMemo(() => {
     const q = companyQuery.trim().toLowerCase();
     return businesses.filter((b) => {
-      if (onlyDuplicates && !duplicateCompanyIds.has(b.id)) return false;
+      if (companyFilter === 'no_site' && b.status !== 'no_site') return false;
+      if (companyFilter === 'has_site' && b.status === 'no_site') return false;
+      if (companyFilter === 'duplicates' && !duplicateCompanyIds.has(b.id)) return false;
       if (!q) return true;
       return (
         b.name.toLowerCase().includes(q) ||
@@ -352,14 +741,14 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         (b.telegramHandle ?? '').toLowerCase().includes(q)
       );
     });
-  }, [businesses, companyQuery, onlyDuplicates, duplicateCompanyIds]);
+  }, [businesses, companyQuery, companyFilter, duplicateCompanyIds]);
 
   const totalCompanyPages = Math.max(1, Math.ceil(filteredCompanies.length / PAGE_SIZE));
   const safeCompanyPage = Math.min(companyPage, totalCompanyPages);
 
   useEffect(() => {
     setCompanyPage(1);
-  }, [companyQuery, onlyDuplicates]);
+  }, [companyQuery, companyFilter]);
 
   const paginatedCompanies = useMemo(() => {
     const start = (safeCompanyPage - 1) * PAGE_SIZE;
@@ -388,22 +777,51 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       onNotify(res.error);
       return;
     }
-    onNotify('Сохранено');
+    onNotify(isEn ? 'Saved' : 'Сохранено');
+  };
+
+  const handleQuickLogoFile = async (file: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify(isEn ? 'Please select an image file' : 'Выберите файл изображения');
+      return;
+    }
+    if (file.size > 6 * 1024 * 1024) {
+      onNotify(isEn ? 'Image is too large (max 6 MB)' : 'Файл слишком большой (макс. 6 МБ)');
+      return;
+    }
+    setUploadingQuickLogo(true);
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 360, 0.85);
+      setNewLogoUrl(dataUrl);
+      onNotify(isEn ? 'Logo attached' : 'Логотип прикреплён');
+    } catch {
+      onNotify(isEn ? 'Failed to process image' : 'Не удалось обработать изображение');
+    } finally {
+      setUploadingQuickLogo(false);
+    }
+  };
+
+  const handleQuickLogoPaste = (e: React.ClipboardEvent) => {
+    const file = extractImageFileFromPaste(e);
+    if (!file) return;
+    e.preventDefault();
+    void handleQuickLogoFile(file);
   };
 
   const handleCreateCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     setCompanyFormError(null);
     if (!newName.trim()) {
-      setCompanyFormError('Укажите название компании.');
+      setCompanyFormError(isEn ? 'Enter company name.' : 'Укажите название компании.');
       return;
     }
     if (!newCity.trim()) {
-      setCompanyFormError('Укажите город.');
+      setCompanyFormError(isEn ? 'Enter city.' : 'Укажите город.');
       return;
     }
     if (!newCategory.trim()) {
-      setCompanyFormError('Укажите нишу (категорию).');
+      setCompanyFormError(isEn ? 'Enter niche (category).' : 'Укажите нишу (категорию).');
       return;
     }
 
@@ -437,62 +855,64 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     setNewMapUrl('');
     setNewLogoUrl('');
     setNewWebsiteStatus('no_site');
-    onNotify('Компания добавлена в базу платформы');
+    onNotify(isEn ? 'Company added to platform database' : 'Компания добавлена в базу платформы');
   };
 
-  const startEditCompany = (company: Business) => {
-    setEditingCompanyId(company.id);
-    setEditPhone(company.phone || '');
-    setEditTelegram(company.telegramHandle ? `@${company.telegramHandle}` : '');
-    setEditRating(String(company.rating || ''));
-    setEditLogoUrl(company.logoUrl || '');
-    setEditMapUrl(company.mapUrl || '');
-    setEditStatus(company.status);
-  };
+  const handleToggleEditCompany = useCallback((companyId: string) => {
+    setEditingCompanyId((prev) => (prev === companyId ? null : companyId));
+  }, []);
 
-  const handleSaveCompanyEdit = async (companyId: string) => {
-    const parsedRating = Number(editRating.replace(',', '.'));
-    setSavingCompanyId(companyId);
-    const res = await onAdminUpdateCompany(companyId, {
-      phone: editPhone,
-      telegram: editTelegram,
-      rating: Number.isFinite(parsedRating) && editRating.trim() !== '' ? parsedRating : undefined,
-      logoUrl: editLogoUrl,
-      mapUrl: editMapUrl,
-      websiteStatus: editStatus,
-    });
-    setSavingCompanyId(null);
+  const handleSaveCompanyEdit = useCallback(
+    async (
+      companyId: string,
+      patch: {
+        phone: string;
+        telegram: string;
+        rating?: number;
+        logoUrl: string;
+        mapUrl: string;
+        websiteStatus: SiteStatus;
+      }
+    ) => {
+      setSavingCompanyId(companyId);
+      const res = await onAdminUpdateCompany(companyId, patch);
+      setSavingCompanyId(null);
 
-    if (res.error) {
-      onNotify(res.error);
-      return;
-    }
+      if (res.error) {
+        onNotify(res.error);
+        return;
+      }
 
-    setEditingCompanyId(null);
-    onNotify('Изменения сохранены');
-  };
+      setEditingCompanyId(null);
+      onNotify(isEn ? 'Changes saved' : 'Изменения сохранены');
+    },
+    [onAdminUpdateCompany, onNotify, isEn]
+  );
 
-  const handleDeleteCompany = async (companyId: string) => {
-    setDeletingCompanyId(companyId);
-    const res = await onAdminDeleteCompany(companyId);
-    setDeletingCompanyId(null);
-    if (editingCompanyId === companyId) setEditingCompanyId(null);
-    if (res.error) {
-      onNotify(res.error);
-      return;
-    }
-    onNotify('Компания удалена');
-  };
+  const handleDeleteCompany = useCallback(
+    async (companyId: string) => {
+      setDeletingCompanyId(companyId);
+      const res = await onAdminDeleteCompany(companyId);
+      setDeletingCompanyId(null);
+      setEditingCompanyId((prev) => (prev === companyId ? null : prev));
+      if (res.error) {
+        onNotify(res.error);
+        return;
+      }
+      onNotify(isEn ? 'Company deleted' : 'Компания удалена');
+    },
+    [onAdminDeleteCompany, onNotify, isEn]
+  );
 
   const handleCreateCase = async (e: React.FormEvent) => {
     e.preventDefault();
     setCaseFormError(null);
     if (caseClient.trim().length < 2) {
-      setCaseFormError('Укажите название клиента или проекта.');
+      setCaseFormError(isEn ? 'Enter client or project name.' : 'Укажите название клиента или проекта.');
       return;
     }
     if (!caseUrl.trim()) {
-      setCaseFormError('Укажите ссылку на готовый сайт.');
+      setCaseFormError(isEn ? 'Enter live website URL.' : 'Укажите ссылку на готовый сайт.');
       return;
     }
 
@@ -500,11 +920,11 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     const res = await onPublishCase({
       clientName: caseClient.trim(),
       city: caseCity.trim() || defaultCity,
-      nicheLabel: caseNiche.trim() || 'Локальный бизнес',
-      format: caseFormat.trim() || 'Разработка сайта',
-      duration: caseDuration.trim() || '14 дней',
+      nicheLabel: caseNiche.trim() || (isEn ? 'Local business' : 'Локальный бизнес'),
+      format: caseFormat.trim() || (isEn ? 'Website build' : 'Разработка сайта'),
+      duration: caseDuration.trim() || (isEn ? '14 days' : '14 дней'),
       checkAmount: Math.max(0, Number(caseAmount) || 0),
-      resultMetric: caseResult.trim() || 'Сайт запущен на домене клиента',
+      resultMetric: caseResult.trim() || (isEn ? 'Launched on client domain' : 'Сайт запущен на домене клиента'),
       liveUrl: caseUrl.trim(),
     });
     setCreatingCase(false);
@@ -519,7 +939,11 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     setCaseNiche('');
     setCaseResult('');
     setCaseUrl('');
-    onNotify('Материал добавлен в раздел «Документы и шаблоны»');
+    onNotify(
+      isEn
+        ? 'Material added to Documents & Templates'
+        : 'Материал добавлен в раздел «Документы и шаблоны»'
+    );
   };
 
   const handleToggleCaseVisibility = async (item: CaseStudy) => {
@@ -533,8 +957,12 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     }
     onNotify(
       nextHidden
-        ? 'Материал скрыт из раздела «Документы и шаблоны»'
-        : 'Материал снова отображается'
+        ? isEn
+          ? 'Material hidden from Documents & Templates'
+          : 'Материал скрыт из раздела «Документы и шаблоны»'
+        : isEn
+          ? 'Material is visible again'
+          : 'Материал снова отображается'
     );
   };
 
@@ -548,6 +976,30 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     return supportTickets.filter((t) => t.status === ticketStatusFilter);
   }, [supportTickets, ticketStatusFilter]);
 
+  const roleOptions: { value: AccountRole; label: string }[] = [
+    { value: 'member', label: isEn ? 'Member' : 'Участник' },
+    { value: 'moderator', label: isEn ? 'Moderator' : 'Модератор' },
+    { value: 'admin', label: isEn ? 'Admin' : 'Админ' },
+  ];
+
+  const customBadgeOptions = [
+    { value: '', label: isEn ? 'No badge' : 'Без бейджа' },
+    { value: 'Основатель', label: isEn ? 'Founder' : 'Основатель' },
+    { value: 'Разработчик', label: isEn ? 'Developer' : 'Разработчик' },
+  ];
+
+  const companyFilterTabs: { id: CompanyFilter; label: string; count: number; accent?: boolean }[] = [
+    { id: 'all', label: isEn ? 'All' : 'Все', count: businesses.length },
+    { id: 'no_site', label: isEn ? 'No site' : 'Без сайта', count: noSiteCount },
+    { id: 'has_site', label: isEn ? 'Has site' : 'С сайтом', count: hasSiteCount },
+    {
+      id: 'duplicates',
+      label: isEn ? 'Duplicates' : 'Дубли',
+      count: duplicateCompanyIds.size,
+      accent: true,
+    },
+  ];
+
   return (
     <div className="space-y-5">
       {/* Top 4 Summary KPI Cards */}
@@ -555,7 +1007,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
             <p className="text-[12px] text-neutral-400">
-              {language === 'en' ? 'Companies in DB' : 'Компаний в базе'}
+              {isEn ? 'Companies in DB' : 'Компаний в базе'}
             </p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {businesses.length}
@@ -569,7 +1021,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
             <p className="text-[12px] text-neutral-400">
-              {language === 'en' ? 'No website leads' : 'Компаний без сайта'}
+              {isEn ? 'No website leads' : 'Компаний без сайта'}
             </p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {noSiteCount}
@@ -582,9 +1034,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
-            <p className="text-[12px] text-neutral-400">
-              {copy.admin.tabMembers}
-            </p>
+            <p className="text-[12px] text-neutral-400">{copy.admin.tabMembers}</p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {platformUsers.length}
             </p>
@@ -597,7 +1047,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         <div className="vesper-glass flex items-center justify-between rounded-2xl px-5 py-4">
           <div>
             <p className="text-[12px] text-neutral-400">
-              {language === 'en' ? 'Active deals' : 'Активных сделок'}
+              {isEn ? 'Active deals' : 'Активных сделок'}
             </p>
             <p className="mt-1 font-mono text-[24px] font-bold tabular-nums text-white">
               {activeDealsCount}
@@ -637,7 +1087,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 }
               }}
               placeholder={
-                language === 'en'
+                isEn
                   ? 'Quick search company in database...'
                   : 'Быстрый поиск компании в базе...'
               }
@@ -804,31 +1254,33 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       {/* SUB-TAB 1: БАЗА КОМПАНИЙ */}
       {subTab === 'companies' && (
         <div className="space-y-4">
-          {/* Quick Toggle to Add Company Manually without blocking quick search */}
+          {/* Quick Toggle to Add Company Manually */}
           <div className="vesper-glass rounded-2xl p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-display text-[15px] font-semibold text-white">
-                  Ручное добавление компании
+                  {isEn ? 'Manual company entry' : 'Ручное добавление компании'}
                 </h3>
                 <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                  Запись сразу попадёт в облачную базу и появится в разделе «Поиск».
+                  {isEn
+                    ? 'The record is saved to the cloud database and appears in Search right away.'
+                    : 'Запись сразу попадёт в облачную базу и появится в разделе «Поиск».'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowAddCompanyForm((v) => !v)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.06] px-3.5 text-[12.5px] font-medium text-white transition-colors hover:border-white/25 hover:bg-white/[0.12]"
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.06] px-3.5 text-[12.5px] font-medium text-white transition-colors hover:border-white/25 hover:bg-white/[0.12]"
               >
                 {showAddCompanyForm ? (
                   <>
                     <X className="h-3.5 w-3.5" />
-                    <span>Свернуть форму</span>
+                    <span>{isEn ? 'Collapse form' : 'Свернуть форму'}</span>
                   </>
                 ) : (
                   <>
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Добавить компанию</span>
+                    <span>{isEn ? 'Add company' : 'Добавить компанию'}</span>
                   </>
                 )}
               </button>
@@ -837,137 +1289,191 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
             {showAddCompanyForm && (
               <form
                 onSubmit={handleCreateCompany}
+                onPaste={handleQuickLogoPaste}
                 className="mt-4 space-y-4 border-t border-white/[0.08] pt-4"
               >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">
+                      {isEn ? 'Name *' : 'Название *'}
+                    </label>
+                    <input
+                      type="text"
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      placeholder={isEn ? 'DentaPro Clinic' : 'Стоматология ДентаПро'}
+                      className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Название *</label>
-                <input
-                  type="text"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Стоматология ДентаПро"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">
+                      {isEn ? 'Niche *' : 'Ниша *'}
+                    </label>
+                    <input
+                      type="text"
+                      value={newCategory}
+                      onChange={(e) => setNewCategory(e.target.value)}
+                      placeholder={isEn ? 'Dentistry, Barbershop...' : 'Стоматология, Барбершоп...'}
+                      className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
 
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Ниша *</label>
-                <input
-                  type="text"
-                  value={newCategory}
-                  onChange={(e) => setNewCategory(e.target.value)}
-                  placeholder="Стоматология, Барбершоп..."
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">
+                      {isEn ? 'City *' : 'Город *'}
+                    </label>
+                    <input
+                      type="text"
+                      value={newCity}
+                      onChange={(e) => setNewCity(e.target.value)}
+                      placeholder={isEn ? 'Moscow' : 'Москва'}
+                      className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
 
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Город *</label>
-                <input
-                  type="text"
-                  value={newCity}
-                  onChange={(e) => setNewCity(e.target.value)}
-                  placeholder="Москва"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">
+                      {isEn ? 'Website status' : 'Статус сайта'}
+                    </label>
+                    <select
+                      value={newWebsiteStatus}
+                      onChange={(e) => setNewWebsiteStatus(e.target.value as SiteStatus)}
+                      className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] px-3 text-[13px] text-white focus:border-white/30 focus:outline-none"
+                    >
+                      {WEBSITE_STATUS_VALUES.map((val) => (
+                        <option key={val} value={val} className="bg-[#0B0B0F]">
+                          {getSiteStatusLabel(val, isEn)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Статус сайта</label>
-                <select
-                  value={newWebsiteStatus}
-                  onChange={(e) => setNewWebsiteStatus(e.target.value as SiteStatus)}
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] px-3 text-[13px] text-white focus:border-white/30 focus:outline-none"
-                >
-                  {WEBSITE_STATUS_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value} className="bg-[#0B0B0F]">
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">
+                      {isEn ? 'Phone' : 'Телефон'}
+                    </label>
+                    <input
+                      type="text"
+                      value={newPhone}
+                      onChange={(e) => setNewPhone(e.target.value)}
+                      placeholder="+7 (999) 123-45-67"
+                      className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
 
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Телефон</label>
-                <input
-                  type="text"
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  placeholder="+7 (999) 123-45-67"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">Telegram</label>
+                    <input
+                      type="text"
+                      value={newTelegram}
+                      onChange={(e) => setNewTelegram(e.target.value)}
+                      placeholder="@company_tg"
+                      className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
 
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Telegram</label>
-                <input
-                  type="text"
-                  value={newTelegram}
-                  onChange={(e) => setNewTelegram(e.target.value)}
-                  placeholder="@company_tg"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">
+                      {isEn ? 'Rating (0–5)' : 'Рейтинг (0–5)'}
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={5}
+                      step={0.1}
+                      value={newRating}
+                      onChange={(e) => setNewRating(e.target.value)}
+                      placeholder="4.8"
+                      className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
 
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Рейтинг (0–5)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={5}
-                  step={0.1}
-                  value={newRating}
-                  onChange={(e) => setNewRating(e.target.value)}
-                  placeholder="4.8"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
+                  <div>
+                    <label className="text-[11.5px] text-neutral-400">
+                      {isEn ? 'Map link' : 'Ссылка на карты'}
+                    </label>
+                    <input
+                      type="text"
+                      value={newMapUrl}
+                      onChange={(e) => setNewMapUrl(e.target.value)}
+                      placeholder="https://yandex.ru/maps/..."
+                      className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                    />
+                  </div>
 
-              <div>
-                <label className="text-[11.5px] text-neutral-400">Ссылка на карты</label>
-                <input
-                  type="text"
-                  value={newMapUrl}
-                  onChange={(e) => setNewMapUrl(e.target.value)}
-                  placeholder="https://yandex.ru/maps/..."
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <label className="text-[11.5px] text-neutral-400">
+                      {isEn
+                        ? 'Logo (URL, upload file or paste with Ctrl+V)'
+                        : 'Логотип (URL, загрузите файл или вставьте через Ctrl+V)'}
+                    </label>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                      <input
+                        type="text"
+                        value={newLogoUrl}
+                        onChange={(e) => setNewLogoUrl(e.target.value)}
+                        placeholder={
+                          isEn
+                            ? 'https://example.com/logo.png (optional)'
+                            : 'https://example.com/logo.png (необязательно — иначе подтянется иконка ниши)'
+                        }
+                        className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
+                      />
+                      <input
+                        ref={quickLogoInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] ?? null;
+                          e.target.value = '';
+                          void handleQuickLogoFile(file);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingQuickLogo}
+                        onClick={() => quickLogoInputRef.current?.click()}
+                        className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.14] bg-white/[0.06] px-3.5 text-[12.5px] font-medium text-neutral-200 transition-colors hover:border-white/30 hover:bg-white/[0.12] disabled:opacity-50"
+                      >
+                        {uploadingQuickLogo ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Paperclip className="h-3.5 w-3.5" />
+                        )}
+                        <span>{isEn ? 'Upload file' : 'Загрузить файл'}</span>
+                      </button>
+                      {newLogoUrl && (
+                        <img
+                          src={newLogoUrl}
+                          alt="logo preview"
+                          referrerPolicy="no-referrer"
+                          className="h-10 w-10 shrink-0 rounded-xl border border-white/[0.12] bg-black object-cover"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
 
-              <div className="sm:col-span-2 lg:col-span-4">
-                <label className="text-[11.5px] text-neutral-400">
-                  Ссылка на логотип (logo_url)
-                </label>
-                <input
-                  type="text"
-                  value={newLogoUrl}
-                  onChange={(e) => setNewLogoUrl(e.target.value)}
-                  placeholder="https://example.com/logo.png (необязательно — иначе подтянется фавикон или иконка ниши)"
-                  className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {companyFormError && (
-              <p className="text-[12.5px] text-rose-400">{companyFormError}</p>
-            )}
+                {companyFormError && (
+                  <p className="text-[12.5px] text-rose-400">{companyFormError}</p>
+                )}
 
                 <button
                   type="submit"
-                  disabled={creatingCompany}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+                  disabled={creatingCompany || uploadingQuickLogo}
+                  className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
                 >
                   {creatingCompany ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Добавляем...
+                      {isEn ? 'Adding...' : 'Добавляем...'}
                     </>
                   ) : (
                     <>
                       <Plus className="h-4 w-4" />
-                      Добавить в базу
+                      {isEn ? 'Add to database' : 'Добавить в базу'}
                     </>
                   )}
                 </button>
@@ -975,271 +1481,97 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
             )}
           </div>
 
-          {/* Companies Search, Duplicate Filter, Inline Edit & 1-Click Delete */}
+          {/* Companies 1-Row Quick Filters, Search, Clear Search & Memoized Rows */}
           <div ref={companiesListTopRef} className="scroll-mt-20 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-[13px] font-medium text-neutral-300">
-                  Компании в базе{' '}
-                  <span className="font-mono text-neutral-500">({filteredCompanies.length})</span>
-                </p>
-
-                <button
-                  type="button"
-                  onClick={() => setOnlyDuplicates((prev) => !prev)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-[12px] font-medium transition-colors ${
-                    onlyDuplicates
-                      ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                      : 'border-white/[0.1] bg-white/[0.03] text-neutral-400 hover:border-white/[0.2] hover:text-white'
-                  }`}
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Только дубли</span>
-                  <span className="font-mono text-[11px] tabular-nums opacity-80">
-                    {duplicateCompanyIds.size}
-                  </span>
-                </button>
+            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.1] bg-black/55 p-1">
+                {companyFilterTabs.map((tab) => {
+                  const active = companyFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setCompanyFilter(tab.id)}
+                      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[12px] font-medium transition-colors ${
+                        active
+                          ? tab.accent
+                            ? 'bg-amber-400/90 text-black'
+                            : 'bg-white text-black'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {tab.accent && <Copy className="h-3 w-3" />}
+                      <span>{tab.label}</span>
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          active ? 'text-black/70' : 'text-neutral-500'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="relative w-full sm:w-80">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
-                <input
-                  type="text"
-                  value={companyQuery}
-                  onChange={(e) => setCompanyQuery(e.target.value)}
-                  placeholder="Поиск по названию, городу, телефону..."
-                  className="h-9.5 w-full rounded-xl border border-white/[0.1] bg-black/55 pl-8.5 pr-3 text-[12.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
-                />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 sm:w-72 sm:flex-none">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-500" />
+                  <input
+                    type="text"
+                    value={companyQuery}
+                    onChange={(e) => setCompanyQuery(e.target.value)}
+                    placeholder={
+                      isEn
+                        ? 'Search by name, city, phone...'
+                        : 'Поиск по названию, городу, телефону...'
+                    }
+                    className="h-9.5 w-full rounded-xl border border-white/[0.1] bg-black/55 pl-8.5 pr-3 text-[12.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
+                  />
+                </div>
+                {(companyQuery || companyFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCompanyQuery('');
+                      setCompanyFilter('all');
+                    }}
+                    className="inline-flex h-9.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.04] px-3 text-[12px] font-medium text-neutral-300 transition-colors hover:border-white/25 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>{isEn ? 'Clear search' : 'Очистить поиск'}</span>
+                  </button>
+                )}
               </div>
             </div>
 
             {paginatedCompanies.length === 0 ? (
               <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13px] text-neutral-400">
-                {onlyDuplicates
-                  ? 'Дублей среди компаний не обнаружено.'
-                  : 'Компании по вашему запросу не найдены.'}
+                {companyFilter === 'duplicates'
+                  ? isEn
+                    ? 'No duplicate companies found.'
+                    : 'Дублей среди компаний не обнаружено.'
+                  : isEn
+                    ? 'No companies match your search.'
+                    : 'Компании по вашему запросу не найдены.'}
               </div>
             ) : (
               <div className="space-y-2">
-                {paginatedCompanies.map((company) => {
-                  const statusMeta = STATUS_META[company.status];
-                  const isEditing = editingCompanyId === company.id;
-                  const isSaving = savingCompanyId === company.id;
-                  const isDeleting = deletingCompanyId === company.id;
-                  const isDup = duplicateCompanyIds.has(company.id);
-
-                  return (
-                    <div
-                      key={company.id}
-                      className="vesper-glass rounded-2xl px-4 py-3.5"
-                    >
-                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                        <div className="flex min-w-0 items-start gap-3">
-                          <CompanyLogo
-                            logoUrl={company.logoUrl}
-                            websiteUrl={company.currentUrl}
-                            niche={company.niche}
-                            nicheLabel={company.nicheLabel}
-                            monogram={company.monogram}
-                            name={company.name}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="font-display text-[14.5px] font-semibold text-white">
-                                {company.name}
-                              </p>
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium ${statusMeta.textClass}`}
-                            >
-                              <span
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{ backgroundColor: statusMeta.dotColor }}
-                              />
-                              {statusMeta.label}
-                            </span>
-                            {isDup && (
-                              <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-200">
-                                Дубль
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-neutral-400">
-                            <span>{company.city}</span>
-                            <span className="text-neutral-600">·</span>
-                            <span>{company.nicheLabel}</span>
-                            {company.rating > 0 && (
-                              <>
-                                <span className="text-neutral-600">·</span>
-                                <span className="inline-flex items-center gap-1 font-mono text-neutral-200">
-                                  <Star className="h-3 w-3 fill-amber-300 text-amber-300" />
-                                  {company.rating.toFixed(1)}
-                                </span>
-                              </>
-                            )}
-                            {company.phone && (
-                              <>
-                                <span className="text-neutral-600">·</span>
-                                <span className="font-mono text-neutral-300">
-                                  {company.phone}
-                                </span>
-                              </>
-                            )}
-                            {company.telegramHandle && (
-                              <>
-                                <span className="text-neutral-600">·</span>
-                                <span className="inline-flex items-center gap-1 font-mono text-sky-300">
-                                  <Send className="h-3 w-3" />@{company.telegramHandle}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={isDeleting || isSaving}
-                            onClick={() =>
-                              isEditing ? setEditingCompanyId(null) : startEditCompany(company)
-                            }
-                            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] transition-colors disabled:opacity-50 ${
-                              isEditing
-                                ? 'border-white/30 bg-white/[0.14] text-white'
-                                : 'border-white/[0.1] bg-white/[0.03] text-neutral-300 hover:border-white/25 hover:text-white'
-                            }`}
-                          >
-                            {isEditing ? (
-                              <>
-                                <X className="h-3.5 w-3.5" />
-                                <span>Закрыть</span>
-                              </>
-                            ) : (
-                              <>
-                                <Pencil className="h-3.5 w-3.5" />
-                                <span>Править</span>
-                              </>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isDeleting || isSaving}
-                            onClick={() => void handleDeleteCompany(company.id)}
-                            aria-label={`Удалить ${company.name}`}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 text-[12px] text-neutral-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200 disabled:opacity-50"
-                          >
-                            {isDeleting ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-300" />
-                            ) : (
-                              <Trash2 className="h-3.5 w-3.5" />
-                            )}
-                            <span>Удалить</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Inline Quick Edit Row */}
-                      {isEditing && (
-                        <div className="mt-3.5 grid grid-cols-1 gap-2.5 border-t border-white/[0.07] pt-3.5 sm:grid-cols-2 lg:grid-cols-5">
-                          <div>
-                            <label className="text-[11px] text-neutral-500">Телефон</label>
-                            <input
-                              type="text"
-                              value={editPhone}
-                              onChange={(e) => setEditPhone(e.target.value)}
-                              placeholder="+7 (999) 123-45-67"
-                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="text-[11px] text-neutral-500">Telegram</label>
-                            <input
-                              type="text"
-                              value={editTelegram}
-                              onChange={(e) => setEditTelegram(e.target.value)}
-                              placeholder="@username"
-                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="text-[11px] text-neutral-500">Рейтинг</label>
-                            <input
-                              type="number"
-                              min={0}
-                              max={5}
-                              step={0.1}
-                              value={editRating}
-                              onChange={(e) => setEditRating(e.target.value)}
-                              placeholder="4.8"
-                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="text-[11px] text-neutral-500">Статус сайта</label>
-                            <select
-                              value={editStatus}
-                              onChange={(e) => setEditStatus(e.target.value as SiteStatus)}
-                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12.5px] text-white focus:border-white/30 focus:outline-none"
-                            >
-                              {WEBSITE_STATUS_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value} className="bg-[#0B0B0F]">
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div className="sm:col-span-2 lg:col-span-2">
-                            <label className="text-[11px] text-neutral-500">
-                              Ссылка на логотип (logo_url)
-                            </label>
-                            <input
-                              type="text"
-                              value={editLogoUrl}
-                              onChange={(e) => setEditLogoUrl(e.target.value)}
-                              placeholder="https://example.com/logo.png"
-                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                            />
-                          </div>
-
-                          <div className="sm:col-span-2 lg:col-span-2">
-                            <label className="text-[11px] text-neutral-500">
-                              Карточка на карте (map_url)
-                            </label>
-                            <input
-                              type="text"
-                              value={editMapUrl}
-                              onChange={(e) => setEditMapUrl(e.target.value)}
-                              placeholder="https://yandex.ru/maps/... или https://2gis.ru/..."
-                              className="mt-1 h-9 w-full rounded-lg border border-white/[0.12] bg-black/60 px-2.5 font-mono text-[12.5px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
-                            />
-                          </div>
-
-                          <div className="flex items-end gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isSaving}
-                              onClick={() => void handleSaveCompanyEdit(company.id)}
-                              className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-white px-3 text-[12.5px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
-                            >
-                              {isSaving ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Check className="h-3.5 w-3.5" />
-                              )}
-                              <span>Сохранить</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                {paginatedCompanies.map((company) => (
+                  <AdminCompanyRow
+                    key={company.id}
+                    company={company}
+                    isDup={duplicateCompanyIds.has(company.id)}
+                    isEditing={editingCompanyId === company.id}
+                    isSaving={savingCompanyId === company.id}
+                    isDeleting={deletingCompanyId === company.id}
+                    isEn={isEn}
+                    onToggleEdit={handleToggleEditCompany}
+                    onSaveEdit={handleSaveCompanyEdit}
+                    onDelete={handleDeleteCompany}
+                    onNotify={onNotify}
+                  />
+                ))}
               </div>
             )}
 
@@ -1257,52 +1589,64 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       {subTab === 'cases' && (
         <div className="space-y-5">
           {/* Quick-Add Material / Case Form */}
-          <form onSubmit={handleCreateCase} className="vesper-glass rounded-2xl p-5 space-y-4">
+          <form onSubmit={handleCreateCase} className="vesper-glass space-y-4 rounded-2xl p-5">
             <div>
               <h3 className="font-display text-[15.5px] font-semibold text-white">
-                Добавить материал в «Документы и шаблоны»
+                {isEn
+                  ? 'Add material to Documents & Templates'
+                  : 'Добавить материал в «Документы и шаблоны»'}
               </h3>
               <p className="mt-0.5 text-[12.5px] text-neutral-400">
-                Публикация сохраняется в облаке и сразу доступна участникам платформы.
+                {isEn
+                  ? 'Published items are saved to the cloud and immediately visible to members.'
+                  : 'Публикация сохраняется в облаке и сразу доступна участникам платформы.'}
               </p>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
-                <label className="text-[11.5px] text-neutral-400">Клиент / проект *</label>
+                <label className="text-[11.5px] text-neutral-400">
+                  {isEn ? 'Client / project *' : 'Клиент / проект *'}
+                </label>
                 <input
                   type="text"
                   value={caseClient}
                   onChange={(e) => setCaseClient(e.target.value)}
-                  placeholder="Клиника ДентаЛюкс"
+                  placeholder={isEn ? 'DentaLux Clinic' : 'Клиника ДентаЛюкс'}
                   className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[11.5px] text-neutral-400">Город</label>
+                <label className="text-[11.5px] text-neutral-400">
+                  {isEn ? 'City' : 'Город'}
+                </label>
                 <input
                   type="text"
                   value={caseCity}
                   onChange={(e) => setCaseCity(e.target.value)}
-                  placeholder="Москва"
+                  placeholder={isEn ? 'Moscow' : 'Москва'}
                   className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[11.5px] text-neutral-400">Ниша</label>
+                <label className="text-[11.5px] text-neutral-400">
+                  {isEn ? 'Niche' : 'Ниша'}
+                </label>
                 <input
                   type="text"
                   value={caseNiche}
                   onChange={(e) => setCaseNiche(e.target.value)}
-                  placeholder="Стоматология, Барбершоп..."
+                  placeholder={isEn ? 'Dentistry, Barbershop...' : 'Стоматология, Барбершоп...'}
                   className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[11.5px] text-neutral-400">Ссылка на сайт *</label>
+                <label className="text-[11.5px] text-neutral-400">
+                  {isEn ? 'Website URL *' : 'Ссылка на сайт *'}
+                </label>
                 <input
                   type="text"
                   value={caseUrl}
@@ -1313,29 +1657,35 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
               </div>
 
               <div>
-                <label className="text-[11.5px] text-neutral-400">Формат работы</label>
+                <label className="text-[11.5px] text-neutral-400">
+                  {isEn ? 'Format' : 'Формат работы'}
+                </label>
                 <input
                   type="text"
                   value={caseFormat}
                   onChange={(e) => setCaseFormat(e.target.value)}
-                  placeholder="Лендинг под заявки"
+                  placeholder={isEn ? 'Lead-gen landing page' : 'Лендинг под заявки'}
                   className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[11.5px] text-neutral-400">Срок</label>
+                <label className="text-[11.5px] text-neutral-400">
+                  {isEn ? 'Duration' : 'Срок'}
+                </label>
                 <input
                   type="text"
                   value={caseDuration}
                   onChange={(e) => setCaseDuration(e.target.value)}
-                  placeholder="10 дней"
+                  placeholder={isEn ? '10 days' : '10 дней'}
                   className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="text-[11.5px] text-neutral-400">Чек в ₽</label>
+                <label className="text-[11.5px] text-neutral-400">
+                  {isEn ? 'Fee (₽)' : 'Чек в ₽'}
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -1348,12 +1698,14 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
               </div>
 
               <div>
-                <label className="text-[11.5px] text-neutral-400">Результат</label>
+                <label className="text-[11.5px] text-neutral-400">
+                  {isEn ? 'Result' : 'Результат'}
+                </label>
                 <input
                   type="text"
                   value={caseResult}
                   onChange={(e) => setCaseResult(e.target.value)}
-                  placeholder="+34 заявки за первый месяц"
+                  placeholder={isEn ? '+34 leads in first month' : '+34 заявки за первый месяц'}
                   className="mt-1 h-10 w-full rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[13px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                 />
               </div>
@@ -1366,17 +1718,17 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
             <button
               type="submit"
               disabled={creatingCase}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
+              className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 active:scale-[0.98] disabled:opacity-50"
             >
               {creatingCase ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Публикуем...
+                  {isEn ? 'Publishing...' : 'Публикуем...'}
                 </>
               ) : (
                 <>
                   <Plus className="h-4 w-4" />
-                  Опубликовать кейс
+                  {isEn ? 'Publish case study' : 'Опубликовать кейс'}
                 </>
               )}
             </button>
@@ -1386,16 +1738,18 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[13px] font-medium text-neutral-300">
-                Материалы раздела «Документы и шаблоны»{' '}
+                {isEn ? 'Materials in Documents & Templates ' : 'Материалы раздела «Документы и шаблоны» '}
                 <span className="font-mono text-neutral-500">
-                  ({cases.length - hiddenCasesCount} видимых · {hiddenCasesCount} скрыто)
+                  {isEn
+                    ? `(${cases.length - hiddenCasesCount} visible · ${hiddenCasesCount} hidden)`
+                    : `(${cases.length - hiddenCasesCount} видимых · ${hiddenCasesCount} скрыто)`}
                 </span>
               </p>
             </div>
 
             {cases.length === 0 ? (
               <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13px] text-neutral-400">
-                Материалов пока нет.
+                {isEn ? 'No materials yet.' : 'Материалов пока нет.'}
               </div>
             ) : (
               <div className="space-y-2">
@@ -1422,7 +1776,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                                 : 'border-emerald-400/25 bg-emerald-500/10 text-emerald-300'
                             }`}
                           >
-                            {hidden ? 'Скрыт' : 'Виден'}
+                            {hidden ? (isEn ? 'Hidden' : 'Скрыт') : isEn ? 'Visible' : 'Виден'}
                           </span>
                           <span className="font-mono text-[12px] font-semibold text-white">
                             {formatRub(item.checkAmount)}
@@ -1431,7 +1785,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                         <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-neutral-400">
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="h-3 w-3 text-neutral-500" />
-                            {item.city}
+                            {getCityLabel(item.city, isEn ? 'en' : 'ru')}
                           </span>
                           <span className="text-neutral-600">·</span>
                           <span>{item.nicheLabel}</span>
@@ -1457,7 +1811,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 text-[12px] text-neutral-300 transition-colors hover:border-white/25 hover:text-white"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
-                            <span>Сайт</span>
+                            <span>{isEn ? 'Website' : 'Сайт'}</span>
                           </a>
                         )}
 
@@ -1465,7 +1819,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleToggleCaseVisibility(item)}
-                          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                          className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
                             hidden
                               ? 'border-white/25 bg-white text-black hover:bg-neutral-200'
                               : 'border-white/[0.1] bg-white/[0.03] text-neutral-300 hover:border-rose-500/35 hover:bg-rose-500/10 hover:text-rose-200'
@@ -1478,7 +1832,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                           ) : (
                             <EyeOff className="h-3.5 w-3.5" />
                           )}
-                          <span>{hidden ? 'Показать' : 'Скрыть'}</span>
+                          <span>{hidden ? (isEn ? 'Show' : 'Показать') : isEn ? 'Hide' : 'Скрыть'}</span>
                         </button>
                       </div>
                     </div>
@@ -1490,26 +1844,30 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB: МОДЕРАЦИЯ РЕПОРТОВ (public.site_reports) */}
+      {/* SUB-TAB: МОДЕРАЦИЯ РЕПОРТОВ */}
       {subTab === 'reports' && (
         <div className="space-y-3.5">
           <div className="vesper-glass flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3.5">
             <div>
               <h3 className="font-display text-[15px] font-semibold text-white">
-                Репорты о найденных сайтах ({siteReports.length})
+                {isEn
+                  ? `Found website reports (${siteReports.length})`
+                  : `Репорты о найденных сайтах (${siteReports.length})`}
               </h3>
               <p className="mt-0.5 text-[12px] text-neutral-400">
-                Соцсети и справочники фильтруются автоматически. При 2 независимых репортах сайт подтверждается автоматически; здесь доступны ручное подтверждение и отклонение.
+                {isEn
+                  ? 'Social links and directories are filtered automatically. Two independent reports auto-confirm a website; manual approval and rejection are available here.'
+                  : 'Соцсети и справочники фильтруются автоматически. При 2 независимых репортах сайт подтверждается автоматически; здесь доступны ручное подтверждение и отклонение.'}
               </p>
             </div>
             <span className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 font-mono text-[11.5px] font-medium text-amber-300">
-              Ожидают: {pendingReportsCount}
+              {isEn ? `Pending: ${pendingReportsCount}` : `Ожидают: ${pendingReportsCount}`}
             </span>
           </div>
 
           {siteReports.length === 0 ? (
             <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13.5px] text-neutral-400">
-              Репортов о найденных сайтах пока нет.
+              {isEn ? 'No website reports yet.' : 'Репортов о найденных сайтах пока нет.'}
             </div>
           ) : (
             <div className="space-y-2">
@@ -1520,10 +1878,19 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                   : `https://${report.reportedUrl}`;
                 const statusBadge =
                   report.status === 'approved'
-                    ? { label: 'Подтверждён', cls: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300' }
+                    ? {
+                        label: isEn ? 'Approved' : 'Подтверждён',
+                        cls: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-300',
+                      }
                     : report.status === 'rejected'
-                      ? { label: 'Отклонён', cls: 'border-rose-400/30 bg-rose-500/15 text-rose-300' }
-                      : { label: 'Ожидает', cls: 'border-amber-400/30 bg-amber-500/15 text-amber-300' };
+                      ? {
+                          label: isEn ? 'Rejected' : 'Отклонён',
+                          cls: 'border-rose-400/30 bg-rose-500/15 text-rose-300',
+                        }
+                      : {
+                          label: isEn ? 'Pending' : 'Ожидает',
+                          cls: 'border-amber-400/30 bg-amber-500/15 text-amber-300',
+                        };
 
                 return (
                   <div
@@ -1533,11 +1900,14 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-display text-[14.5px] font-semibold text-white">
-                          {report.companyName ?? `Компания #${report.companyId.slice(0, 8)}`}
+                          {report.companyName ??
+                            (isEn
+                              ? `Company #${report.companyId.slice(0, 8)}`
+                              : `Компания #${report.companyId.slice(0, 8)}`)}
                         </p>
                         {report.companyCity && (
                           <span className="text-[12px] text-neutral-400">
-                            · {report.companyCity}
+                            · {getCityLabel(report.companyCity, isEn ? 'en' : 'ru')}
                           </span>
                         )}
                         <span
@@ -1562,13 +1932,13 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                           <>
                             <span className="text-neutral-600">·</span>
                             <span className="font-mono text-neutral-300">
-                              от @{report.reporterUsername}
+                              {isEn ? 'by' : 'от'} @{report.reporterUsername}
                             </span>
                           </>
                         )}
                         <span className="text-neutral-600">·</span>
                         <span>
-                          {new Date(report.createdAt).toLocaleDateString('ru-RU', {
+                          {new Date(report.createdAt).toLocaleDateString(dateLocale, {
                             day: 'numeric',
                             month: 'short',
                             hour: '2-digit',
@@ -1588,16 +1958,21 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                             const res = await onModerateSiteReport(report.id, 'approve');
                             setBusyReportId(null);
                             if (res.error) onNotify(res.error);
-                            else onNotify('Сайт подтверждён, компания скрыта из «Без сайта»');
+                            else
+                              onNotify(
+                                isEn
+                                  ? 'Website confirmed, company moved out of No website'
+                                  : 'Сайт подтверждён, компания скрыта из «Без сайта»'
+                              );
                           }}
-                          className="inline-flex h-8.5 items-center gap-1.5 rounded-lg bg-white px-3 text-[12px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
+                          className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 text-[12px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
                         >
                           {isBusy ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
                             <Check className="h-3.5 w-3.5" />
                           )}
-                          <span>Подтвердить</span>
+                          <span>{isEn ? 'Approve' : 'Подтвердить'}</span>
                         </button>
                         <button
                           type="button"
@@ -1607,12 +1982,12 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                             const res = await onModerateSiteReport(report.id, 'reject');
                             setBusyReportId(null);
                             if (res.error) onNotify(res.error);
-                            else onNotify('Репорт отклонён');
+                            else onNotify(isEn ? 'Report rejected' : 'Репорт отклонён');
                           }}
-                          className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 text-[12px] font-medium text-neutral-300 transition-colors hover:border-rose-500/35 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-50"
+                          className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 text-[12px] font-medium text-neutral-300 transition-colors hover:border-rose-500/35 hover:bg-rose-500/10 hover:text-rose-200 disabled:opacity-50"
                         >
                           <X className="h-3.5 w-3.5" />
-                          <span>Отклонить</span>
+                          <span>{isEn ? 'Reject' : 'Отклонить'}</span>
                         </button>
                       </div>
                     )}
@@ -1624,16 +1999,20 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB: ОБРАЩЕНИЯ И БАГИ (public.support_tickets) */}
+      {/* SUB-TAB: ОБРАЩЕНИЯ И БАГИ */}
       {subTab === 'tickets' && (
         <div className="space-y-3.5">
           <div className="vesper-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3.5">
             <div>
               <h3 className="font-display text-[15px] font-semibold text-white">
-                Обращения и баги ({supportTickets.length})
+                {isEn
+                  ? `Support tickets & bugs (${supportTickets.length})`
+                  : `Обращения и баги (${supportTickets.length})`}
               </h3>
               <p className="mt-0.5 text-[12px] text-neutral-400">
-                Заявки из формы «Предложить идею или сообщить о баге» в таблице support_tickets.
+                {isEn
+                  ? 'Submissions from the "Suggest an idea or report a bug" form.'
+                  : 'Заявки из формы «Предложить идею или сообщить о баге».'}
               </p>
             </div>
 
@@ -1641,17 +2020,20 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
               <div className="inline-flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#09090b] p-1">
                 {(
                   [
-                    { id: 'all', label: 'Все' },
-                    { id: 'new', label: `Новые (${newTicketsCount})` },
-                    { id: 'in_progress', label: 'В работе' },
-                    { id: 'resolved', label: 'Решено' },
+                    { id: 'all', label: isEn ? 'All' : 'Все' },
+                    {
+                      id: 'new',
+                      label: isEn ? `New (${newTicketsCount})` : `Новые (${newTicketsCount})`,
+                    },
+                    { id: 'in_progress', label: isEn ? 'In progress' : 'В работе' },
+                    { id: 'resolved', label: isEn ? 'Resolved' : 'Решено' },
                   ] as const
                 ).map((f) => (
                   <button
                     key={f.id}
                     type="button"
                     onClick={() => setTicketStatusFilter(f.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors ${
                       ticketStatusFilter === f.id
                         ? 'bg-white text-black'
                         : 'text-neutral-400 hover:text-white'
@@ -1667,12 +2049,12 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                   type="button"
                   disabled={refreshingTickets}
                   onClick={() => void handleManualRefreshTickets()}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[12px] font-medium text-neutral-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+                  className="inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-xl border border-white/[0.1] bg-black/55 px-3 text-[12px] font-medium text-neutral-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${refreshingTickets ? 'animate-spin' : ''}`}
                   />
-                  <span>Обновить список</span>
+                  <span>{isEn ? 'Refresh' : 'Обновить список'}</span>
                 </button>
               )}
             </div>
@@ -1681,13 +2063,17 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
           {filteredTickets.length === 0 ? (
             <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13.5px] text-neutral-400">
               {ticketStatusFilter === 'all'
-                ? 'Обращений и баг-репортов пока нет.'
-                : 'Заявок с выбранным статусом не найдено.'}
+                ? isEn
+                  ? 'No tickets or bug reports yet.'
+                  : 'Обращений и баг-репортов пока нет.'
+                : isEn
+                  ? 'No tickets match the selected status.'
+                  : 'Заявок с выбранным статусом не найдено.'}
             </div>
           ) : (
             <div className="space-y-2.5">
               {filteredTickets.map((ticket) => {
-                const statusMeta = TICKET_STATUS_META[ticket.status];
+                const statusMeta = getTicketStatusMeta(ticket.status, isEn);
                 const isBusy = busyTicketId === ticket.id;
 
                 return (
@@ -1698,7 +2084,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-neutral-200">
-                          {TICKET_CATEGORY_LABELS[ticket.category]}
+                          {getTicketCategoryLabel(ticket.category, isEn)}
                         </span>
                         <span
                           className={`rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium ${statusMeta.badgeCls}`}
@@ -1730,7 +2116,7 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                         )}
                         <span>·</span>
                         <span className="font-mono tabular-nums">
-                          {new Date(ticket.createdAt).toLocaleDateString('ru-RU', {
+                          {new Date(ticket.createdAt).toLocaleDateString(dateLocale, {
                             day: 'numeric',
                             month: 'short',
                             hour: '2-digit',
@@ -1744,9 +2130,9 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         {(
                           [
-                            { id: 'new', label: 'Новая' },
-                            { id: 'in_progress', label: 'В работе' },
-                            { id: 'resolved', label: 'Решено' },
+                            { id: 'new', label: isEn ? 'New' : 'Новая' },
+                            { id: 'in_progress', label: isEn ? 'In progress' : 'В работе' },
+                            { id: 'resolved', label: isEn ? 'Resolved' : 'Решено' },
                           ] as const
                         ).map((opt) => {
                           const isCurrent = ticket.status === opt.id;
@@ -1763,9 +2149,14 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                                 );
                                 setBusyTicketId(null);
                                 if (res.error) onNotify(res.error);
-                                else onNotify(`Статус заявки обновлён: ${opt.label}`);
+                                else
+                                  onNotify(
+                                    isEn
+                                      ? `Ticket status updated: ${opt.label}`
+                                      : `Статус заявки обновлён: ${opt.label}`
+                                  );
                               }}
-                              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-60 ${
+                              className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-[12px] font-medium transition-colors disabled:opacity-60 ${
                                 isCurrent
                                   ? 'border-white bg-white font-semibold text-black'
                                   : 'border-white/[0.1] bg-white/[0.03] text-neutral-300 hover:border-white/25 hover:text-white'
@@ -1799,7 +2190,11 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 type="text"
                 value={userQuery}
                 onChange={(e) => setUserQuery(e.target.value)}
-                placeholder="Поиск участника по имени, @username или городу..."
+                placeholder={
+                  isEn
+                    ? 'Search member by name, @username or city...'
+                    : 'Поиск участника по имени, @username или городу...'
+                }
                 className="h-11 w-full rounded-2xl border border-white/[0.1] bg-black/55 pl-10 pr-4 text-[13.5px] text-white placeholder:text-neutral-500 focus:border-white/30 focus:outline-none"
               />
             </div>
@@ -1808,17 +2203,17 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 type="button"
                 disabled={refreshingUsers}
                 onClick={() => void handleManualRefreshUsers()}
-                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-black/55 px-4 text-[13px] font-medium text-neutral-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+                className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-white/[0.1] bg-black/55 px-4 text-[13px] font-medium text-neutral-200 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${refreshingUsers ? 'animate-spin' : ''}`} />
-                <span>Обновить список</span>
+                <span>{isEn ? 'Refresh list' : 'Обновить список'}</span>
               </button>
             )}
           </div>
 
           {filteredUsers.length === 0 ? (
             <div className="rounded-2xl border border-white/[0.08] bg-white/[0.02] p-10 text-center text-[13.5px] text-neutral-400">
-              Участники по вашему запросу не найдены.
+              {isEn ? 'No members match your search.' : 'Участники по вашему запросу не найдены.'}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -1854,7 +2249,10 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                               {user.name}
                             </p>
                             {isUserVerified && (
-                              <span title="Верифицирован" className="inline-flex text-sky-400">
+                              <span
+                                title={isEn ? 'Verified' : 'Верифицирован'}
+                                className="inline-flex text-sky-400"
+                              >
                                 <BadgeCheck className="h-4 w-4" />
                               </span>
                             )}
@@ -1866,13 +2264,25 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                                 ) : (
                                   <Code2 className="h-2.5 w-2.5" />
                                 )}
-                                {user.customBadge}
+                                {user.customBadge === 'Основатель' && isEn
+                                  ? 'Founder'
+                                  : user.customBadge === 'Разработчик' && isEn
+                                    ? 'Developer'
+                                    : user.customBadge}
                               </span>
                             )}
-                            {(currentRole === 'admin' || currentRole === 'moderator' || currentRole === 'curator') && (
+                            {(currentRole === 'admin' ||
+                              currentRole === 'moderator' ||
+                              currentRole === 'curator') && (
                               <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-[10.5px] font-medium text-zinc-300">
                                 <Shield className="h-2.5 w-2.5 text-zinc-400" />
-                                {currentRole === 'admin' ? 'Админ' : 'Модератор'}
+                                {currentRole === 'admin'
+                                  ? isEn
+                                    ? 'Admin'
+                                    : 'Админ'
+                                  : isEn
+                                    ? 'Moderator'
+                                    : 'Модератор'}
                               </span>
                             )}
                             <span className="font-mono text-[12px] text-neutral-400">
@@ -1883,7 +2293,8 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                             )}
                           </div>
                           <p className="truncate text-[12px] text-neutral-500">
-                            {user.city} · {user.role} · Ур. {user.level}
+                            {getCityLabel(user.city, isEn ? 'en' : 'ru')} · {user.role} ·{' '}
+                            {copy.nav.levelShort} {user.level}
                           </p>
                         </div>
                       </div>
@@ -1905,30 +2316,36 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                           }`}
                         >
                           <BadgeCheck className="h-3.5 w-3.5" />
-                          {isUserVerified ? 'Верифицирован' : 'Верифицировать'}
+                          {isUserVerified
+                            ? isEn
+                              ? 'Verified'
+                              : 'Верифицирован'
+                            : isEn
+                              ? 'Verify'
+                              : 'Верифицировать'}
                         </button>
 
                         {/* Role Selector */}
                         <select
                           disabled={isBusy}
-                          value={
-                            currentRole === 'curator' ? 'moderator' : currentRole
-                          }
+                          value={currentRole === 'curator' ? 'moderator' : currentRole}
                           onChange={(e) =>
                             void handleUpdateUser(user.id, {
                               accountRole: e.target.value as AccountRole,
                             })
                           }
-                          aria-label={`Роль пользователя ${user.username}`}
+                          aria-label={
+                            isEn ? `Role for ${user.username}` : `Роль пользователя ${user.username}`
+                          }
                           className="h-9 cursor-pointer rounded-xl border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12px] text-white focus:border-white/30 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {ADMIN_ROLE_OPTIONS.map((opt) => (
+                          {roleOptions.map((opt) => (
                             <option
                               key={opt.value}
                               value={opt.value}
                               className="bg-[#0B0B0F]"
                             >
-                              Роль: {opt.label}
+                              {isEn ? `Role: ${opt.label}` : `Роль: ${opt.label}`}
                             </option>
                           ))}
                         </select>
@@ -1942,16 +2359,20 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                               customBadge: e.target.value,
                             })
                           }
-                          aria-label={`Бейдж пользователя ${user.username}`}
+                          aria-label={
+                            isEn
+                              ? `Badge for ${user.username}`
+                              : `Бейдж пользователя ${user.username}`
+                          }
                           className="h-9 cursor-pointer rounded-xl border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12px] text-white focus:border-white/30 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {CUSTOM_BADGE_OPTIONS.map((opt) => (
+                          {customBadgeOptions.map((opt) => (
                             <option
                               key={opt.value || 'none'}
                               value={opt.value}
                               className="bg-[#0B0B0F]"
                             >
-                              Бейдж: {opt.label}
+                              {isEn ? `Badge: ${opt.label}` : `Бейдж: ${opt.label}`}
                             </option>
                           ))}
                         </select>
@@ -1972,7 +2393,13 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                           }`}
                         >
                           <Crown className="h-3.5 w-3.5" />
-                          {user.isPro ? 'Снять Pro' : 'Выдать Pro'}
+                          {user.isPro
+                            ? isEn
+                              ? 'Remove Pro'
+                              : 'Снять Pro'
+                            : isEn
+                              ? 'Grant Pro'
+                              : 'Выдать Pro'}
                         </button>
                       </div>
                     </div>
