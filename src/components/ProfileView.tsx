@@ -78,6 +78,7 @@ import {
 } from './ProfileExtras';
 import { AdminPanelTab } from './AdminPanelTab';
 import { VesperProBadge } from './VesperProBadge';
+import { VesperLevelBadge } from './VesperLevelBadge';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -934,9 +935,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </div>
 
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[11.5px] text-neutral-400">
-                    {copy.nav.levelShort} {rankInfo.level} · {rankInfo.rankTitle}
-                  </span>
+                  <VesperLevelBadge
+                    level={rankInfo.level}
+                    labelPrefix={copy.nav.levelShort}
+                    suffix={rankInfo.rankTitle}
+                    size="sm"
+                    variant="pill"
+                  />
                   <button
                     type="button"
                     onClick={onSignOut}
@@ -2606,9 +2611,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         previewInitials
                       )}
                     </div>
-                    <span className="mb-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-neutral-300">
-                      {copy.nav.levelShort} {rankInfo.level} · {rankInfo.rankTitle}
-                    </span>
+                    <VesperLevelBadge
+                      level={rankInfo.level}
+                      labelPrefix={copy.nav.levelShort}
+                      suffix={rankInfo.rankTitle}
+                      size="xs"
+                      variant="pill"
+                      className="mb-1"
+                    />
                   </div>
 
                   <div className="mt-3">

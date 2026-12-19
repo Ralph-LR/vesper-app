@@ -25,6 +25,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { getDealStageLabel } from '../utils/i18n';
 import { VesperLogo } from './VesperLogo';
 import { VesperProBadge } from './VesperProBadge';
+import { VesperLevelBadge } from './VesperLevelBadge';
 
 interface TopBarProps {
   activeTab: ActiveTab;
@@ -446,9 +447,12 @@ export const TopBar: React.FC<TopBarProps> = ({
               </span>
               <span className="max-w-[96px] truncate text-[12.5px] font-medium">{firstName}</span>
               {profile.isPro && <VesperProBadge size="xs" />}
-              <span className="font-mono text-[11px] text-neutral-400">
-                {copy.nav.levelShort} {level}
-              </span>
+              <VesperLevelBadge
+                level={level}
+                labelPrefix={copy.nav.levelShort}
+                size="xs"
+                variant="inline"
+              />
             </button>
 
             {isAdmin && (

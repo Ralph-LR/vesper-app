@@ -6,7 +6,6 @@ import {
   Crown,
   Image as ImageIcon,
   MapPin,
-  ShieldCheck,
 } from 'lucide-react';
 import { normalizeTelegramUrl, safeHref } from '../lib/supabase';
 import { CardServiceTier, getServicePackagesForCard } from '../utils/calculatorPrefs';
@@ -15,6 +14,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { getCityLabel } from '../utils/i18n';
 import { TelegramLogo } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
+import { VesperLevelBadge } from './VesperLevelBadge';
 
 export interface VesperIdProject {
   id: string;
@@ -192,10 +192,13 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
                 <span aria-hidden="true" className="text-neutral-600">
                   ·
                 </span>
-                <span className="inline-flex items-center gap-1 font-mono text-white">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {copy.nav.levelShort} {data.level} · {data.rankTitle}
-                </span>
+                <VesperLevelBadge
+                  level={data.level}
+                  labelPrefix={copy.nav.levelShort}
+                  suffix={data.rankTitle}
+                  size="sm"
+                  variant="pill"
+                />
               </div>
             </div>
           </div>
