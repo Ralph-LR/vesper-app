@@ -9,14 +9,16 @@ import {
   Check,
   Code2,
   Crown,
+  Download,
   ExternalLink,
+  FileText,
   Hash,
   Headphones,
-  ImagePlus,
   Link2,
   Loader2,
   MapPin,
   MessageSquare,
+  Paperclip,
   Plus,
   Search,
   Send,
@@ -67,6 +69,8 @@ interface ChatsViewProps {
   onCreateGroupRoom?: (params: {
     name: string;
     memberIds: string[];
+    avatarUrl?: string;
+    avatarFile?: File | null;
   }) => Promise<{ roomId?: string; error?: string }>;
   onUpdateGroupRoom?: (params: {
     roomId: string;
@@ -84,8 +88,15 @@ interface ChatsViewProps {
   onNotify: (message: string) => void;
 }
 
-const MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_INLINE_FILE_BYTES = 3 * 1024 * 1024;
 const URL_SPLIT_RE = /(https?:\/\/[^\s<>"']+)/gi;
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '1 KB';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 function getInitials(name: string): string {
   return (
@@ -202,6 +213,8 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   // Create group modal state
   const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState('');
+  const [groupAvatarPreview, setGroupAvatarPreview] = useState('');
+  const [groupAvatarFile, setGroupAvatarFile] = useState<File | null>(null);
   const [groupMemberSearch, setGroupMemberSearch] = useState('');
   const [selectedGroupMemberIds, setSelectedGroupMemberIds] = useState<string[]>([]);
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -215,7 +228,9 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const [savingGroupSettings, setSavingGroupSettings] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const createGroupAvatarInputRef = useRef<HTMLInputElement | null>(null);
   const groupAvatarInputRef = useRef<HTMLInputElement | null>(null);
+  const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -385,10 +400,15 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     }
   }, [initialTarget, usersMap.byUsername, profile.id, onOpenOrCreateDm]);
 
-  // Smooth scroll to bottom when new messages arrive or switching room
+  // Scroll only the internal message feed container (never the outer window/header)
   useEffect(() => {
     if (!activeRoom) return;
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = feedContainerRef.current;
+    if (!container) return;
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: 'smooth',
+    });
   }, [messages.length, activeRoom?.id]);
 
   // Escape closes modals / lightbox
@@ -454,58 +474,98 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     };
   };
 
-  const handlePickScreenshots = async (files: FileList | null) => {
+  const handlePickFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setUploadingImage(true);
     try {
       const nextItems: SupportAttachment[] = [];
       for (const file of Array.from(files).slice(0, 4)) {
-        if (!file.type.startsWith('image/')) {
+        if (file.size > MAX_FILE_BYTES) {
           onNotify(
             language === 'en'
-              ? 'Only images (PNG, JPG, WebP, GIF) are supported'
-              : 'Можно прикреплять только скриншоты (PNG, JPG, WebP, GIF)'
-          );
-          continue;
-        }
-        if (file.size > MAX_SCREENSHOT_BYTES) {
-          onNotify(
-            language === 'en'
-              ? `"${file.name}" exceeds 4 MB`
-              : `Файл «${file.name}» больше 4 МБ`
+              ? `"${file.name}" exceeds 10 MB limit`
+              : `Файл «${file.name}» превышает лимит 10 МБ`
           );
           continue;
         }
 
-        let mediaUrl: string;
+        const lowerName = file.name.toLowerCase();
+        const isSafeImage =
+          file.type.startsWith('image/') &&
+          file.type !== 'image/svg+xml' &&
+          !lowerName.endsWith('.svg');
+
+        let mediaUrl = '';
         try {
           mediaUrl = await uploadMediaOrFallback(
             file,
             `chat/${profile.id}`,
             file.name,
-            MAX_SCREENSHOT_BYTES
+            MAX_FILE_BYTES
           );
-          if (mediaUrl.startsWith('data:image/')) {
+          if (isSafeImage && mediaUrl.startsWith('data:image/')) {
             const compressed = await compressImageToDataUrl(file, 1080, 0.78);
             if (compressed) mediaUrl = compressed;
           }
-        } catch {
-          mediaUrl = (await compressImageToDataUrl(file, 1080, 0.78)) || (await readFileAsDataUrl(file));
+        } catch (err) {
+          if (isSafeImage) {
+            mediaUrl =
+              (await compressImageToDataUrl(file, 1080, 0.78)) ||
+              (await readFileAsDataUrl(file));
+          } else if (file.size <= MAX_INLINE_FILE_BYTES) {
+            mediaUrl = await readFileAsDataUrl(file);
+          } else {
+            onNotify(
+              err instanceof Error
+                ? err.message
+                : language === 'en'
+                  ? `Could not upload "${file.name}"`
+                  : `Не удалось загрузить файл «${file.name}»`
+            );
+            continue;
+          }
+        }
+
+        if (!isSafeImage && mediaUrl.startsWith('data:') && file.size > MAX_INLINE_FILE_BYTES) {
+          onNotify(
+            language === 'en'
+              ? `"${file.name}" is too large for inline attachment (max 3 MB)`
+              : `Файл «${file.name}» слишком большой для отправки (лимит 3 МБ)`
+          );
+          continue;
+        }
+
+        const validated = safeMediaUrl(mediaUrl);
+        if (!validated) {
+          onNotify(
+            language === 'en'
+              ? `File type "${file.name}" is not permitted for safety reasons`
+              : `Тип файла «${file.name}» заблокирован из соображений безопасности`
+          );
+          continue;
         }
 
         nextItems.push({
-          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: file.name || 'screenshot.png',
-          sizeLabel: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-          mimeType: file.type || 'image/png',
-          isImage: true,
-          dataUrl: mediaUrl,
+          id: `${isSafeImage ? 'img' : 'file'}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name: file.name || (isSafeImage ? 'image.png' : 'file'),
+          sizeLabel: formatFileSize(file.size),
+          mimeType: file.type || (isSafeImage ? 'image/png' : 'application/octet-stream'),
+          isImage: isSafeImage,
+          dataUrl: validated,
         });
       }
 
       if (nextItems.length > 0) {
         setPendingAttachments((prev) => [...prev, ...nextItems].slice(0, 6));
       }
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : language === 'en'
+            ? 'Failed to attach file'
+            : 'Не удалось прикрепить файл'
+      );
     } finally {
       setUploadingImage(false);
     }
@@ -548,22 +608,50 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     }
 
     setSending(true);
-    const res = await onSendRoomMessage({
-      roomId: activeRoom.id,
-      content: cleanText,
-      attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
-    });
-    setSending(false);
+    try {
+      const res = await onSendRoomMessage({
+        roomId: activeRoom.id,
+        content: cleanText,
+        attachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
+      });
 
-    if (res.error) {
-      onNotify(res.error);
+      if (res.error) {
+        onNotify(res.error);
+        return;
+      }
+
+      setDraft('');
+      setPendingAttachments([]);
+      setLinkComposerOpen(false);
+      window.requestAnimationFrame(() => composerInputRef.current?.focus());
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : language === 'en'
+            ? 'Failed to send message'
+            : 'Не удалось отправить сообщение'
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleCreateGroupAvatarFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onNotify(
+        language === 'en'
+          ? 'Select an image file (PNG, JPG, WebP, GIF).'
+          : 'Выберите изображение (PNG, JPG, WebP, GIF).'
+      );
       return;
     }
-
-    setDraft('');
-    setPendingAttachments([]);
-    setLinkComposerOpen(false);
-    window.requestAnimationFrame(() => composerInputRef.current?.focus());
+    const dataUrl = await compressImageToDataUrl(file, 360, 0.8);
+    if (dataUrl) {
+      setGroupAvatarPreview(dataUrl);
+      setGroupAvatarFile(file);
+    }
   };
 
   const handleCreateGroupSubmit = async (e: React.FormEvent) => {
@@ -584,11 +672,14 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     const res = await onCreateGroupRoom({
       name: cleanName,
       memberIds: selectedGroupMemberIds,
+      avatarUrl: groupAvatarPreview || undefined,
+      avatarFile: groupAvatarFile,
     });
     setCreatingGroup(false);
 
     if (res.error) {
       setGroupError(res.error);
+      onNotify(res.error);
       return;
     }
 
@@ -597,6 +688,8 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
       setMobileShowFeed(true);
     }
     setGroupNameInput('');
+    setGroupAvatarPreview('');
+    setGroupAvatarFile(null);
     setSelectedGroupMemberIds([]);
     setGroupMemberSearch('');
     setGroupModalOpen(false);
@@ -707,8 +800,8 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
           : copy.chats.composerPlaceholderGroup;
 
   return (
-    <div className="mx-auto max-w-[1280px] px-4 pb-24 pt-5 sm:px-6 md:pb-10 lg:px-8">
-      <div className="flex h-[calc(100vh-146px)] min-h-[560px] max-h-[840px] overflow-hidden rounded-2xl border border-[#27272a] bg-[#09090b]/95 shadow-[0_24px_80px_rgba(0,0,0,0.65)] backdrop-blur-xl">
+    <div className="mx-auto max-w-[1280px] px-4 pb-20 pt-4 sm:px-6 md:pb-8 md:pt-5 lg:px-8">
+      <div className="flex h-[calc(100dvh-160px)] min-h-[460px] max-h-[820px] overflow-hidden rounded-2xl border border-[#27272a] bg-[#09090b]/95 shadow-[0_24px_80px_rgba(0,0,0,0.65)] backdrop-blur-xl md:h-[calc(100dvh-104px)]">
         {/* LEFT COLUMN: CHAT LIST & @USERNAME SEARCH */}
         <aside
           className={`${
@@ -1105,7 +1198,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
           </header>
 
           {/* Message Feed */}
-          <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-5">
+          <div ref={feedContainerRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-5">
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#27272a] bg-[#121212] text-neutral-300">
@@ -1160,7 +1253,10 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   (a) => a.isImage && safeMediaUrl(a.dataUrl)
                 );
                 const projectLinks = (msg.attachments ?? []).filter(
-                  (a) => !a.isImage && safeHref(a.dataUrl)
+                  (a) => !a.isImage && a.mimeType === 'text/uri-list' && safeHref(a.dataUrl)
+                );
+                const attachedFiles = (msg.attachments ?? []).filter(
+                  (a) => !a.isImage && a.mimeType !== 'text/uri-list' && safeMediaUrl(a.dataUrl)
                 );
 
                 return (
@@ -1308,6 +1404,45 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                             </div>
                           )}
 
+                          {attachedFiles.length > 0 && (
+                            <div
+                              className={`${
+                                msg.content || images.length > 0 || projectLinks.length > 0
+                                  ? 'mt-2.5'
+                                  : ''
+                              } space-y-1.5`}
+                            >
+                              {attachedFiles.map((file) => {
+                                const fileHref = safeMediaUrl(file.dataUrl)!;
+                                return (
+                                  <a
+                                    key={file.id}
+                                    href={fileHref}
+                                    download={file.name}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center justify-between gap-3 rounded-xl border border-[#27272a] bg-[#09090b] px-3 py-2 text-left transition-colors hover:border-white/25 hover:bg-black"
+                                  >
+                                    <div className="flex min-w-0 items-center gap-2.5">
+                                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-neutral-200">
+                                        <FileText className="h-4 w-4" />
+                                      </div>
+                                      <div className="min-w-0">
+                                        <p className="truncate text-[12.5px] font-semibold text-white">
+                                          {file.name}
+                                        </p>
+                                        <p className="truncate font-mono text-[11px] text-neutral-400">
+                                          {file.sizeLabel}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <Download className="h-4 w-4 shrink-0 text-neutral-400" />
+                                  </a>
+                                );
+                              })}
+                            </div>
+                          )}
+
                           <div className="mt-1 flex items-center justify-end">
                             <span className="font-mono text-[10.5px] text-neutral-500">
                               {formatTime(msg.createdAt, language)}
@@ -1389,9 +1524,13 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                         alt={att.name}
                         className="h-10 w-10 rounded-lg object-cover"
                       />
-                    ) : (
+                    ) : att.mimeType === 'text/uri-list' ? (
                       <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.05] text-sky-300">
                         <Link2 className="h-4 w-4" />
+                      </div>
+                    ) : (
+                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.05] text-neutral-200">
+                        <FileText className="h-4 w-4" />
                       </div>
                     )}
                     <div className="max-w-[160px] min-w-0">
@@ -1422,11 +1561,10 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*,.gif"
               multiple
               className="hidden"
               onChange={(e) => {
-                void handlePickScreenshots(e.target.files);
+                void handlePickFiles(e.target.files);
                 e.target.value = '';
               }}
             />
@@ -1443,7 +1581,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   {uploadingImage ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <ImagePlus className="h-4 w-4" />
+                    <Paperclip className="h-4 w-4" />
                   )}
                   <span className="hidden sm:inline">{copy.chats.attachScreenshotBtn}</span>
                 </button>
@@ -1733,7 +1871,83 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                 </button>
               </div>
 
-              <form onSubmit={(e) => void handleCreateGroupSubmit(e)} className="mt-4 space-y-3.5">
+              <form
+                onSubmit={(e) => void handleCreateGroupSubmit(e)}
+                onPaste={(e) => {
+                  const items = e.clipboardData?.items;
+                  if (!items) return;
+                  for (let i = 0; i < items.length; i++) {
+                    if (items[i].type.startsWith('image/')) {
+                      const blob = items[i].getAsFile();
+                      if (blob) {
+                        e.preventDefault();
+                        void handleCreateGroupAvatarFile(blob as File);
+                      }
+                      break;
+                    }
+                  }
+                }}
+                className="mt-4 space-y-3.5"
+              >
+                <div className="flex items-center gap-3.5 rounded-xl border border-[#27272a] bg-[#09090b] p-3">
+                  <button
+                    type="button"
+                    onClick={() => createGroupAvatarInputRef.current?.click()}
+                    aria-label={copy.chats.groupAvatarUploadBtn}
+                    className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#27272a] bg-[#121212] text-neutral-400 transition-colors hover:border-white/30 hover:text-white"
+                  >
+                    {groupAvatarPreview ? (
+                      <img
+                        src={groupAvatarPreview}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Camera className="h-5 w-5" />
+                    )}
+                  </button>
+                  <input
+                    ref={createGroupAvatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleCreateGroupAvatarFile(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12.5px] font-medium text-white">
+                      {copy.chats.groupAvatarLabel}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-neutral-500">
+                      {copy.chats.groupAvatarHint}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => createGroupAvatarInputRef.current?.click()}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 text-[11.5px] font-medium text-white transition-colors hover:bg-white/[0.12]"
+                      >
+                        <Camera className="h-3 w-3" />
+                        <span>{copy.chats.groupAvatarUploadBtn}</span>
+                      </button>
+                      {groupAvatarPreview && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGroupAvatarPreview('');
+                            setGroupAvatarFile(null);
+                          }}
+                          className="inline-flex h-7 items-center rounded-lg border border-[#27272a] bg-[#121212] px-2.5 text-[11.5px] text-neutral-400 transition-colors hover:text-white"
+                        >
+                          {copy.chats.groupAvatarRemoveBtn}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 <div>
                   <label className="text-[12px] text-neutral-400">
                     {copy.chats.groupNameLabel}

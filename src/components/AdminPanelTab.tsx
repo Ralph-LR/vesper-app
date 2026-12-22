@@ -21,9 +21,11 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Shield,
+  SlidersHorizontal,
   Star,
   Trash2,
   Users,
@@ -37,6 +39,7 @@ import {
   PlatformUser,
   SiteReport,
   SiteStatus,
+  SubscriptionTier,
   SupportTicket,
   SupportTicketCategory,
   SupportTicketStatus,
@@ -44,10 +47,17 @@ import {
 import { NicheFilterId } from '../data/offerGenerator';
 import { STATUS_META } from '../data/businesses';
 import { compressImageToDataUrl } from '../lib/supabase';
-import { formatRub } from '../utils/vesperHelpers';
+import {
+  formatRub,
+  formatXp,
+  getLevelFromXp,
+  getMinXpForLevel,
+  getRankTitleForLevel,
+} from '../utils/vesperHelpers';
 import { CompanyLogo } from './BrandIcons';
 import { CatalogPagination } from './CatalogPagination';
 import { VesperProBadge } from './VesperProBadge';
+import { VesperLevelBadge } from './VesperLevelBadge';
 import { AdminAutoFlowTab } from './AdminAutoFlowTab';
 import { useLanguage } from '../contexts/LanguageContext';
 import { getCityLabel, getNicheLabel } from '../utils/i18n';
@@ -67,6 +77,9 @@ interface AdminPanelTabProps {
       badges?: string[];
       isVerified?: boolean;
       isPro?: boolean;
+      subscriptionTier?: SubscriptionTier;
+      level?: number;
+      xp?: number;
       customBadge?: string;
     }
   ) => Promise<{ error?: string }>;
@@ -604,6 +617,36 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   // Members state
   const [userQuery, setUserQuery] = useState('');
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [managingUser, setManagingUser] = useState<PlatformUser | null>(null);
+  const [editLevel, setEditLevel] = useState<number>(1);
+  const [editXp, setEditXp] = useState<number>(0);
+  const [editTier, setEditTier] = useState<SubscriptionTier>('free');
+  const [savingManage, setSavingManage] = useState(false);
+
+  useEffect(() => {
+    if (!managingUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingManage) {
+        setManagingUser(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [managingUser, savingManage]);
+
+  const openManageUserModal = (user: PlatformUser) => {
+    const safeLevel = Math.max(1, Math.floor(user.level || 1));
+    const safeXp =
+      typeof user.xp === 'number' && Number.isFinite(user.xp) && user.xp >= 0
+        ? Math.round(user.xp)
+        : getMinXpForLevel(safeLevel);
+    const tier: SubscriptionTier =
+      user.subscriptionTier ?? (user.isPro ? 'pro' : 'free');
+    setEditLevel(safeLevel);
+    setEditXp(safeXp);
+    setEditTier(tier);
+    setManagingUser(user);
+  };
 
   useEffect(() => {
     if (onRefreshProfiles && (subTab === 'members' || subTab === 'companies')) {
@@ -767,6 +810,9 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       accountRole?: AccountRole;
       isVerified?: boolean;
       isPro?: boolean;
+      subscriptionTier?: SubscriptionTier;
+      level?: number;
+      xp?: number;
       customBadge?: string;
     }
   ) => {
@@ -778,6 +824,33 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       return;
     }
     onNotify(isEn ? 'Saved' : 'Сохранено');
+  };
+
+  const handleSaveManageModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!managingUser) return;
+    const clampedLevel = Math.max(1, Math.min(999, Math.floor(Number(editLevel) || 1)));
+    const clampedXp = Math.max(0, Math.min(10_000_000, Math.round(Number(editXp) || 0)));
+    setSavingManage(true);
+    setBusyUserId(managingUser.id);
+    const res = await onAdminUpdateUser(managingUser.id, {
+      level: clampedLevel,
+      xp: clampedXp,
+      subscriptionTier: editTier,
+      isPro: editTier === 'pro' || editTier === 'team',
+    });
+    setSavingManage(false);
+    setBusyUserId(null);
+    if (res.error) {
+      onNotify(res.error);
+      return;
+    }
+    onNotify(
+      isEn
+        ? `Updated @${managingUser.username}: Lv. ${clampedLevel} (${getRankTitleForLevel(clampedLevel)}) · ${editTier.toUpperCase()}`
+        : `Обновлён @${managingUser.username}: Lv. ${clampedLevel} (${getRankTitleForLevel(clampedLevel)}) · ${editTier === 'team' ? 'Team' : editTier === 'pro' ? 'Pro' : 'Free'}`
+    );
+    setManagingUser(null);
   };
 
   const handleQuickLogoFile = async (file: File | null) => {
@@ -2288,18 +2361,58 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                             <span className="font-mono text-[12px] text-neutral-400">
                               @{user.username}
                             </span>
+                            {(() => {
+                              const tier: SubscriptionTier =
+                                user.subscriptionTier ?? (user.isPro ? 'pro' : 'free');
+                              if (tier === 'team') {
+                                return (
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-slate-200/35 bg-gradient-to-br from-slate-200/15 to-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-white">
+                                    TEAM
+                                  </span>
+                                );
+                              }
+                              if (tier === 'pro') return null;
+                              return (
+                                <span className="inline-flex items-center rounded-md border border-white/[0.1] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-neutral-400">
+                                  FREE
+                                </span>
+                              );
+                            })()}
                             {isBusy && (
                               <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-400" />
                             )}
                           </div>
-                          <p className="truncate text-[12px] text-neutral-500">
-                            {getCityLabel(user.city, isEn ? 'en' : 'ru')} · {user.role} ·{' '}
-                            {copy.nav.levelShort} {user.level}
-                          </p>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-neutral-400">
+                            <VesperLevelBadge
+                              level={user.level}
+                              labelPrefix="Lv."
+                              suffix={getRankTitleForLevel(user.level)}
+                              size="xs"
+                              variant="pill"
+                            />
+                            <span className="font-mono text-[11.5px] tabular-nums text-neutral-300">
+                              {formatXp(user.xp ?? getMinXpForLevel(user.level))} XP
+                            </span>
+                            <span aria-hidden="true" className="text-neutral-600">·</span>
+                            <span className="truncate text-neutral-500">
+                              {getCityLabel(user.city, isEn ? 'en' : 'ru')} · {user.role}
+                            </span>
+                          </div>
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {/* Manage Level / XP / Tier Modal Button */}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openManageUserModal(user)}
+                          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-white/25 bg-white/[0.08] px-3 text-[12px] font-semibold text-white transition-all hover:bg-white/[0.16] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <SlidersHorizontal className="h-3.5 w-3.5" />
+                          {isEn ? 'Manage' : 'Управлять'}
+                        </button>
+
                         {/* Toggle Verified */}
                         <button
                           type="button"
@@ -2408,6 +2521,212 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* ADMIN MEMBER LEVEL / XP / SUBSCRIPTION MODAL */}
+      {managingUser && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? `Manage @${managingUser.username}` : `Управление @${managingUser.username}`}
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => {
+            if (!savingManage) setManagingUser(null);
+          }}
+        >
+          <form
+            onSubmit={(e) => void handleSaveManageModal(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[460px] rounded-2xl border border-[#27272a] bg-[#121212] p-5 shadow-[0_28px_80px_rgba(0,0,0,0.9)]"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#27272a] pb-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.12] bg-neutral-900 font-display text-[13px] font-bold text-white">
+                  {managingUser.avatarUrl ? (
+                    <img
+                      src={managingUser.avatarUrl}
+                      alt={managingUser.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    managingUser.name.slice(0, 2).toUpperCase()
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="truncate font-display text-[16px] font-bold text-white">
+                    {managingUser.name}
+                  </h3>
+                  <p className="truncate font-mono text-[12px] text-neutral-400">
+                    @{managingUser.username}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={savingManage}
+                onClick={() => setManagingUser(null)}
+                aria-label={isEn ? 'Close' : 'Закрыть'}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-neutral-400 hover:text-white disabled:opacity-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Live Badge & Tier Preview */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#09090b] p-3">
+              <VesperLevelBadge
+                level={Math.max(1, Math.floor(editLevel || 1))}
+                labelPrefix="Lv."
+                suffix={getRankTitleForLevel(Math.max(1, Math.floor(editLevel || 1)))}
+                size="md"
+                variant="pill"
+              />
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[12px] tabular-nums text-neutral-300">
+                  {formatXp(editXp)} XP
+                </span>
+                {editTier === 'pro' ? (
+                  <VesperProBadge size="xs" />
+                ) : editTier === 'team' ? (
+                  <span className="rounded-md border border-slate-200/35 bg-gradient-to-br from-slate-200/15 to-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] font-bold uppercase tracking-wider text-white">
+                    TEAM
+                  </span>
+                ) : (
+                  <span className="rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 font-mono text-[10.5px] uppercase tracking-wider text-neutral-400">
+                    FREE
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Level & XP Inputs */}
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="text-[12px] text-neutral-400">
+                  {isEn ? 'Level (Lv. N)' : 'Уровень (Lv. N)'}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={editLevel}
+                  onChange={(e) => {
+                    const raw = Math.max(1, Math.min(999, Math.floor(Number(e.target.value) || 1)));
+                    setEditLevel(raw);
+                    setEditXp(getMinXpForLevel(raw));
+                  }}
+                  className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[13.5px] text-white focus:border-white/30 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[12px] text-neutral-400">XP</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000000}
+                  value={editXp}
+                  onChange={(e) => {
+                    const raw = Math.max(0, Math.min(10_000_000, Math.round(Number(e.target.value) || 0)));
+                    setEditXp(raw);
+                    setEditLevel(getLevelFromXp(raw));
+                  }}
+                  className="mt-1 h-10 w-full rounded-xl border border-[#27272a] bg-[#09090b] px-3 font-mono text-[13.5px] text-white focus:border-white/30 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Quick XP Buttons */}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = Math.min(10_000_000, editXp + 100);
+                  setEditXp(next);
+                  setEditLevel(getLevelFromXp(next));
+                }}
+                className="inline-flex h-8.5 items-center rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 font-mono text-[12px] font-medium text-white transition-colors hover:bg-white/[0.12]"
+              >
+                +100 XP
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = Math.min(10_000_000, editXp + 300);
+                  setEditXp(next);
+                  setEditLevel(getLevelFromXp(next));
+                }}
+                className="inline-flex h-8.5 items-center rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 font-mono text-[12px] font-medium text-white transition-colors hover:bg-white/[0.12]"
+              >
+                +300 XP
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditXp(0);
+                  setEditLevel(1);
+                }}
+                className="inline-flex h-8.5 items-center gap-1 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 text-[12px] font-medium text-rose-200 transition-colors hover:bg-rose-500/20"
+              >
+                <RotateCcw className="h-3 w-3" />
+                {isEn ? 'Reset' : 'Сбросить'}
+              </button>
+            </div>
+
+            {/* Subscription Tier Switcher */}
+            <div className="mt-5">
+              <p className="mb-2 text-[12px] text-neutral-400">
+                {isEn ? 'Subscription Tier' : 'Тариф подписки'}
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {(['free', 'pro', 'team'] as SubscriptionTier[]).map((tier) => {
+                  const active = editTier === tier;
+                  const label = tier === 'team' ? 'Team' : tier === 'pro' ? 'Pro' : 'Free';
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => setEditTier(tier)}
+                      className={`h-10 rounded-xl border text-[13px] font-semibold transition-all ${
+                        active
+                          ? tier === 'team'
+                            ? 'border-slate-200/60 bg-gradient-to-br from-slate-100 to-zinc-300 text-black'
+                            : 'border-white bg-white text-black'
+                          : 'border-[#27272a] bg-[#09090b] text-neutral-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[11px] text-neutral-500">
+                {isEn
+                  ? `Next rank: ${getRankTitleForLevel(Math.max(1, editLevel) + 1)} · ${formatXp(getMinXpForLevel(Math.max(1, editLevel) + 1))} XP`
+                  : `Следующий ранг: ${getRankTitleForLevel(Math.max(1, editLevel) + 1)} · ${formatXp(getMinXpForLevel(Math.max(1, editLevel) + 1))} XP`}
+              </p>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#27272a] pt-4">
+              <button
+                type="button"
+                disabled={savingManage}
+                onClick={() => setManagingUser(null)}
+                className="inline-flex h-10 items-center rounded-xl border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-300 hover:text-white disabled:opacity-50"
+              >
+                {isEn ? 'Cancel' : 'Отмена'}
+              </button>
+              <button
+                type="submit"
+                disabled={savingManage}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-[13px] font-semibold text-black transition-colors hover:bg-neutral-200 disabled:opacity-50"
+              >
+                {savingManage && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>{isEn ? 'Save changes' : 'Сохранить'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

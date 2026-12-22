@@ -104,23 +104,67 @@ export function maskPhoneDisplay(phone?: string): string {
   return `${raw.slice(0, 4)} •••-••-${last2}`;
 }
 
+export const ICON_LEVEL_BASE = 20;
+export const ICON_BASE_XP = 30000;
+export const ICON_STEP_XP = 4000;
+
 /**
- * Fixed 10-rank progression ladder from «Стажёр» to «Агентство».
- * Each verified unique delivered project awards +300 XP;
- * Crowd-Radar awards +50 XP per added lead and +10 XP per verified site report.
+ * 20-tier VesperX progression ladder with EN titles used across both RU and EN UI.
+ * Beyond Lv. 20 (30,000 XP), levels scale infinitely (+4,000 XP per level) keeping the title «VesperX Icon».
  */
 export const RANK_LADDER: { level: number; title: string; minXp: number }[] = [
-  { level: 1, title: 'Стажёр', minXp: 0 },
-  { level: 2, title: 'Джуниор', minXp: 300 },
-  { level: 3, title: 'Фрилансер', minXp: 600 },
-  { level: 4, title: 'Практик', minXp: 900 },
-  { level: 5, title: 'Мастер', minXp: 1200 },
-  { level: 6, title: 'Профи', minXp: 1500 },
-  { level: 7, title: 'Арт-директор', minXp: 1800 },
-  { level: 8, title: 'Лид-студия', minXp: 2100 },
-  { level: 9, title: 'Партнёр', minXp: 2400 },
-  { level: 10, title: 'Агентство', minXp: 2700 },
+  { level: 1, title: 'Initiate', minXp: 0 },
+  { level: 2, title: 'Rookie', minXp: 300 },
+  { level: 3, title: 'Scout', minXp: 600 },
+  { level: 4, title: 'Operator', minXp: 1000 },
+  { level: 5, title: 'Builder', minXp: 1500 },
+  { level: 6, title: 'Coder', minXp: 2100 },
+  { level: 7, title: 'Maker', minXp: 2800 },
+  { level: 8, title: 'Craftsman', minXp: 3600 },
+  { level: 9, title: 'Specialist', minXp: 4500 },
+  { level: 10, title: 'Vanguard', minXp: 5500 },
+  { level: 11, title: 'Expert', minXp: 6700 },
+  { level: 12, title: 'Master', minXp: 8000 },
+  { level: 13, title: 'Architect', minXp: 9500 },
+  { level: 14, title: 'Visionary', minXp: 11200 },
+  { level: 15, title: 'Elite', minXp: 13000 },
+  { level: 16, title: 'Phantom', minXp: 15500 },
+  { level: 17, title: 'Apex', minXp: 18500 },
+  { level: 18, title: 'Sovereign', minXp: 22000 },
+  { level: 19, title: 'Legend', minXp: 26000 },
+  { level: 20, title: 'VesperX Icon', minXp: 30000 },
 ];
+
+export function getMinXpForLevel(level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level || 1));
+  if (safeLevel >= ICON_LEVEL_BASE) {
+    return ICON_BASE_XP + (safeLevel - ICON_LEVEL_BASE) * ICON_STEP_XP;
+  }
+  return RANK_LADDER[safeLevel - 1]?.minXp ?? 0;
+}
+
+export function getLevelFromXp(xp: number): number {
+  const safeXp = Math.max(0, Math.floor(Number.isFinite(xp) ? xp : 0));
+  if (safeXp >= ICON_BASE_XP) {
+    return ICON_LEVEL_BASE + Math.floor((safeXp - ICON_BASE_XP) / ICON_STEP_XP);
+  }
+  let level = 1;
+  for (const r of RANK_LADDER) {
+    if (safeXp >= r.minXp) level = r.level;
+  }
+  return level;
+}
+
+export function getRankTitleForLevel(level: number): string {
+  const safeLevel = Math.max(1, Math.floor(level || 1));
+  if (safeLevel >= ICON_LEVEL_BASE) return 'VesperX Icon';
+  return RANK_LADDER[safeLevel - 1]?.title ?? 'Initiate';
+}
+
+export function formatXp(xp: number): string {
+  const safe = Math.max(0, Math.round(Number.isFinite(xp) ? xp : 0));
+  return safe.toLocaleString('ru-RU');
+}
 
 export interface RankProgress {
   level: number;
@@ -137,7 +181,8 @@ export interface RankProgress {
 
 export function computeRankAndIncome(
   deals: Record<string, DealRecord>,
-  bonusXp = 0
+  bonusXp = 0,
+  override?: { xp?: number; level?: number }
 ): RankProgress {
   const completed = Object.values(deals).filter(
     (d) => d.stage === 'completed' && Boolean(d.liveUrl)
@@ -146,19 +191,33 @@ export function computeRankAndIncome(
     (acc, d) => acc + (d.xpAwarded ?? XP_PER_VERIFIED_SITE),
     0
   );
-  const xp = completedXp + Math.max(0, Math.round(bonusXp || 0));
+  const computedXp = completedXp + Math.max(0, Math.round(bonusXp || 0));
 
-  let current = RANK_LADDER[0];
-  for (const r of RANK_LADDER) {
-    if (xp >= r.minXp) current = r;
-  }
+  const hasOverrideXp =
+    typeof override?.xp === 'number' && Number.isFinite(override.xp) && override.xp >= 0;
+  const hasOverrideLevel =
+    typeof override?.level === 'number' && Number.isFinite(override.level) && override.level >= 1;
 
-  const nextRank = RANK_LADDER.find((r) => r.level === current.level + 1) ?? null;
-  const currentFloorXp = current.minXp;
-  const nextRankXp = nextRank ? nextRank.minXp : current.minXp;
-  const progressPercent = nextRank
-    ? Math.min(100, Math.round(((xp - currentFloorXp) / Math.max(1, nextRankXp - currentFloorXp)) * 100))
-    : 100;
+  const xp = hasOverrideXp
+    ? Math.max(0, Math.round(override!.xp!))
+    : hasOverrideLevel
+      ? Math.max(computedXp, getMinXpForLevel(override!.level!))
+      : computedXp;
+
+  const derivedLevel = getLevelFromXp(xp);
+  const level = hasOverrideLevel
+    ? hasOverrideXp
+      ? Math.max(1, Math.floor(override!.level!))
+      : Math.max(derivedLevel, Math.floor(override!.level!))
+    : derivedLevel;
+
+  const rankTitle = getRankTitleForLevel(level);
+  const nextLevel = level + 1;
+  const nextRankTitle = getRankTitleForLevel(nextLevel);
+  const currentFloorXp = getMinXpForLevel(level);
+  const nextRankXp = getMinXpForLevel(nextLevel);
+  const rawProgress = ((xp - currentFloorXp) / Math.max(1, nextRankXp - currentFloorXp)) * 100;
+  const progressPercent = Math.max(0, Math.min(100, Math.round(rawProgress)));
 
   const now = new Date();
   const currentYear = now.getFullYear();
@@ -180,9 +239,9 @@ export function computeRankAndIncome(
   }
 
   return {
-    level: current.level,
-    rankTitle: current.title,
-    nextRankTitle: nextRank ? nextRank.title : null,
+    level,
+    rankTitle,
+    nextRankTitle,
     xp,
     currentFloorXp,
     nextRankXp,

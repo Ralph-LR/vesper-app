@@ -20,6 +20,7 @@ import {
   RealtimeChatMessage,
   SiteReport,
   SiteStatus,
+  SubscriptionTier,
   SupportAttachment,
   SupportMessage,
   SupportTicket,
@@ -32,8 +33,9 @@ import {
   BONUS_REVEALS_LEAD,
   BONUS_REVEALS_SITE_REPORT,
   computeRankAndIncome,
+  getLevelFromXp,
   getLocalDateKey,
-  RANK_LADDER,
+  getRankTitleForLevel,
   XP_PER_CROWD_LEAD,
   XP_PER_SITE_REPORT,
   XP_PER_VERIFIED_SITE,
@@ -294,6 +296,7 @@ async function upsertProfileResilient(params: {
   defaultNiche?: string;
   language?: 'ru' | 'en';
   level?: number;
+  allowPrivilegedFields?: boolean;
 }): Promise<{ error?: string }> {
   const safeGoal =
     typeof params.monthlyGoal === 'number' &&
@@ -311,11 +314,15 @@ async function upsertProfileResilient(params: {
     role: params.specialization,
     avatar_url: params.avatarUrl ? params.avatarUrl : null,
     banner_url: params.bannerUrl ? params.bannerUrl : null,
-    badges: params.badges ?? [],
-    is_verified: Boolean(params.isVerified),
-    custom_badge: params.customBadge || null,
-    account_role: params.accountRole ?? 'member',
-    is_pro: Boolean(params.isPro),
+    ...(params.allowPrivilegedFields
+      ? {
+          badges: params.badges ?? [],
+          is_verified: Boolean(params.isVerified),
+          custom_badge: params.customBadge || null,
+          account_role: params.accountRole ?? 'member',
+          is_pro: Boolean(params.isPro),
+        }
+      : {}),
     portfolio_url: params.portfolioUrl || null,
     telegram_url: params.telegramUrl || null,
     telegram: params.telegramUrl || null,
@@ -390,6 +397,94 @@ async function upsertProfileResilient(params: {
   }
 
   return { error: lastMessage };
+}
+
+// Формат: YYYY-MM-DDTHH:MM:SS[.f{1,6}](Z|±HH:MM)
+const STRICT_ISO_TZ_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+function parseValidIsoTimestamp(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  // Нормализация PostgreSQL timestamptz: "YYYY-MM-DD HH:MM:SS[.frac]+00" -> ISO
+  const normalized = trimmed
+    .replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})/, '$1T$2')
+    .replace(/([+-]\d{2})$/, '$1:00');
+
+  const match = STRICT_ISO_TZ_RE.exec(normalized);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const frac = match[7];
+  const tzSign = match[9];
+  const tzHourStr = match[10];
+  const tzMinuteStr = match[11];
+
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  if (hour > 23 || minute > 59 || second > 59) return null;
+
+  let offsetMs = 0;
+  if (tzSign) {
+    const tzHour = Number(tzHourStr);
+    const tzMinute = Number(tzMinuteStr);
+    if (tzHour > 23 || tzMinute > 59) return null;
+    const sign = tzSign === '+' ? 1 : -1;
+    offsetMs = sign * (tzHour * 60 + tzMinute) * 60 * 1000;
+  }
+
+  const ms = frac ? Number(frac.slice(0, 3).padEnd(3, '0')) : 0;
+
+  // setUTCFullYear не прибавляет 1900 для лет 0001..0099 (в отличие от Date.UTC)
+  const dt = new Date(0);
+  dt.setUTCFullYear(year, month - 1, day);
+  dt.setUTCHours(hour, minute, second, ms);
+
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day ||
+    dt.getUTCHours() !== hour ||
+    dt.getUTCMinutes() !== minute ||
+    dt.getUTCSeconds() !== second ||
+    dt.getUTCMilliseconds() !== ms
+  ) {
+    return null;
+  }
+
+  const utcMs = dt.getTime() - offsetMs;
+  if (!Number.isFinite(utcMs)) return null;
+
+  const out = new Date(utcMs);
+  const outYear = out.getUTCFullYear();
+  if (outYear < 1 || outYear > 9999) return null;
+
+  return out.toISOString();
+}
+
+function pickNewerIso(a: unknown, b: unknown): string | undefined {
+  const isoA = parseValidIsoTimestamp(a);
+  const isoB = parseValidIsoTimestamp(b);
+  if (!isoA && !isoB) return undefined;
+  if (!isoA) return isoB!;
+  if (!isoB) return isoA;
+  return Date.parse(isoA) >= Date.parse(isoB) ? isoA : isoB;
+}
+
+function stripPrivateProfileFields(row: Record<string, unknown>): Record<string, unknown> {
+  if (!('monthly_goal' in row) && !('password_changed_at' in row)) return row;
+  const {
+    monthly_goal: _mg,
+    password_changed_at: _pca,
+    ...publicOnly
+  } = row;
+  return publicOnly;
 }
 
 const WELCOMED_SESSION_KEY = 'vesperx_welcomed';
@@ -637,6 +732,16 @@ export function useVesperStore() {
         !String(existingRow.username ?? '').trim() ||
         (!String(existingRow.full_name ?? '').trim() && !String(existingRow.name ?? '').trim());
 
+      const existingUsername = existingRow
+        ? normalizeUsername(String(existingRow.username ?? ''))
+        : '';
+      const resolvedUsername = existingUsername || fb.username;
+      const resolvedName =
+        String(existingRow?.full_name ?? existingRow?.name ?? '').trim() || fb.name;
+      const resolvedRole =
+        String(existingRow?.role ?? existingRow?.specialization ?? '').trim() || fb.senderRole;
+      const resolvedAvatar =
+        String(existingRow?.avatar_url ?? '').trim() || fb.avatarUrl;
       const resolvedBanner =
         String(existingRow?.banner_url ?? '').trim() || fb.bannerUrl;
       const resolvedPortfolio =
@@ -644,25 +749,16 @@ export function useVesperStore() {
       const resolvedTelegram =
         String(existingRow?.telegram_url ?? existingRow?.telegram ?? '').trim() ||
         fb.telegramUrl;
+      const resolvedBio = String(existingRow?.bio ?? '').trim() || fb.bio || '';
+      const resolvedCity = String(existingRow?.city ?? '').trim() || fb.city;
       const resolvedGoal =
         Number(existingRow?.monthly_goal ?? 0) >= 50000
           ? Math.round(Number(existingRow?.monthly_goal))
           : fb.monthlyGoal;
 
-      if (missingCoreFields) {
-        const existingUsername = existingRow
-          ? normalizeUsername(String(existingRow.username ?? ''))
-          : '';
-        const resolvedUsername = existingUsername || fb.username;
-        const resolvedName =
-          String(existingRow?.full_name ?? existingRow?.name ?? '').trim() || fb.name;
-        const resolvedRole =
-          String(existingRow?.role ?? existingRow?.specialization ?? '').trim() || fb.senderRole;
-        const resolvedAvatar =
-          String(existingRow?.avatar_url ?? '').trim() || fb.avatarUrl;
-        const resolvedBio = String(existingRow?.bio ?? '').trim() || fb.bio || '';
-        const resolvedCity = String(existingRow?.city ?? '').trim() || fb.city;
+      let finalUsername = resolvedUsername;
 
+      if (missingCoreFields) {
         const upsertRes = await upsertProfileResilient({
           id: user.id,
           username: resolvedUsername,
@@ -681,6 +777,7 @@ export function useVesperStore() {
         });
         if (upsertRes.error && upsertRes.error.includes('уже занят')) {
           const uniqueUsername = `${resolvedUsername.slice(0, 18)}_${user.id.slice(0, 4)}`;
+          finalUsername = uniqueUsername;
           await upsertProfileResilient({
             id: user.id,
             username: uniqueUsername,
@@ -736,12 +833,12 @@ export function useVesperStore() {
 
       const fetchProfilesQuery = async () => {
         const ordered = await supabase
-          .from('profiles')
+          .from('public_profiles')
           .select('*')
           .order('created_at', { ascending: false });
         if (!ordered.error) return ordered;
         if (isSchemaColumnError(ordered.error)) {
-          return supabase.from('profiles').select('*');
+          return supabase.from('public_profiles').select('*');
         }
         return ordered;
       };
@@ -855,8 +952,82 @@ export function useVesperStore() {
         }));
       }
 
+      const dbOwnGoal =
+        existingRow?.monthly_goal !== undefined && existingRow?.monthly_goal !== null
+          ? existingRow.monthly_goal
+          : resolvedGoal;
+      const dbOwnPasswordChangedAt =
+        parseValidIsoTimestamp(existingRow?.password_changed_at) ?? undefined;
+
+      const fallbackOwnRow: Record<string, unknown> | null = existingRow
+        ? { ...existingRow }
+        : missingCoreFields
+          ? {
+              id: user.id,
+              username: finalUsername,
+              name: resolvedName,
+              full_name: resolvedName,
+              city: resolvedCity,
+              role: resolvedRole,
+              avatar_url: resolvedAvatar || null,
+              banner_url: resolvedBanner || null,
+              monthly_goal: resolvedGoal,
+              xp: 0,
+              is_pro: false,
+              is_verified: false,
+              created_at: new Date().toISOString(),
+            }
+          : null;
+
+      const buildOwnPrivateFields = (
+        prevOwn?: Record<string, unknown>
+      ): Record<string, unknown> => {
+        const nextGoal =
+          prevOwn?.monthly_goal !== undefined && prevOwn?.monthly_goal !== null
+            ? prevOwn.monthly_goal
+            : dbOwnGoal;
+        const nextPwdChangedAt = pickNewerIso(
+          prevOwn?.password_changed_at,
+          dbOwnPasswordChangedAt
+        );
+        return {
+          ...(nextGoal !== undefined ? { monthly_goal: nextGoal } : {}),
+          ...(nextPwdChangedAt !== undefined
+            ? { password_changed_at: nextPwdChangedAt }
+            : {}),
+        };
+      };
+
       if (!profilesRes.error && Array.isArray(profilesRes.data)) {
-        setRawProfiles(profilesRes.data as Record<string, unknown>[]);
+        const sanitizedRows = (profilesRes.data as Record<string, unknown>[]).map(
+          stripPrivateProfileFields
+        );
+        setRawProfiles((prev) => {
+          const prevOwn = prev.find((row) => String(row.id ?? '') === user.id);
+          const ownPrivateFields = buildOwnPrivateFields(prevOwn);
+          const hasOwnRow = sanitizedRows.some((row) => String(row.id ?? '') === user.id);
+          const mergedRows = sanitizedRows.map((row) =>
+            String(row.id ?? '') === user.id
+              ? { ...row, ...ownPrivateFields }
+              : row
+          );
+          if (!hasOwnRow) {
+            const ownFallback = prevOwn ?? fallbackOwnRow;
+            if (ownFallback) {
+              mergedRows.unshift({
+                ...stripPrivateProfileFields(ownFallback),
+                ...ownPrivateFields,
+              });
+            }
+          }
+          return mergedRows;
+        });
+      } else if (fallbackOwnRow) {
+        setRawProfiles((prev) =>
+          prev.length > 0
+            ? prev
+            : [{ ...stripPrivateProfileFields(fallbackOwnRow), ...buildOwnPrivateFields() }]
+        );
       }
 
       if (friendsRes.data && Array.isArray(friendsRes.data)) {
@@ -1024,25 +1195,55 @@ export function useVesperStore() {
   const refreshProfiles = useCallback(async (): Promise<{ count: number; error?: string }> => {
     try {
       let res = await supabase
-        .from('profiles')
+        .from('public_profiles')
         .select('*')
         .order('created_at', { ascending: false });
       if (res.error && isSchemaColumnError(res.error)) {
-        res = await supabase.from('profiles').select('*');
+        res = await supabase.from('public_profiles').select('*');
       }
       if (res.error) {
         return { count: 0, error: res.error.message };
       }
-      const rows = (res.data ?? []) as Record<string, unknown>[];
-      setRawProfiles(rows);
-      return { count: rows.length };
+      const rawRows = (res.data ?? []) as Record<string, unknown>[];
+      const sanitizedRows = rawRows.map(stripPrivateProfileFields);
+
+      setRawProfiles((prev) => {
+        if (!currentUserId) return sanitizedRows;
+
+        const prevOwnRow = prev.find((p) => String(p.id ?? '') === currentUserId);
+        if (!prevOwnRow) return sanitizedRows;
+
+        const ownPwd = parseValidIsoTimestamp(prevOwnRow.password_changed_at);
+        const ownPrivateFields: Record<string, unknown> = {
+          ...(prevOwnRow.monthly_goal !== undefined && prevOwnRow.monthly_goal !== null
+            ? { monthly_goal: prevOwnRow.monthly_goal }
+            : {}),
+          ...(ownPwd ? { password_changed_at: ownPwd } : {}),
+        };
+
+        const hasOwnRow = sanitizedRows.some((row) => String(row.id ?? '') === currentUserId);
+        const merged = sanitizedRows.map((row) =>
+          String(row.id ?? '') === currentUserId
+            ? { ...row, ...ownPrivateFields }
+            : row
+        );
+        if (!hasOwnRow) {
+          merged.unshift({
+            ...stripPrivateProfileFields(prevOwnRow),
+            ...ownPrivateFields,
+          });
+        }
+        return merged;
+      });
+
+      return { count: sanitizedRows.length };
     } catch (err) {
       return {
         count: 0,
         error: err instanceof Error ? err.message : 'Не удалось обновить список участников.',
       };
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -1332,6 +1533,9 @@ export function useVesperStore() {
       accountRole: cloud.accountRole ?? (isAdminFlag ? 'admin' : 'member'),
       isAdmin: isAdminFlag,
       isPro: Boolean(cloud.isPro),
+      subscriptionTier: cloud.subscriptionTier ?? (cloud.isPro ? 'pro' : 'free'),
+      level: cloud.level,
+      xp: cloud.xp,
       joinedLabel: fallback.joinedLabel,
       senderRole: cloud.role || fallback.senderRole,
       portfolioUrl: cloud.portfolioUrl ?? fallback.portfolioUrl ?? '',
@@ -1546,8 +1750,17 @@ export function useVesperStore() {
           };
         }
       });
-    return computeRankAndIncome(mergedDeals, workspace.bonusXp);
-  }, [allCases, currentUserId, workspace.deals, workspace.bonusXp]);
+    const hasCloudXp = typeof profile.xp === 'number' && Number.isFinite(profile.xp) && profile.xp >= 0;
+    const hasCloudLevel = typeof profile.level === 'number' && Number.isFinite(profile.level) && profile.level >= 1;
+    const override =
+      hasCloudXp || (hasCloudLevel && profile.level! > 1)
+        ? {
+            xp: hasCloudXp ? profile.xp : undefined,
+            level: hasCloudLevel ? profile.level : undefined,
+          }
+        : undefined;
+    return computeRankAndIncome(mergedDeals, workspace.bonusXp, override);
+  }, [allCases, currentUserId, workspace.deals, workspace.bonusXp, profile.xp, profile.level]);
 
   const companyByIdMap = useMemo(() => {
     const map = new Map<string, Business>();
@@ -1955,6 +2168,7 @@ export function useVesperStore() {
     async (params: {
       name: string;
       avatarFile?: File | null;
+      avatarUrl?: string;
       memberIds: string[];
     }): Promise<{ group?: GroupChat; error?: string }> => {
       if (!currentUserId) return { error: 'Нужна авторизация' };
@@ -1963,7 +2177,7 @@ export function useVesperStore() {
         return { error: 'Укажите название группы (минимум 2 символа).' };
       }
 
-      let avatarUrl: string | undefined;
+      let avatarUrl: string | undefined = safeMediaUrl(params.avatarUrl);
       if (params.avatarFile) {
         try {
           avatarUrl = await uploadMediaOrFallback(
@@ -2103,10 +2317,14 @@ export function useVesperStore() {
     async (params: {
       name: string;
       memberIds: string[];
+      avatarUrl?: string;
+      avatarFile?: File | null;
     }): Promise<{ roomId?: string; error?: string }> => {
       const res = await createGroupChat({
         name: params.name,
         memberIds: params.memberIds,
+        avatarUrl: params.avatarUrl,
+        avatarFile: params.avatarFile,
       });
       if (res.error) return { error: res.error };
       return { roomId: res.group?.roomId };
@@ -2585,6 +2803,16 @@ export function useVesperStore() {
               sender_id: currentUserId,
               text: encodedContent,
             },
+            {
+              room_id: params.roomId,
+              user_id: currentUserId,
+              content: encodedContent,
+            },
+            {
+              room_id: params.roomId,
+              user_id: currentUserId,
+              text: encodedContent,
+            },
           ]
         : [
             {
@@ -2607,35 +2835,74 @@ export function useVesperStore() {
               sender_id: currentUserId,
               text: encodedContent,
             },
+            {
+              room_id: params.roomId,
+              user_id: currentUserId,
+              content: encodedContent,
+            },
+            {
+              room_id: params.roomId,
+              user_id: currentUserId,
+              text: encodedContent,
+            },
           ];
 
-      let lastErr = 'Не удалось отправить сообщение.';
-      for (const payload of payloads) {
-        const { data, error } = await supabase
-          .from('messages')
-          .insert(payload)
-          .select('*')
-          .single();
+      const lang = profile.language === 'en' ? 'en' : 'ru';
+      let lastErr =
+        lang === 'en' ? 'Failed to send message.' : 'Не удалось отправить сообщение.';
 
-        if (!error && data) {
-          const inserted = data as Record<string, unknown>;
-          setRawMessages((prev) => {
-            if (prev.some((m) => String(m.id) === String(inserted.id))) return prev;
-            return [...prev, inserted];
-          });
-          return {};
-        }
-        if (error) {
-          lastErr = error.message;
-          if (!isSchemaColumnError(error)) {
-            return { error: error.message };
+      for (const payload of payloads) {
+        try {
+          const { data, error } = await supabase
+            .from('messages')
+            .insert(payload)
+            .select('*')
+            .single();
+
+          if (!error && data) {
+            const inserted = data as Record<string, unknown>;
+            setRawMessages((prev) => {
+              if (prev.some((m) => String(m.id) === String(inserted.id))) return prev;
+              return [...prev, inserted];
+            });
+            return {};
           }
+          if (error) {
+            if (error.code === '42501') {
+              return {
+                error:
+                  lang === 'en'
+                    ? `Permission denied while sending message (${error.message}).`
+                    : `Недостаточно прав для отправки сообщения (${error.message}).`,
+              };
+            }
+            if (error.code === '22P02') {
+              return {
+                error:
+                  lang === 'en'
+                    ? `Invalid chat room identifier (${error.message}).`
+                    : `Некорректный идентификатор комнаты чата (${error.message}).`,
+              };
+            }
+            lastErr = error.message || lastErr;
+            if (!isSchemaColumnError(error)) {
+              return { error: lastErr };
+            }
+          }
+        } catch (err) {
+          lastErr =
+            err instanceof Error
+              ? err.message
+              : lang === 'en'
+                ? 'Network error while sending message.'
+                : 'Ошибка сети при отправке сообщения.';
+          return { error: lastErr };
         }
       }
 
       return { error: lastErr };
     },
-    [currentUserId]
+    [currentUserId, profile.language]
   );
 
   const updateProfile = useCallback(
@@ -2849,6 +3116,9 @@ export function useVesperStore() {
         badges?: string[];
         isVerified?: boolean;
         isPro?: boolean;
+        subscriptionTier?: SubscriptionTier;
+        level?: number;
+        xp?: number;
         customBadge?: string;
       }
     ): Promise<{ error?: string }> => {
@@ -2858,8 +3128,22 @@ export function useVesperStore() {
       const target = profileMapRef.current.get(targetUserId);
       if (!target) return { error: 'Пользователь не найден.' };
 
+      const prevTier: SubscriptionTier =
+        target.subscriptionTier ?? (target.isPro ? 'pro' : 'free');
       const wasPro = Boolean(target.isPro);
-      const nextIsPro = patch.isPro !== undefined ? patch.isPro : wasPro;
+
+      let nextTier: SubscriptionTier = prevTier;
+      if (
+        patch.subscriptionTier === 'free' ||
+        patch.subscriptionTier === 'pro' ||
+        patch.subscriptionTier === 'team'
+      ) {
+        nextTier = patch.subscriptionTier;
+      } else if (patch.isPro !== undefined) {
+        nextTier = patch.isPro ? (prevTier === 'team' ? 'team' : 'pro') : 'free';
+      }
+
+      const nextIsPro = nextTier === 'pro' || nextTier === 'team';
       const nextRole = patch.accountRole ?? target.accountRole ?? 'member';
       const currentVerified = Boolean(
         target.isVerified ?? target.badges?.includes('verified')
@@ -2879,8 +3163,34 @@ export function useVesperStore() {
           ? patch.customBadge.trim()
           : (target.customBadge ?? '');
 
+      const hasXpPatch =
+        patch.xp !== undefined && Number.isFinite(Number(patch.xp));
+      const hasLevelPatch =
+        patch.level !== undefined && Number.isFinite(Number(patch.level));
+      const nextXp = hasXpPatch
+        ? Math.max(0, Math.min(10_000_000, Math.round(Number(patch.xp))))
+        : target.xp;
+      const nextLevel = hasLevelPatch
+        ? Math.max(1, Math.min(999, Math.floor(Number(patch.level))))
+        : hasXpPatch && nextXp !== undefined
+          ? getLevelFromXp(nextXp)
+          : Math.max(1, Math.floor(target.level || 1));
+      const nextRankTitle = getRankTitleForLevel(nextLevel);
+
       setRawProfiles((prev) => {
         const exists = prev.some((row) => String(row.id) === targetUserId);
+        const updateFields: Record<string, unknown> = {
+          account_role: nextRole,
+          is_admin: nextRole === 'admin',
+          is_verified: nextIsVerified,
+          is_pro: nextIsPro,
+          subscription_tier: nextTier,
+          custom_badge: nextCustomBadge || null,
+          badges: nextBadges,
+          level: nextLevel,
+          rank_title: nextRankTitle,
+          ...(nextXp !== undefined ? { xp: nextXp } : {}),
+        };
         if (!exists) {
           return [
             {
@@ -2889,29 +3199,13 @@ export function useVesperStore() {
               name: target.name,
               city: target.city,
               role: target.role,
-              level: target.level,
-              account_role: nextRole,
-              is_admin: nextRole === 'admin',
-              is_verified: nextIsVerified,
-              is_pro: nextIsPro,
-              custom_badge: nextCustomBadge || null,
-              badges: nextBadges,
+              ...updateFields,
             },
             ...prev,
           ];
         }
         return prev.map((row) =>
-          String(row.id) === targetUserId
-            ? {
-                ...row,
-                account_role: nextRole,
-                is_admin: nextRole === 'admin',
-                is_verified: nextIsVerified,
-                is_pro: nextIsPro,
-                custom_badge: nextCustomBadge || null,
-                badges: nextBadges,
-              }
-            : row
+          String(row.id) === targetUserId ? { ...row, ...updateFields } : row
         );
       });
 
@@ -2919,55 +3213,33 @@ export function useVesperStore() {
         setProCeremonyTargetName(target.username.replace(/^@+/, ''));
       }
 
-      // Persist resiliently to public.profiles (handles optional columns gracefully)
-      const payloads: Record<string, unknown>[] = [
-        {
-          account_role: nextRole,
-          is_admin: nextRole === 'admin',
-          is_verified: nextIsVerified,
-          is_pro: nextIsPro,
-          custom_badge: nextCustomBadge || null,
-          badges: nextBadges,
-        },
-        {
-          account_role: nextRole,
-          is_verified: nextIsVerified,
-          is_pro: nextIsPro,
-          custom_badge: nextCustomBadge || null,
-          badges: nextBadges,
-        },
-        {
-          account_role: nextRole,
-          is_verified: nextIsVerified,
-          is_pro: nextIsPro,
-          custom_badge: nextCustomBadge || null,
-        },
-        {
-          account_role: nextRole,
-          is_verified: nextIsVerified,
-          is_pro: nextIsPro,
-          badges: nextBadges,
-        },
-        {
-          account_role: nextRole,
-          is_pro: nextIsPro,
-          badges: nextBadges,
-        },
-        {
-          account_role: nextRole,
-          is_verified: nextIsVerified,
-          is_pro: nextIsPro,
-        },
-        {
-          is_verified: nextIsVerified,
-          is_pro: nextIsPro,
-        },
-      ];
+      // Build resilient update payload stripping missing optional columns automatically
+      const fullPayload: Record<string, unknown> = {
+        account_role: nextRole,
+        is_admin: nextRole === 'admin',
+        is_verified: nextIsVerified,
+        is_pro: nextIsPro,
+        subscription_tier: nextTier,
+        custom_badge: nextCustomBadge || null,
+        badges: nextBadges,
+        ...(hasLevelPatch || hasXpPatch
+          ? {
+              level: nextLevel,
+              rank_title: nextRankTitle,
+              ...(nextXp !== undefined ? { xp: nextXp } : {}),
+            }
+          : {}),
+      };
 
-      for (const payload of payloads) {
+      const workingPayload: Record<string, unknown> = { ...fullPayload };
+      const maxAttempts = Object.keys(workingPayload).length + 2;
+      let lastErrorMsg: string | null = null;
+
+      for (let i = 0; i < maxAttempts; i++) {
+        if (Object.keys(workingPayload).length === 0) break;
         const { data: updatedRow, error } = await supabase
           .from('profiles')
-          .update(payload)
+          .update(workingPayload)
           .eq('id', targetUserId)
           .select('*')
           .maybeSingle();
@@ -2977,21 +3249,41 @@ export function useVesperStore() {
             const freshRow = updatedRow as Record<string, unknown>;
             setRawProfiles((prev) =>
               prev.some((row) => String(row.id) === targetUserId)
-                ? prev.map((row) => (String(row.id) === targetUserId ? freshRow : row))
+                ? prev.map((row) =>
+                    String(row.id) === targetUserId
+                      ? {
+                          ...freshRow,
+                          // Preserve client-applied optional fields if table lacks those columns
+                          ...(freshRow.xp === undefined && nextXp !== undefined ? { xp: nextXp } : {}),
+                          ...(freshRow.subscription_tier === undefined ? { subscription_tier: nextTier } : {}),
+                          ...(freshRow.level === undefined ? { level: nextLevel } : {}),
+                          rank_title: nextRankTitle,
+                        }
+                      : row
+                  )
                 : [freshRow, ...prev]
             );
           }
-          // Re-read authoritative profiles from Supabase so admin list & profile header stay synced
-          await refreshProfiles();
           return {};
         }
-        if (!isSchemaColumnError(error)) {
-          await refreshProfiles();
-          return { error: error.message };
+
+        if (isSchemaColumnError(error)) {
+          const missingCol = extractMissingColumnName(error.message);
+          if (missingCol && missingCol in workingPayload) {
+            delete workingPayload[missingCol];
+            continue;
+          }
         }
+
+        lastErrorMsg = error.message;
+        break;
       }
 
-      await refreshProfiles();
+      if (lastErrorMsg) {
+        await refreshProfiles();
+        return { error: lastErrorMsg };
+      }
+
       return {};
     },
     [isAdmin, refreshProfiles]
@@ -3438,16 +3730,9 @@ export function useVesperStore() {
     async (deltaXp: number, markReportedCompanyId?: string) => {
       if (deltaXp <= 0) return;
 
-      const nextBonusXp = (workspace.bonusXp || 0) + deltaXp;
       const nextTotalXp = rankInfo.xp + deltaXp;
-      let nextLevel = 1;
-      let nextRankTitle = RANK_LADDER[0].title;
-      for (const r of RANK_LADDER) {
-        if (nextTotalXp >= r.minXp) {
-          nextLevel = r.level;
-          nextRankTitle = r.title;
-        }
-      }
+      const nextLevel = getLevelFromXp(nextTotalXp);
+      const nextRankTitle = getRankTitleForLevel(nextLevel);
 
       setWorkspace((prev) => ({
         ...prev,
@@ -3456,6 +3741,16 @@ export function useVesperStore() {
           ? Array.from(new Set([...(prev.reportedWebsiteIds || []), markReportedCompanyId]))
           : prev.reportedWebsiteIds || [],
       }));
+
+      if (currentUserId) {
+        setRawProfiles((prev) =>
+          prev.map((row) =>
+            String(row.id) === currentUserId
+              ? { ...row, xp: nextTotalXp, level: nextLevel, rank_title: nextRankTitle }
+              : row
+          )
+        );
+      }
 
       if (!currentUserId) return;
 
@@ -3473,9 +3768,8 @@ export function useVesperStore() {
         if (!error) break;
         if (!isSchemaColumnError(error)) break;
       }
-      void nextBonusXp;
     },
-    [currentUserId, rankInfo.xp, workspace.bonusXp]
+    [currentUserId, rankInfo.xp]
   );
 
   const incrementCompanyInWork = useCallback(

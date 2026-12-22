@@ -33,6 +33,7 @@ interface TopBarProps {
   profile: UserProfile;
   isAdmin: boolean;
   level: number;
+  rankTitle?: string;
   activeDealsCount?: number;
   deals?: Record<string, DealRecord>;
   companiesCount?: number;
@@ -90,6 +91,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   profile,
   isAdmin,
   level,
+  rankTitle,
   activeDealsCount = 0,
   deals = {},
   companiesCount = 0,
@@ -449,7 +451,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               {profile.isPro && <VesperProBadge size="xs" />}
               <VesperLevelBadge
                 level={level}
-                labelPrefix={copy.nav.levelShort}
+                labelPrefix="Lv."
+                suffix={rankTitle}
                 size="xs"
                 variant="inline"
               />

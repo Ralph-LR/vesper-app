@@ -15,6 +15,7 @@ import { getCityLabel } from '../utils/i18n';
 import { TelegramLogo } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
 import { VesperLevelBadge } from './VesperLevelBadge';
+import { isRalphIdentity } from './RalphBusinessCard';
 
 export interface VesperIdProject {
   id: string;
@@ -51,12 +52,14 @@ interface VesperIdCardProps {
   projects: VesperIdProject[];
   cardUrl: string;
   emptyProjectsText?: string;
+  onOpenFounderCard?: () => void;
 }
 
 export const VesperIdCard: React.FC<VesperIdCardProps> = ({
   data,
   projects,
   emptyProjectsText,
+  onOpenFounderCard,
 }) => {
   const { language, copy } = useLanguage();
   const [bannerFailed, setBannerFailed] = useState(false);
@@ -147,9 +150,19 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
 
             <div className="pb-0.5">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white sm:text-[24px]">
-                  {data.name}
-                </h2>
+                {onOpenFounderCard && isRalphIdentity(data.name, data.username) ? (
+                  <button
+                    type="button"
+                    onClick={onOpenFounderCard}
+                    className="cursor-pointer text-left font-display text-[22px] font-bold tracking-[-0.02em] text-white transition-opacity hover:opacity-80 focus:outline-none sm:text-[24px]"
+                  >
+                    {data.name}
+                  </button>
+                ) : (
+                  <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-white sm:text-[24px]">
+                    {data.name}
+                  </h2>
+                )}
                 {data.isVerified && (
                   <span
                     title={language === 'en' ? 'Verified' : 'Верифицирован'}
@@ -194,7 +207,7 @@ export const VesperIdCard: React.FC<VesperIdCardProps> = ({
                 </span>
                 <VesperLevelBadge
                   level={data.level}
-                  labelPrefix={copy.nav.levelShort}
+                  labelPrefix="Lv."
                   suffix={data.rankTitle}
                   size="sm"
                   variant="pill"

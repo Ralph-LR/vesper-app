@@ -20,6 +20,7 @@ import { VesperXProCeremony, VesperXSplash } from './components/VesperXSplash';
 import { VesperLogo } from './components/VesperLogo';
 import { WelcomeModal } from './components/WelcomeModal';
 import { FounderCardModal } from './components/FounderCardModal';
+import { RalphBusinessCard } from './components/RalphBusinessCard';
 import { AdminPanelTab } from './components/AdminPanelTab';
 import { PublicCardView } from './components/PublicCardView';
 import { PasswordRecoveryModal } from './components/PasswordRecoveryModal';
@@ -372,6 +373,11 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
 
       <LegalModal docType={legalDoc} onClose={() => setLegalDoc(null)} />
 
+      <FounderCardModal
+        open={founderCardOpen}
+        onClose={() => setFounderCardOpen(false)}
+      />
+
       <CookieBanner onOpenPrivacy={() => setLegalDoc('privacy')} />
     </>
   );
@@ -390,6 +396,7 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
           platformUsers={store.platformUsers}
           allCases={visibleCases}
           onBackToApp={handleExitPublicCard}
+          onOpenFounderCard={() => setFounderCardOpen(true)}
           onNotify={notify}
         />
       </>
@@ -452,6 +459,7 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
         profile={store.profile}
         isAdmin={store.isAdmin}
         level={store.rankInfo.level}
+        rankTitle={store.rankInfo.rankTitle}
         activeDealsCount={activeDealsCount}
         deals={store.deals}
         companiesCount={store.companiesTotalCount}
@@ -464,7 +472,7 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
         onOpenWelcome={() => setWelcomeOpen(true)}
       />
 
-      <main className="relative z-10 flex-1 pt-14">
+      <main className="relative z-10 flex-1 pt-[57px]">
         <AnimatePresence mode="wait">
           <motion.div
             key={activeTab}
@@ -588,6 +596,11 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
                 onAdminToggleCaseHidden={store.adminToggleCaseHidden}
                 onPublishCase={store.publishCase}
                 onOpenPublicCard={handleOpenPublicCard}
+                onOpenFounderCard={() => setFounderCardOpen(true)}
+                onOpenSupportChat={() => {
+                  setChatTarget({ type: 'support' });
+                  handleSelectTab('chats');
+                }}
                 onSignOut={() => void handleSignOut()}
                 onNotify={notify}
               />
@@ -622,6 +635,11 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
         </AnimatePresence>
       </main>
 
+      <RalphBusinessCard
+        onSelectTab={handleSelectTab}
+        onOpenModal={() => setFounderCardOpen(true)}
+      />
+
       <Footer
         activeTab={activeTab}
         language={store.profile.language}
@@ -649,6 +667,7 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
         onToggleFriend={(username) => void handleToggleFriendWithToast(username)}
         onMessageUser={(username) => handleMessageUser(username)}
         onProposeCollaboration={handleProposeCollaboration}
+        onOpenFounderCard={() => setFounderCardOpen(true)}
         onNotify={notify}
       />
 
@@ -657,11 +676,6 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
         userName={store.profile.name}
         companiesCount={store.companiesTotalCount}
         onClose={handleCloseWelcome}
-      />
-
-      <FounderCardModal
-        open={founderCardOpen}
-        onClose={() => setFounderCardOpen(false)}
       />
 
       {/* Monochrome Apple Dark Glass Toast Stack */}

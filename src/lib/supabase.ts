@@ -8,12 +8,13 @@ import {
   PlatformUser,
   RealtimeChatMessage,
   SiteStatus,
+  SubscriptionTier,
   SupportAttachment,
   SupportTicket,
   SupportTicketCategory,
   SupportTicketStatus,
 } from '../types';
-import { RANK_LADDER } from '../utils/vesperHelpers';
+import { getLevelFromXp, getRankTitleForLevel } from '../utils/vesperHelpers';
 
 export const SUPABASE_URL =
   (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ||
@@ -123,12 +124,16 @@ export function safeMediaUrl(raw?: string | null): string | undefined {
   if (!raw || typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('data:text/html') || lower.startsWith('data:image/svg+xml')) {
+    return undefined;
+  }
   if (
-    trimmed.startsWith('data:image/') ||
-    trimmed.startsWith('data:audio/') ||
-    trimmed.startsWith('data:application/') ||
-    trimmed.startsWith('data:text/') ||
-    trimmed.startsWith('blob:')
+    lower.startsWith('data:image/') ||
+    lower.startsWith('data:audio/') ||
+    lower.startsWith('data:application/') ||
+    lower.startsWith('data:text/') ||
+    lower.startsWith('blob:')
   ) {
     return trimmed;
   }
@@ -148,8 +153,7 @@ export function deriveMonogram(name: string): string {
 }
 
 export function rankTitleForLevel(level: number): string {
-  const clamped = Math.max(1, Math.min(RANK_LADDER.length, Math.round(level || 1)));
-  return RANK_LADDER[clamped - 1]?.title ?? 'Специалист';
+  return getRankTitleForLevel(level);
 }
 
 export function readFileAsDataUrl(file: File | Blob): Promise<string> {
@@ -1074,6 +1078,19 @@ export function mapProfileRow(
       : undefined;
   const rawPasswordChangedAt =
     row.password_changed_at ? String(row.password_changed_at) : undefined;
+  const rawXpVal = row.xp !== undefined && row.xp !== null ? Number(row.xp) : NaN;
+  const parsedXp =
+    Number.isFinite(rawXpVal) && rawXpVal >= 0 ? Math.round(rawXpVal) : undefined;
+  const resolvedLevel =
+    Number.isFinite(Number(row.level)) && Number(row.level) >= 1
+      ? Math.max(1, Math.floor(Number(row.level)))
+      : parsedXp !== undefined
+        ? getLevelFromXp(parsedXp)
+        : Math.max(1, level);
+  const rawTier = String(row.subscription_tier ?? '').trim().toLowerCase();
+  const isProBool = Boolean(row.is_pro ?? false) || rawTier === 'pro' || rawTier === 'team';
+  const subscriptionTier: SubscriptionTier =
+    rawTier === 'team' ? 'team' : rawTier === 'pro' || isProBool ? 'pro' : 'free';
 
   return {
     id,
@@ -1081,8 +1098,9 @@ export function mapProfileRow(
     name,
     role,
     city,
-    level,
-    rankTitle: String(row.rank_title ?? rankTitleForLevel(level)),
+    level: resolvedLevel,
+    xp: parsedXp,
+    rankTitle: getRankTitleForLevel(resolvedLevel),
     casesCount: casesCountMap?.get(id) ?? Number(row.cases_count ?? 0),
     bio: String(row.bio ?? ''),
     skills,
@@ -1093,7 +1111,8 @@ export function mapProfileRow(
     customBadge: rawCustomBadge,
     accountRole,
     isAdmin: isAdminFlag,
-    isPro: Boolean(row.is_pro ?? false),
+    isPro: isProBool,
+    subscriptionTier,
     portfolioUrl: safeHref(row.portfolio_url ? String(row.portfolio_url) : undefined),
     telegramUrl: normalizeTelegramUrl(row.telegram_url ?? row.telegram),
     whatsapp:

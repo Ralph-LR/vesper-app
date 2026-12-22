@@ -16,6 +16,7 @@ interface PublicCardViewProps {
   platformUsers?: PlatformUser[];
   allCases?: CaseStudy[];
   onBackToApp: () => void;
+  onOpenFounderCard?: () => void;
   onNotify?: (message: string) => void;
 }
 
@@ -28,6 +29,7 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
   platformUsers = [],
   allCases = [],
   onBackToApp,
+  onOpenFounderCard,
   onNotify,
 }) => {
   const { language, copy } = useLanguage();
@@ -319,6 +321,7 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
                 data={cardData}
                 projects={projects}
                 cardUrl={shareUrl}
+                onOpenFounderCard={onOpenFounderCard}
                 emptyProjectsText={
                   language === 'en'
                     ? 'Verified case studies will appear here once published.'
@@ -330,7 +333,20 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
         )}
 
         <footer className="mt-10 flex items-center justify-center border-t border-white/[0.06] pt-6 text-[12px] text-neutral-500">
-          <span>{language === 'en' ? 'VesperX ID · Built by Ralph' : 'VesperX ID · Создано Ralph'}</span>
+          <span>
+            {language === 'en' ? 'VesperX ID · Built by ' : 'VesperX ID · Создано '}
+            {onOpenFounderCard ? (
+              <button
+                type="button"
+                onClick={onOpenFounderCard}
+                className="cursor-pointer font-medium text-neutral-400 transition-colors hover:text-white"
+              >
+                Ralph
+              </button>
+            ) : (
+              'Ralph'
+            )}
+          </span>
         </footer>
       </main>
     </div>

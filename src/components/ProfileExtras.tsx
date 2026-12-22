@@ -797,6 +797,7 @@ interface ProfileBusinessCardTabProps {
   completedPortfolio: DealRecord[];
   userCases?: CaseStudy[];
   onOpenPublicCard?: (username: string) => void;
+  onOpenFounderCard?: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -806,6 +807,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
   completedPortfolio,
   userCases = [],
   onOpenPublicCard,
+  onOpenFounderCard,
   onNotify,
 }) => {
   const { language, copy } = useLanguage();
@@ -951,6 +953,7 @@ export const ProfileBusinessCardTab: React.FC<ProfileBusinessCardTabProps> = ({
           }}
           projects={projects}
           cardUrl={shareUrl}
+          onOpenFounderCard={onOpenFounderCard}
         />
       </article>
     </div>

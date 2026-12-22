@@ -210,11 +210,7 @@ export const Footer: React.FC<FooterProps> = ({
         {/* Bottom Copyright & Legal Bar */}
         <div className="mt-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 border-t border-white/[0.07] pt-5 text-[12px] text-neutral-500">
           <div className="flex items-center gap-1.5">
-            <span>
-              {language === 'en'
-                ? '© 2026 VesperX · Created by Ralph'
-                : '© 2026 VesperX · Создано Ralph'}
-            </span>
+            <span>© 2026 VesperX</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">

@@ -18,12 +18,15 @@ export type ProfileTab =
   | 'analytics'
   | 'calculator'
   | 'card'
+  | 'billing'
   | 'settings'
   | 'admin';
 
 export type DealStage = 'new' | 'contacted' | 'negotiation' | 'in_progress' | 'completed';
 
 export type AccountRole = 'member' | 'moderator' | 'curator' | 'admin';
+
+export type SubscriptionTier = 'free' | 'pro' | 'team';
 
 export interface Business {
   id: string;
@@ -135,6 +138,7 @@ export interface PlatformUser {
   role: string;
   city: string;
   level: number;
+  xp?: number;
   rankTitle: string;
   casesCount: number;
   bio: string;
@@ -145,6 +149,7 @@ export interface PlatformUser {
   accountRole?: AccountRole;
   isAdmin?: boolean;
   isPro?: boolean;
+  subscriptionTier?: SubscriptionTier;
   isVerified?: boolean;
   customBadge?: string;
   telegramUrl?: string;
@@ -349,6 +354,9 @@ export interface UserProfile {
   accountRole?: AccountRole;
   isAdmin?: boolean;
   isPro?: boolean;
+  subscriptionTier?: SubscriptionTier;
+  level?: number;
+  xp?: number;
   isVerified?: boolean;
   customBadge?: string;
   telegramUrl?: string;

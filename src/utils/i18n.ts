@@ -197,6 +197,10 @@ export interface UiCopy {
     emptyFeedDesc: string;
     attachScreenshotBtn: string;
     attachProjectBtn: string;
+    groupAvatarLabel: string;
+    groupAvatarHint: string;
+    groupAvatarUploadBtn: string;
+    groupAvatarRemoveBtn: string;
     projectFormTitle: string;
     projectUrlPlaceholder: string;
     projectTitlePlaceholder: string;
@@ -229,6 +233,7 @@ export interface UiCopy {
     analytics: string;
     calculator: string;
     card: string;
+    billing: string;
     settings: string;
     admin: string;
   };
@@ -321,6 +326,11 @@ export interface UiCopy {
     updatePasswordBtn: string;
     updatingPasswordBtn: string;
     updatedPasswordBtn: string;
+    resetViaEmailTitle: string;
+    resetViaEmailDesc: string;
+    sendResetLinkBtn: string;
+    sendingResetLinkBtn: string;
+    resetLinkSentBtn: string;
     signOutBtn: string;
     previewHeading: string;
   };
@@ -567,8 +577,12 @@ const RU_COPY: UiCopy = {
     groupMembersCount: 'участников',
     emptyFeedTitle: 'Начните диалог',
     emptyFeedDesc: 'Напишите первое сообщение, прикрепите скриншот или поделитесь ссылкой на свой проект.',
-    attachScreenshotBtn: 'Скриншот',
+    attachScreenshotBtn: 'Файл',
     attachProjectBtn: 'Проект',
+    groupAvatarLabel: 'Аватар группы',
+    groupAvatarHint: 'Можно загрузить фото или вставить через Ctrl + V',
+    groupAvatarUploadBtn: 'Загрузить фото',
+    groupAvatarRemoveBtn: 'Убрать',
     projectFormTitle: 'Прикрепить ссылку на проект',
     projectUrlPlaceholder: 'https://my-project.ru',
     projectTitlePlaceholder: 'Название (необязательно)',
@@ -601,6 +615,7 @@ const RU_COPY: UiCopy = {
     analytics: 'Аналитика',
     calculator: 'Калькулятор цены',
     card: 'Визитка',
+    billing: 'Тарифы',
     settings: 'Настройки',
     admin: 'Админ-панель',
   },
@@ -696,6 +711,11 @@ const RU_COPY: UiCopy = {
     updatePasswordBtn: 'Обновить пароль',
     updatingPasswordBtn: 'Обновляем...',
     updatedPasswordBtn: 'Пароль обновлён',
+    resetViaEmailTitle: 'Подтверждение через email',
+    resetViaEmailDesc: 'Отправим на вашу почту ссылку для безопасной смены пароля.',
+    sendResetLinkBtn: 'Отправить ссылку на email',
+    sendingResetLinkBtn: 'Отправляем...',
+    resetLinkSentBtn: 'Ссылка отправлена',
     signOutBtn: 'Выйти из аккаунта',
     previewHeading: 'Как ваш профиль видят другие',
   },
@@ -943,8 +963,12 @@ const EN_COPY: UiCopy = {
     groupMembersCount: 'members',
     emptyFeedTitle: 'Start the conversation',
     emptyFeedDesc: 'Send the first message, attach a screenshot, or share a project link.',
-    attachScreenshotBtn: 'Screenshot',
+    attachScreenshotBtn: 'File',
     attachProjectBtn: 'Project',
+    groupAvatarLabel: 'Group avatar',
+    groupAvatarHint: 'Upload a photo or paste with Ctrl + V',
+    groupAvatarUploadBtn: 'Upload photo',
+    groupAvatarRemoveBtn: 'Remove',
     projectFormTitle: 'Attach project link',
     projectUrlPlaceholder: 'https://my-project.com',
     projectTitlePlaceholder: 'Title (optional)',
@@ -977,6 +1001,7 @@ const EN_COPY: UiCopy = {
     analytics: 'Analytics',
     calculator: 'Price Calculator',
     card: 'Business Card',
+    billing: 'Billing & Plans',
     settings: 'Settings',
     admin: 'Admin Panel',
   },
@@ -1072,6 +1097,11 @@ const EN_COPY: UiCopy = {
     updatePasswordBtn: 'Update password',
     updatingPasswordBtn: 'Updating...',
     updatedPasswordBtn: 'Password updated',
+    resetViaEmailTitle: 'Email confirmation',
+    resetViaEmailDesc: 'We will send a secure password-change link to your email.',
+    sendResetLinkBtn: 'Send link to email',
+    sendingResetLinkBtn: 'Sending...',
+    resetLinkSentBtn: 'Link sent',
     signOutBtn: 'Sign out of account',
     previewHeading: 'How others see your profile',
   },

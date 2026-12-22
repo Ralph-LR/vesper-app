@@ -10,6 +10,7 @@ import {
   Check,
   CheckCircle2,
   Code2,
+  CreditCard,
   Crown,
   Download,
   Eye,
@@ -25,6 +26,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Mail,
   MapPin,
   Phone,
   Plus,
@@ -48,6 +50,7 @@ import {
   ProfileTab,
   SiteReport,
   SiteStatus,
+  SubscriptionTier,
   SupportTicket,
   SupportTicketStatus,
   UserProfile,
@@ -55,6 +58,8 @@ import {
 import {
   exportFavoritesToCsv,
   formatRub,
+  formatXp,
+  ICON_LEVEL_BASE,
   RANK_LADDER,
   RankProgress,
   validatePortfolioSubmission,
@@ -67,6 +72,7 @@ import { CATALOG_CITIES, CATALOG_NICHES } from '../data/offerGenerator';
 import {
   isValidUsername,
   normalizeUsername,
+  supabase,
   uploadProfileMediaToAvatars,
   validateStrongPassword,
 } from '../lib/supabase';
@@ -77,8 +83,10 @@ import {
   ProfileCalculatorTab,
 } from './ProfileExtras';
 import { AdminPanelTab } from './AdminPanelTab';
+import { BillingPlansTab } from './BillingPlansTab';
 import { VesperProBadge } from './VesperProBadge';
 import { VesperLevelBadge } from './VesperLevelBadge';
+import { isRalphIdentity } from './RalphBusinessCard';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -128,6 +136,9 @@ interface ProfileViewProps {
       badges?: string[];
       isVerified?: boolean;
       isPro?: boolean;
+      subscriptionTier?: SubscriptionTier;
+      level?: number;
+      xp?: number;
       customBadge?: string;
     }
   ) => Promise<{ error?: string }>;
@@ -181,6 +192,8 @@ interface ProfileViewProps {
     previewFile?: File | null;
   }) => Promise<{ error?: string }>;
   onOpenPublicCard?: (username: string) => void;
+  onOpenSupportChat?: () => void;
+  onOpenFounderCard?: () => void;
   onSignOut: () => void;
   onNotify: (message: string) => void;
 }
@@ -228,6 +241,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onUpdateSupportTicketStatus,
   onPublishCase,
   onOpenPublicCard,
+  onOpenSupportChat,
+  onOpenFounderCard,
   onSignOut,
   onNotify,
 }) => {
@@ -305,6 +320,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSaved, setPasswordSaved] = useState(false);
+  const [sendingResetEmail, setSendingResetEmail] = useState(false);
+  const [resetEmailSent, setResetEmailSent] = useState(false);
+  const [resetEmailError, setResetEmailError] = useState<string | null>(null);
 
   const passwordRulesCheck = useMemo(
     () => validateStrongPassword(newPassword, language),
@@ -787,6 +805,54 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     window.setTimeout(() => setPasswordSaved(false), 2500);
   };
 
+  const handleSendPasswordResetEmail = async () => {
+    const targetEmail = (profile.email ?? '').trim();
+    setResetEmailError(null);
+    if (!targetEmail || !targetEmail.includes('@')) {
+      const msg =
+        language === 'en'
+          ? 'No verified email linked to this account.'
+          : 'К аккаунту не привязан корректный email.';
+      setResetEmailError(msg);
+      onNotify(msg);
+      return;
+    }
+
+    setSendingResetEmail(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+      if (error) {
+        const lower = error.message.toLowerCase();
+        const friendly =
+          lower.includes('rate limit') || lower.includes('too many')
+            ? language === 'en'
+              ? 'Too many requests. Please wait a minute and try again.'
+              : 'Слишком много запросов. Повторите попытку через минуту.'
+            : error.message;
+        setResetEmailError(friendly);
+        onNotify(friendly);
+      } else {
+        setResetEmailSent(true);
+        onNotify(
+          language === 'en'
+            ? `Confirmation link sent to ${targetEmail}`
+            : `Ссылка для смены пароля отправлена на ${targetEmail}`
+        );
+      }
+    } catch {
+      const msg =
+        language === 'en'
+          ? 'Network error. Please try again.'
+          : 'Ошибка сети. Проверьте подключение и попробуйте ещё раз.';
+      setResetEmailError(msg);
+      onNotify(msg);
+    } finally {
+      setSendingResetEmail(false);
+    }
+  };
+
   const handleExportCsv = () => {
     if (favoriteBusinesses.length === 0) {
       onNotify('В избранном пока нет компаний');
@@ -803,6 +869,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     { id: 'analytics', label: copy.profileTabs.analytics, icon: <BarChart3 className="h-3.5 w-3.5" /> },
     { id: 'calculator', label: copy.profileTabs.calculator, icon: <Calculator className="h-3.5 w-3.5" /> },
     { id: 'card', label: copy.profileTabs.card, icon: <IdCard className="h-3.5 w-3.5" /> },
+    { id: 'billing', label: copy.profileTabs.billing, icon: <CreditCard className="h-3.5 w-3.5" /> },
     { id: 'settings', label: copy.profileTabs.settings, icon: <Settings className="h-3.5 w-3.5" /> },
     ...(isAdmin
       ? [{ id: 'admin' as ProfileTab, label: copy.profileTabs.admin, icon: <Shield className="h-3.5 w-3.5" /> }]
@@ -884,9 +951,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
               <div className="pb-0.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-display text-[23px] font-bold tracking-[-0.02em] text-white sm:text-[26px]">
-                    {profile.name}
-                  </h1>
+                  {onOpenFounderCard && isRalphIdentity(profile.name, profile.username) ? (
+                    <button
+                      type="button"
+                      onClick={onOpenFounderCard}
+                      className="cursor-pointer text-left font-display text-[23px] font-bold tracking-[-0.02em] text-white transition-opacity hover:opacity-80 focus:outline-none sm:text-[26px]"
+                    >
+                      {profile.name}
+                    </button>
+                  ) : (
+                    <h1 className="font-display text-[23px] font-bold tracking-[-0.02em] text-white sm:text-[26px]">
+                      {profile.name}
+                    </h1>
+                  )}
                   {isVerifiedProfile && (
                     <span
                       title={language === 'en' ? 'Verified' : 'Верифицирован'}
@@ -937,7 +1014,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   <VesperLevelBadge
                     level={rankInfo.level}
-                    labelPrefix={copy.nav.levelShort}
+                    labelPrefix="Lv."
                     suffix={rankInfo.rankTitle}
                     size="sm"
                     variant="pill"
@@ -968,32 +1045,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-white/[0.08] bg-black/55 px-4.5 py-3 sm:w-[270px]">
-                <div className="flex items-center justify-between text-[11.5px]">
+              <div className="rounded-2xl border border-white/[0.08] bg-black/55 px-4.5 py-3 sm:w-[290px]">
+                <div className="flex items-center justify-between gap-2 text-[11.5px]">
                   <span className="font-medium text-neutral-200">
-                    {language === 'en'
-                      ? `Rank ${rankInfo.level} of ${RANK_LADDER.length}`
-                      : `Ранг ${rankInfo.level} из ${RANK_LADDER.length}`}
+                    {rankInfo.level >= ICON_LEVEL_BASE
+                      ? `Lv. ${rankInfo.level} · ${rankInfo.rankTitle}`
+                      : `Lv. ${rankInfo.level} / ${RANK_LADDER.length} · ${rankInfo.rankTitle}`}
                   </span>
-                  <span className="font-mono tabular-nums text-white">
-                    {rankInfo.xp}{' '}
-                    {rankInfo.nextRankTitle ? `/ ${rankInfo.nextRankXp} XP` : 'XP'}
+                  <span className="shrink-0 font-mono tabular-nums text-white">
+                    {formatXp(rankInfo.xp)} / {formatXp(rankInfo.nextRankXp)} XP
                   </span>
                 </div>
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.1]">
                   <div
                     className="h-full rounded-full bg-white transition-all duration-500"
-                    style={{ width: `${Math.max(5, rankInfo.progressPercent)}%` }}
+                    style={{ width: `${Math.max(4, rankInfo.progressPercent)}%` }}
                   />
                 </div>
                 <p className="mt-1.5 text-[11px] text-neutral-400">
-                  {rankInfo.nextRankTitle
-                    ? language === 'en'
-                      ? `Next «${rankInfo.nextRankTitle}»: +${XP_PER_VERIFIED_SITE} XP per site`
-                      : `До «${rankInfo.nextRankTitle}»: +${XP_PER_VERIFIED_SITE} XP за сайт`
-                    : language === 'en'
-                      ? 'Top rank «Agency»'
-                      : 'Высший ранг «Агентство»'}
+                  {`Next: ${rankInfo.nextRankTitle ?? 'VesperX Icon'} · ${formatXp(rankInfo.nextRankXp)} XP`}
                 </p>
               </div>
             </div>
@@ -1992,6 +2062,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   normalizeUsername(c.authorUsername) === normalizeUsername(profile.username))
             )}
             onOpenPublicCard={onOpenPublicCard}
+            onOpenFounderCard={onOpenFounderCard}
+            onNotify={onNotify}
+          />
+        )}
+
+        {/* 7b. ТАРИФЫ / ПОДПИСКА */}
+        {activeTab === 'billing' && (
+          <BillingPlansTab
+            currentTier={profile.subscriptionTier ?? (profile.isPro ? 'pro' : 'free')}
+            onOpenSupportChat={onOpenSupportChat}
             onNotify={onNotify}
           />
         )}
@@ -2421,7 +2501,58 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
                 )}
 
-                <form onSubmit={handleChangePasswordSubmit} className="space-y-3.5">
+                {profile.email && (
+                  <div className="rounded-2xl border border-[#27272a] bg-[#09090b] p-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white">
+                          <Mail className="h-3.5 w-3.5 text-neutral-300" />
+                          <span>{copy.settings.resetViaEmailTitle}</span>
+                        </p>
+                        <p className="mt-0.5 text-[12px] text-neutral-400">
+                          {copy.settings.resetViaEmailDesc}{' '}
+                          <span className="font-mono text-neutral-200">{profile.email}</span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={sendingResetEmail}
+                        onClick={() => void handleSendPasswordResetEmail()}
+                        className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.08] px-3.5 text-[12.5px] font-medium text-white transition-colors hover:bg-white/[0.15] disabled:opacity-50"
+                      >
+                        {sendingResetEmail ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span>{copy.settings.sendingResetLinkBtn}</span>
+                          </>
+                        ) : resetEmailSent ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            <span>{copy.settings.resetLinkSentBtn}</span>
+                          </>
+                        ) : (
+                          <span>{copy.settings.sendResetLinkBtn}</span>
+                        )}
+                      </button>
+                    </div>
+                    {resetEmailSent && (
+                      <p className="mt-2.5 text-[11.5px] text-emerald-300">
+                        {language === 'en'
+                          ? 'Check your inbox and spam folder to confirm the password change.'
+                          : 'Проверьте входящие и папку «Спам», чтобы подтвердить смену пароля.'}
+                      </p>
+                    )}
+                    {resetEmailError && (
+                      <p className="mt-2.5 text-[11.5px] text-rose-300">{resetEmailError}</p>
+                    )}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={handleChangePasswordSubmit}
+                  autoComplete="off"
+                  className="space-y-3.5"
+                >
                   {profile.email && (
                     <div>
                       <label className="text-[12px] text-neutral-400">
@@ -2430,7 +2561,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <div className="relative mt-1">
                         <input
                           type={showCurrentPassword ? 'text' : 'password'}
-                          autoComplete="current-password"
+                          name="vesperx_manual_current_pwd"
+                          autoComplete="off"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
                           value={currentPassword}
                           onChange={(e) => {
                             setCurrentPassword(e.target.value);
@@ -2442,7 +2576,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowCurrentPassword((prev) => !prev)}
-                          aria-label={showCurrentPassword ? 'Hide password' : 'Show password'}
+                          aria-label={
+                            showCurrentPassword
+                              ? language === 'en'
+                                ? 'Hide current password'
+                                : 'Скрыть текущий пароль'
+                              : language === 'en'
+                                ? 'Show current password'
+                                : 'Показать текущий пароль'
+                          }
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-200"
                         >
                           {showCurrentPassword ? (
@@ -2476,7 +2618,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowNewPassword((prev) => !prev)}
-                          aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                          aria-label={
+                            showNewPassword
+                              ? language === 'en'
+                                ? 'Hide new password'
+                                : 'Скрыть новый пароль'
+                              : language === 'en'
+                                ? 'Show new password'
+                                : 'Показать новый пароль'
+                          }
                           className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-200"
                         >
                           {showNewPassword ? (
@@ -2613,7 +2763,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     </div>
                     <VesperLevelBadge
                       level={rankInfo.level}
-                      labelPrefix={copy.nav.levelShort}
+                      labelPrefix="Lv."
                       suffix={rankInfo.rankTitle}
                       size="xs"
                       variant="pill"

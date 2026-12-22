@@ -16,6 +16,7 @@ import { ACCOUNT_ROLE_LABELS } from '../data/offers';
 import { normalizeTelegramUrl } from '../lib/supabase';
 import { TelegramLogo } from './BrandIcons';
 import { VesperProBadge } from './VesperProBadge';
+import { isRalphIdentity } from './RalphBusinessCard';
 
 interface UserProfileModalProps {
   user: PlatformUser | null;
@@ -26,6 +27,7 @@ interface UserProfileModalProps {
   onToggleFriend: (username: string) => void;
   onMessageUser: (username: string) => void;
   onProposeCollaboration: (user: PlatformUser) => void;
+  onOpenFounderCard?: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -43,6 +45,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onClose,
   onToggleFriend,
   onMessageUser,
+  onOpenFounderCard,
 }) => {
   useEffect(() => {
     if (!user) return;
@@ -117,9 +120,19 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
 
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <h2 className="truncate font-display text-[19px] font-semibold tracking-[-0.02em] text-white">
-                      {user.name}
-                    </h2>
+                    {onOpenFounderCard && isRalphIdentity(user.name, user.username) ? (
+                      <button
+                        type="button"
+                        onClick={onOpenFounderCard}
+                        className="cursor-pointer truncate text-left font-display text-[19px] font-semibold tracking-[-0.02em] text-white transition-opacity hover:opacity-80 focus:outline-none"
+                      >
+                        {user.name}
+                      </button>
+                    ) : (
+                      <h2 className="truncate font-display text-[19px] font-semibold tracking-[-0.02em] text-white">
+                        {user.name}
+                      </h2>
+                    )}
                     {isVerified && (
                       <span
                         title="Верифицирован"
