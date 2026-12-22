@@ -29,6 +29,32 @@ import { CookieBanner } from './components/CookieBanner';
 import { LanguageProvider, useLanguage } from './contexts/LanguageContext';
 
 const WELCOME_SEEN_KEY = 'vesperx_welcome_seen';
+const ACTIVE_TAB_STORAGE_KEY = 'vesperx_active_tab';
+const ADMIN_SUBTAB_STORAGE_KEY = 'vesperx_admin_subtab';
+const PROFILE_SUBTAB_STORAGE_KEY = 'vesperx_profile_subtab';
+const VALID_ACTIVE_TABS = new Set<ActiveTab>([
+  'search',
+  'scripts',
+  'cases',
+  'articles',
+  'chats',
+  'profile',
+  'admin',
+]);
+
+function readStoredActiveTab(): ActiveTab {
+  if (typeof window === 'undefined') return 'search';
+  if (window.location.pathname.startsWith('/admin')) return 'admin';
+  try {
+    const saved = window.localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+    if (saved && VALID_ACTIVE_TABS.has(saved as ActiveTab)) {
+      return saved as ActiveTab;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'search';
+}
 
 function extractPublicCardUsername(pathname: string): string | null {
   const match = pathname.match(/^\/@([a-zA-Z0-9_.-]+)\/?$/);
@@ -52,12 +78,7 @@ export default function App() {
 
 function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
   const { language, copy } = useLanguage();
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
-    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
-      return 'admin';
-    }
-    return 'search';
-  });
+  const [activeTab, setActiveTab] = useState<ActiveTab>(readStoredActiveTab);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [chatTarget, setChatTarget] = useState<ChatTarget>({ type: 'general' });
   const [chatInitialDraft, setChatInitialDraft] = useState<string>('');
@@ -72,9 +93,10 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
     return extractPublicCardUsername(window.location.pathname);
   });
 
-  // Strict /admin route guard: non-admins or unauthenticated visitors are redirected immediately to /
+  // Strict /admin route guard + persist active tab across F5 reloads
   useEffect(() => {
-    if (store.authLoading || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
+    if (store.authLoading) return;
     if (store.session && store.dataLoading && !store.isAdmin) return;
     const isAdminPath = window.location.pathname.startsWith('/admin');
     if (!store.session || !store.isAdmin) {
@@ -83,11 +105,36 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
       }
       if (activeTab === 'admin') {
         setActiveTab('search');
+        try {
+          window.localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, 'search');
+        } catch {
+          // ignore storage errors
+        }
       }
-    } else if (isAdminPath && activeTab !== 'admin') {
+      return;
+    }
+
+    if (isAdminPath && activeTab !== 'admin') {
       setActiveTab('admin');
+      return;
+    }
+
+    if (activeTab === 'admin' && !isAdminPath) {
+      window.history.replaceState(null, '', '/admin');
     }
   }, [store.authLoading, store.dataLoading, store.session, store.isAdmin, activeTab]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (activeTab === 'admin' && (store.authLoading || (store.session && store.dataLoading && !store.isAdmin))) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab, store.authLoading, store.dataLoading, store.session, store.isAdmin]);
 
   // Keep /admin and /@username URLs synced with browser Back/Forward navigation
   useEffect(() => {
@@ -289,8 +336,17 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
 
   const handleSignOut = useCallback(async () => {
     await store.signOut();
-    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
-      window.history.replaceState(null, '', '/');
+    if (typeof window !== 'undefined') {
+      if (window.location.pathname.startsWith('/admin')) {
+        window.history.replaceState(null, '', '/');
+      }
+      try {
+        window.localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+        window.localStorage.removeItem(ADMIN_SUBTAB_STORAGE_KEY);
+        window.localStorage.removeItem(PROFILE_SUBTAB_STORAGE_KEY);
+      } catch {
+        // ignore storage errors
+      }
     }
     setActiveTab('search');
     setProfileModalUsername(null);

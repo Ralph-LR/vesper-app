@@ -1397,7 +1397,7 @@ export async function searchProfilesInSupabase(
 
   for (const orFilter of filterAttempts) {
     try {
-      let builder = supabase.from('profiles').select('*').or(orFilter).limit(limit);
+      let builder = supabase.from('public_profiles').select('*').or(orFilter).limit(limit);
       if (excludeUserId) {
         builder = builder.neq('id', excludeUserId);
       }

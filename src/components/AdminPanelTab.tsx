@@ -593,9 +593,35 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   const isEn = language === 'en';
   const dateLocale = isEn ? 'en-US' : 'ru-RU';
 
-  const [subTab, setSubTab] = useState<
-    'companies' | 'autoflow' | 'reports' | 'tickets' | 'cases' | 'members'
-  >('companies');
+  type AdminSubTab = 'companies' | 'autoflow' | 'reports' | 'tickets' | 'cases' | 'members';
+  const [subTab, setSubTab] = useState<AdminSubTab>(() => {
+    if (typeof window === 'undefined') return 'companies';
+    try {
+      const saved = window.localStorage.getItem('vesperx_admin_subtab');
+      if (
+        saved === 'companies' ||
+        saved === 'autoflow' ||
+        saved === 'reports' ||
+        saved === 'tickets' ||
+        saved === 'cases' ||
+        saved === 'members'
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'companies';
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('vesperx_admin_subtab', subTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [subTab]);
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
   const [refreshingUsers, setRefreshingUsers] = useState(false);
 
@@ -622,12 +648,14 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
   const [editXp, setEditXp] = useState<number>(0);
   const [editTier, setEditTier] = useState<SubscriptionTier>('free');
   const [savingManage, setSavingManage] = useState(false);
+  const [manageError, setManageError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!managingUser) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !savingManage) {
         setManagingUser(null);
+        setManageError(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -640,11 +668,11 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
       typeof user.xp === 'number' && Number.isFinite(user.xp) && user.xp >= 0
         ? Math.round(user.xp)
         : getMinXpForLevel(safeLevel);
-    const tier: SubscriptionTier =
-      user.subscriptionTier ?? (user.isPro ? 'pro' : 'free');
+    const tier: SubscriptionTier = user.isPro ? 'pro' : 'free';
     setEditLevel(safeLevel);
     setEditXp(safeXp);
     setEditTier(tier);
+    setManageError(null);
     setManagingUser(user);
   };
 
@@ -831,25 +859,30 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
     if (!managingUser) return;
     const clampedLevel = Math.max(1, Math.min(999, Math.floor(Number(editLevel) || 1)));
     const clampedXp = Math.max(0, Math.min(10_000_000, Math.round(Number(editXp) || 0)));
+    const resolvedXp =
+      getLevelFromXp(clampedXp) === clampedLevel ? clampedXp : getMinXpForLevel(clampedLevel);
+    const resolvedLevel = getLevelFromXp(resolvedXp);
+    const isProTier = editTier === 'pro';
     setSavingManage(true);
+    setManageError(null);
     setBusyUserId(managingUser.id);
     const res = await onAdminUpdateUser(managingUser.id, {
-      level: clampedLevel,
-      xp: clampedXp,
-      subscriptionTier: editTier,
-      isPro: editTier === 'pro' || editTier === 'team',
+      xp: resolvedXp,
+      isPro: isProTier,
     });
     setSavingManage(false);
     setBusyUserId(null);
     if (res.error) {
+      setManageError(res.error);
       onNotify(res.error);
       return;
     }
     onNotify(
       isEn
-        ? `Updated @${managingUser.username}: Lv. ${clampedLevel} (${getRankTitleForLevel(clampedLevel)}) · ${editTier.toUpperCase()}`
-        : `Обновлён @${managingUser.username}: Lv. ${clampedLevel} (${getRankTitleForLevel(clampedLevel)}) · ${editTier === 'team' ? 'Team' : editTier === 'pro' ? 'Pro' : 'Free'}`
+        ? `Updated @${managingUser.username}: Lv. ${resolvedLevel} (${getRankTitleForLevel(resolvedLevel)}) · ${isProTier ? 'PRO' : 'FREE'}`
+        : `Обновлён @${managingUser.username}: Lv. ${resolvedLevel} (${getRankTitleForLevel(resolvedLevel)}) · ${isProTier ? 'Pro' : 'Free'}`
     );
+    setManageError(null);
     setManagingUser(null);
   };
 
@@ -2440,17 +2473,17 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
 
                         {/* Role Selector */}
                         <select
-                          disabled={isBusy}
+                          disabled
                           value={currentRole === 'curator' ? 'moderator' : currentRole}
-                          onChange={(e) =>
-                            void handleUpdateUser(user.id, {
-                              accountRole: e.target.value as AccountRole,
-                            })
+                          title={
+                            isEn
+                              ? 'Role management is temporarily disabled'
+                              : 'Управление ролями временно отключено'
                           }
                           aria-label={
                             isEn ? `Role for ${user.username}` : `Роль пользователя ${user.username}`
                           }
-                          className="h-9 cursor-pointer rounded-xl border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12px] text-white focus:border-white/30 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                          className="h-9 cursor-not-allowed rounded-xl border border-white/[0.12] bg-[#0B0B0F] px-2.5 text-[12px] text-neutral-500 opacity-50"
                         >
                           {roleOptions.map((opt) => (
                             <option
@@ -2683,17 +2716,28 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
                 {(['free', 'pro', 'team'] as SubscriptionTier[]).map((tier) => {
                   const active = editTier === tier;
                   const label = tier === 'team' ? 'Team' : tier === 'pro' ? 'Pro' : 'Free';
+                  const isDisabled = tier === 'team';
                   return (
                     <button
                       key={tier}
                       type="button"
-                      onClick={() => setEditTier(tier)}
+                      disabled={isDisabled}
+                      onClick={() => {
+                        if (!isDisabled) setEditTier(tier);
+                      }}
+                      title={
+                        isDisabled
+                          ? isEn
+                            ? 'Team tier is temporarily unavailable'
+                            : 'Тариф Team временно недоступен'
+                          : undefined
+                      }
                       className={`h-10 rounded-xl border text-[13px] font-semibold transition-all ${
-                        active
-                          ? tier === 'team'
-                            ? 'border-slate-200/60 bg-gradient-to-br from-slate-100 to-zinc-300 text-black'
-                            : 'border-white bg-white text-black'
-                          : 'border-[#27272a] bg-[#09090b] text-neutral-300 hover:border-white/25 hover:text-white'
+                        isDisabled
+                          ? 'cursor-not-allowed border-[#27272a] bg-[#09090b] text-neutral-600 opacity-50'
+                          : active
+                            ? 'border-white bg-white text-black'
+                            : 'border-[#27272a] bg-[#09090b] text-neutral-300 hover:border-white/25 hover:text-white'
                       }`}
                     >
                       {label}
@@ -2708,11 +2752,23 @@ export const AdminPanelTab: React.FC<AdminPanelTabProps> = ({
               </p>
             </div>
 
+            {manageError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2.5 text-[12.5px] leading-snug text-rose-200"
+              >
+                {manageError}
+              </div>
+            )}
+
             <div className="mt-5 flex items-center justify-end gap-2 border-t border-[#27272a] pt-4">
               <button
                 type="button"
                 disabled={savingManage}
-                onClick={() => setManagingUser(null)}
+                onClick={() => {
+                  setManagingUser(null);
+                  setManageError(null);
+                }}
                 className="inline-flex h-10 items-center rounded-xl border border-[#27272a] bg-[#09090b] px-4 text-[13px] font-medium text-neutral-300 hover:text-white disabled:opacity-50"
               >
                 {isEn ? 'Cancel' : 'Отмена'}

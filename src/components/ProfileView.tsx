@@ -247,11 +247,40 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onNotify,
 }) => {
   const { language, setLanguage, copy } = useLanguage();
-  const [activeTab, setActiveTab] = useState<ProfileTab>('deals');
+  const [activeTab, setActiveTab] = useState<ProfileTab>(() => {
+    if (typeof window === 'undefined') return 'deals';
+    try {
+      const saved = window.localStorage.getItem('vesperx_profile_subtab');
+      if (
+        saved === 'deals' ||
+        saved === 'favorites' ||
+        saved === 'portfolio' ||
+        saved === 'analytics' ||
+        saved === 'calculator' ||
+        saved === 'card' ||
+        saved === 'billing' ||
+        saved === 'settings' ||
+        saved === 'admin'
+      ) {
+        if (saved === 'admin' && !isAdmin) return 'deals';
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'deals';
+  });
 
   useEffect(() => {
     if (!isAdmin && activeTab === 'admin') {
       setActiveTab('deals');
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('vesperx_profile_subtab', activeTab);
+    } catch {
+      // ignore storage errors
     }
   }, [isAdmin, activeTab]);
   const [dealsViewMode, setDealsViewMode] = useState<'list' | 'kanban'>('kanban');

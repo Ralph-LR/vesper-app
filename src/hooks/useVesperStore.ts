@@ -1253,6 +1253,42 @@ export function useVesperStore() {
   // 3. Supabase Realtime subscription on public.messages and public.profiles
   useEffect(() => {
     if (!currentUserId) return;
+    let lastUnknownSenderRefreshAt = 0;
+
+    const parseValidMonthlyGoal = (value: unknown): number | undefined => {
+      if (typeof value === 'number') {
+        return Number.isFinite(value) && value >= 50000 ? Math.round(value) : undefined;
+      }
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) return undefined;
+        const parsed = Number(trimmed);
+        return Number.isFinite(parsed) && parsed >= 50000 ? Math.round(parsed) : undefined;
+      }
+      return undefined;
+    };
+
+    const mergeOwnProfileRow = (
+      prevRow: Record<string, unknown> | undefined,
+      nextRow: Record<string, unknown>
+    ): Record<string, unknown> => {
+      const publicNext = stripPrivateProfileFields(nextRow);
+      const mergedMonthlyGoal =
+        parseValidMonthlyGoal(nextRow.monthly_goal) ??
+        parseValidMonthlyGoal(prevRow?.monthly_goal);
+      const mergedPasswordChangedAt = pickNewerIso(
+        prevRow?.password_changed_at,
+        nextRow.password_changed_at
+      );
+
+      return {
+        ...publicNext,
+        ...(mergedMonthlyGoal !== undefined ? { monthly_goal: mergedMonthlyGoal } : {}),
+        ...(mergedPasswordChangedAt !== undefined
+          ? { password_changed_at: mergedPasswordChangedAt }
+          : {}),
+      };
+    };
 
     const channel = supabase
       .channel(`vesper-realtime-${currentUserId}`)
@@ -1268,43 +1304,60 @@ export function useVesperStore() {
             }
             return [...prev, nextRow];
           });
+          const senderId = String(nextRow.sender_id ?? nextRow.user_id ?? '');
+          if (senderId && !profileMapRef.current.has(senderId)) {
+            const now = Date.now();
+            if (now - lastUnknownSenderRefreshAt > 15_000) {
+              lastUnknownSenderRefreshAt = now;
+              void refreshProfiles();
+            }
+          }
         }
       )
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'profiles' },
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'profiles',
+          filter: `id=eq.${currentUserId}`,
+        },
         (payload) => {
           const nextRow = payload.new as Record<string, unknown> | undefined;
-          if (!nextRow || !nextRow.id) return;
+          if (!nextRow || String(nextRow.id ?? '') !== currentUserId) return;
           setRawProfiles((prev) => {
-            if (prev.some((p) => String(p.id) === String(nextRow.id))) {
+            const existing = prev.find((p) => String(p.id) === currentUserId);
+            const merged = mergeOwnProfileRow(existing, nextRow);
+            if (existing) {
               return prev.map((p) =>
-                String(p.id) === String(nextRow.id) ? nextRow : p
+                String(p.id) === currentUserId ? merged : p
               );
             }
-            return [...prev, nextRow];
+            return [...prev, merged];
           });
         }
       )
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'profiles' },
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'profiles',
+          filter: `id=eq.${currentUserId}`,
+        },
         (payload) => {
           const nextRow = payload.new as Record<string, unknown> | undefined;
-          if (!nextRow || !nextRow.id) return;
-          setRawProfiles((prev) =>
-            prev.map((p) => (String(p.id) === String(nextRow.id) ? nextRow : p))
-          );
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'DELETE', schema: 'public', table: 'profiles' },
-        (payload) => {
-          const oldRow = payload.old as Record<string, unknown> | undefined;
-          if (!oldRow || !oldRow.id) return;
-          const deletedId = String(oldRow.id);
-          setRawProfiles((prev) => prev.filter((p) => String(p.id) !== deletedId));
+          if (!nextRow || String(nextRow.id ?? '') !== currentUserId) return;
+          setRawProfiles((prev) => {
+            const existing = prev.find((p) => String(p.id) === currentUserId);
+            const merged = mergeOwnProfileRow(existing, nextRow);
+            if (existing) {
+              return prev.map((p) =>
+                String(p.id) === currentUserId ? merged : p
+              );
+            }
+            return [...prev, merged];
+          });
         }
       )
       .on(
@@ -1431,7 +1484,34 @@ export function useVesperStore() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [currentUserId]);
+  }, [currentUserId, refreshProfiles]);
+
+  // Refresh public profiles periodically & on tab focus (reads public_profiles only)
+  useEffect(() => {
+    if (!currentUserId) return;
+    let lastRefreshAt = Date.now();
+
+    const maybeRefresh = (minGapMs: number) => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastRefreshAt < minGapMs) return;
+      lastRefreshAt = now;
+      void refreshProfiles();
+    };
+
+    const intervalId = window.setInterval(() => maybeRefresh(60_000), 120_000);
+    const onVisibility = () => maybeRefresh(30_000);
+    const onFocus = () => maybeRefresh(30_000);
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [currentUserId, refreshProfiles]);
 
   // Derived maps & normalized domain lists
   const casesCountByAuthor = useMemo(() => {
@@ -1877,7 +1957,7 @@ export function useVesperStore() {
 
       if (explicitUsername) {
         const { data: taken } = await supabase
-          .from('profiles')
+          .from('public_profiles')
           .select('id')
           .eq('username', explicitUsername)
           .maybeSingle();
@@ -1891,7 +1971,7 @@ export function useVesperStore() {
           emailPrefix.length >= 3 ? emailPrefix.slice(0, 18) : `${emailPrefix || 'user'}_vx`;
 
         const { data: taken } = await supabase
-          .from('profiles')
+          .from('public_profiles')
           .select('id')
           .eq('username', baseCandidate)
           .maybeSingle();
@@ -3107,7 +3187,7 @@ export function useVesperStore() {
     [currentUserId, session?.user, profile.language, profile.passwordChangedAt]
   );
 
-  // Admin actions strictly gated to ADMIN_EMAIL or profiles.is_admin === true
+  // Admin profile updates go strictly through server-side POST /api/admin/update-user
   const adminUpdateUser = useCallback(
     async (
       targetUserId: string,
@@ -3128,165 +3208,169 @@ export function useVesperStore() {
       const target = profileMapRef.current.get(targetUserId);
       if (!target) return { error: 'Пользователь не найден.' };
 
-      const prevTier: SubscriptionTier =
-        target.subscriptionTier ?? (target.isPro ? 'pro' : 'free');
       const wasPro = Boolean(target.isPro);
 
-      let nextTier: SubscriptionTier = prevTier;
-      if (
-        patch.subscriptionTier === 'free' ||
-        patch.subscriptionTier === 'pro' ||
-        patch.subscriptionTier === 'team'
-      ) {
-        nextTier = patch.subscriptionTier;
-      } else if (patch.isPro !== undefined) {
-        nextTier = patch.isPro ? (prevTier === 'team' ? 'team' : 'pro') : 'free';
+      const requestPatch: { isVerified?: boolean; isPro?: boolean; xp?: number } = {};
+      if (typeof patch.isVerified === 'boolean') {
+        requestPatch.isVerified = patch.isVerified;
+      }
+      if (typeof patch.isPro === 'boolean') {
+        requestPatch.isPro = patch.isPro;
+      }
+      if (typeof patch.xp === 'number' && Number.isFinite(patch.xp)) {
+        requestPatch.xp = Math.max(0, Math.min(10_000_000, Math.round(patch.xp)));
       }
 
-      const nextIsPro = nextTier === 'pro' || nextTier === 'team';
-      const nextRole = patch.accountRole ?? target.accountRole ?? 'member';
-      const currentVerified = Boolean(
-        target.isVerified ?? target.badges?.includes('verified')
-      );
-      const nextIsVerified =
-        patch.isVerified !== undefined
-          ? patch.isVerified
-          : patch.badges !== undefined
-            ? patch.badges.includes('verified')
-            : currentVerified;
-      const baseBadges = patch.badges ?? target.badges ?? [];
-      const nextBadges = nextIsVerified
-        ? Array.from(new Set([...baseBadges, 'verified']))
-        : baseBadges.filter((b) => b !== 'verified');
-      const nextCustomBadge =
-        patch.customBadge !== undefined
-          ? patch.customBadge.trim()
-          : (target.customBadge ?? '');
+      if (Object.keys(requestPatch).length === 0) {
+        return { error: 'Изменение выбранных полей временно недоступно.' };
+      }
 
-      const hasXpPatch =
-        patch.xp !== undefined && Number.isFinite(Number(patch.xp));
-      const hasLevelPatch =
-        patch.level !== undefined && Number.isFinite(Number(patch.level));
-      const nextXp = hasXpPatch
-        ? Math.max(0, Math.min(10_000_000, Math.round(Number(patch.xp))))
-        : target.xp;
-      const nextLevel = hasLevelPatch
-        ? Math.max(1, Math.min(999, Math.floor(Number(patch.level))))
-        : hasXpPatch && nextXp !== undefined
-          ? getLevelFromXp(nextXp)
-          : Math.max(1, Math.floor(target.level || 1));
-      const nextRankTitle = getRankTitleForLevel(nextLevel);
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (sessionError || !accessToken) {
+        return { error: 'Сессия истекла. Войдите в аккаунт снова.' };
+      }
+
+      let response: Response;
+      try {
+        response = await fetch('/api/admin/update-user', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ targetUserId, patch: requestPatch }),
+        });
+      } catch {
+        return { error: 'Не удалось связаться с сервером. Повторите попытку.' };
+      }
+
+      let body: {
+        profile?: unknown;
+        error?: unknown;
+        requestId?: unknown;
+        stage?: unknown;
+        dbErrorCode?: unknown;
+      } | null = null;
+      try {
+        const parsed: unknown = await response.json();
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          body = parsed as {
+            profile?: unknown;
+            error?: unknown;
+            requestId?: unknown;
+            stage?: unknown;
+            dbErrorCode?: unknown;
+          };
+        }
+      } catch {
+        body = null;
+      }
+
+      const requestId =
+        (typeof body?.requestId === 'string' && body.requestId.trim()) ||
+        response.headers.get('x-request-id') ||
+        null;
+
+      if (!response.ok) {
+        const stage = typeof body?.stage === 'string' ? body.stage : null;
+        const dbErrorCode =
+          typeof body?.dbErrorCode === 'string' ? body.dbErrorCode : null;
+        console.warn('[admin/update-user] request failed', {
+          httpStatus: response.status,
+          requestId,
+          stage,
+          dbErrorCode,
+          targetUserId,
+        });
+        const baseError =
+          typeof body?.error === 'string' && body.error.trim()
+            ? body.error.trim()
+            : `Ошибка сервера (${response.status}).`;
+        const diagParts = [
+          requestId ? `id: ${requestId}` : '',
+          stage ? `stage: ${stage}` : '',
+          dbErrorCode ? `code: ${dbErrorCode}` : '',
+        ].filter(Boolean);
+        return {
+          error:
+            diagParts.length > 0 ? `${baseError} [${diagParts.join(', ')}]` : baseError,
+        };
+      }
+
+      const rawProfile = body?.profile;
+      if (!rawProfile || typeof rawProfile !== 'object' || Array.isArray(rawProfile)) {
+        return { error: 'Сервер вернул некорректный ответ при обновлении профиля.' };
+      }
+
+      const cleanRow = stripPrivateProfileFields(rawProfile as Record<string, unknown>);
+      if (String(cleanRow.id ?? '') !== targetUserId) {
+        return { error: 'Сервер вернул несовпадающий профиль пользователя.' };
+      }
 
       setRawProfiles((prev) => {
-        const exists = prev.some((row) => String(row.id) === targetUserId);
-        const updateFields: Record<string, unknown> = {
-          account_role: nextRole,
-          is_admin: nextRole === 'admin',
-          is_verified: nextIsVerified,
-          is_pro: nextIsPro,
-          subscription_tier: nextTier,
-          custom_badge: nextCustomBadge || null,
-          badges: nextBadges,
-          level: nextLevel,
-          rank_title: nextRankTitle,
-          ...(nextXp !== undefined ? { xp: nextXp } : {}),
+        const prevOwn =
+          currentUserId && targetUserId === currentUserId
+            ? prev.find((row) => String(row.id) === currentUserId)
+            : undefined;
+        const prevGoalNum = Number(prevOwn?.monthly_goal);
+        const preservedGoal =
+          prevOwn?.monthly_goal !== null &&
+          prevOwn?.monthly_goal !== undefined &&
+          prevOwn?.monthly_goal !== '' &&
+          Number.isFinite(prevGoalNum) &&
+          prevGoalNum >= 50000
+            ? Math.round(prevGoalNum)
+            : undefined;
+        const preservedPwdChangedAt = parseValidIsoTimestamp(prevOwn?.password_changed_at);
+
+        const nextRow: Record<string, unknown> = {
+          ...cleanRow,
+          ...(preservedGoal !== undefined ? { monthly_goal: preservedGoal } : {}),
+          ...(preservedPwdChangedAt ? { password_changed_at: preservedPwdChangedAt } : {}),
         };
-        if (!exists) {
-          return [
-            {
-              id: targetUserId,
-              username: target.username,
-              name: target.name,
-              city: target.city,
-              role: target.role,
-              ...updateFields,
-            },
-            ...prev,
-          ];
-        }
-        return prev.map((row) =>
-          String(row.id) === targetUserId ? { ...row, ...updateFields } : row
-        );
+
+        return prev.some((row) => String(row.id) === targetUserId)
+          ? prev.map((row) => (String(row.id) === targetUserId ? nextRow : row))
+          : [nextRow, ...prev];
       });
 
-      if (!wasPro && nextIsPro) {
+      const mismatches: string[] = [];
+      if (
+        typeof requestPatch.isVerified === 'boolean' &&
+        cleanRow.is_verified !== requestPatch.isVerified
+      ) {
+        mismatches.push('isVerified');
+      }
+      if (
+        typeof requestPatch.isPro === 'boolean' &&
+        cleanRow.is_pro !== requestPatch.isPro
+      ) {
+        mismatches.push('isPro');
+      }
+      if (typeof requestPatch.xp === 'number') {
+        const returnedXp =
+          cleanRow.xp !== undefined && cleanRow.xp !== null
+            ? Number(cleanRow.xp)
+            : NaN;
+        if (!Number.isFinite(returnedXp) || Math.round(returnedXp) !== requestPatch.xp) {
+          mismatches.push('xp');
+        }
+      }
+
+      if (mismatches.length > 0) {
+        return {
+          error: `Сервер не подтвердил сохранение полей: ${mismatches.join(', ')}.`,
+        };
+      }
+
+      if (!wasPro && Boolean(cleanRow.is_pro)) {
         setProCeremonyTargetName(target.username.replace(/^@+/, ''));
-      }
-
-      // Build resilient update payload stripping missing optional columns automatically
-      const fullPayload: Record<string, unknown> = {
-        account_role: nextRole,
-        is_admin: nextRole === 'admin',
-        is_verified: nextIsVerified,
-        is_pro: nextIsPro,
-        subscription_tier: nextTier,
-        custom_badge: nextCustomBadge || null,
-        badges: nextBadges,
-        ...(hasLevelPatch || hasXpPatch
-          ? {
-              level: nextLevel,
-              rank_title: nextRankTitle,
-              ...(nextXp !== undefined ? { xp: nextXp } : {}),
-            }
-          : {}),
-      };
-
-      const workingPayload: Record<string, unknown> = { ...fullPayload };
-      const maxAttempts = Object.keys(workingPayload).length + 2;
-      let lastErrorMsg: string | null = null;
-
-      for (let i = 0; i < maxAttempts; i++) {
-        if (Object.keys(workingPayload).length === 0) break;
-        const { data: updatedRow, error } = await supabase
-          .from('profiles')
-          .update(workingPayload)
-          .eq('id', targetUserId)
-          .select('*')
-          .maybeSingle();
-
-        if (!error) {
-          if (updatedRow) {
-            const freshRow = updatedRow as Record<string, unknown>;
-            setRawProfiles((prev) =>
-              prev.some((row) => String(row.id) === targetUserId)
-                ? prev.map((row) =>
-                    String(row.id) === targetUserId
-                      ? {
-                          ...freshRow,
-                          // Preserve client-applied optional fields if table lacks those columns
-                          ...(freshRow.xp === undefined && nextXp !== undefined ? { xp: nextXp } : {}),
-                          ...(freshRow.subscription_tier === undefined ? { subscription_tier: nextTier } : {}),
-                          ...(freshRow.level === undefined ? { level: nextLevel } : {}),
-                          rank_title: nextRankTitle,
-                        }
-                      : row
-                  )
-                : [freshRow, ...prev]
-            );
-          }
-          return {};
-        }
-
-        if (isSchemaColumnError(error)) {
-          const missingCol = extractMissingColumnName(error.message);
-          if (missingCol && missingCol in workingPayload) {
-            delete workingPayload[missingCol];
-            continue;
-          }
-        }
-
-        lastErrorMsg = error.message;
-        break;
-      }
-
-      if (lastErrorMsg) {
-        await refreshProfiles();
-        return { error: lastErrorMsg };
       }
 
       return {};
     },
-    [isAdmin, refreshProfiles]
+    [isAdmin, currentUserId]
   );
 
   const adminCreateCompany = useCallback(

@@ -62,7 +62,7 @@ export const PublicCardView: React.FC<PublicCardViewProps> = ({
 
       try {
         const { data: profileRow } = await supabase
-          .from('profiles')
+          .from('public_profiles')
           .select('*')
           .ilike('username', cleanTarget)
           .maybeSingle();
