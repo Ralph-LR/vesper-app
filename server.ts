@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
+import { handleAdminUpdateUser } from './api-core/admin-update-user';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -319,406 +320,56 @@ async function startServer() {
     }
   });
 
-  const PUBLIC_PROFILE_COLUMN_LIST = [
-    'id',
-    'username',
-    'full_name',
-    'name',
-    'city',
-    'specialty',
-    'role',
-    'avatar_url',
-    'banner_url',
-    'xp',
-    'badge',
-    'is_pro',
-    'is_verified',
-    'created_at',
-  ] as const;
-  const PUBLIC_PROFILE_COLUMNS = PUBLIC_PROFILE_COLUMN_LIST.join(', ');
-  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  const ALLOWED_ADMIN_PATCH_KEYS = new Set(['isVerified', 'isPro', 'xp']);
-
-  const pickPublicProfileFields = (row: Record<string, unknown>): Record<string, unknown> => {
-    const out: Record<string, unknown> = {};
-    for (const col of PUBLIC_PROFILE_COLUMN_LIST) {
-      if (col in row) out[col] = row[col];
+  const toWebRequest = (req: express.Request): Request => {
+    const host = req.headers.host || `127.0.0.1:${PORT}`;
+    const protocol =
+      typeof req.headers['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+        : req.protocol || 'http';
+    const url = `${protocol}://${host}${req.originalUrl || req.url}`;
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(req.headers)) {
+      const lower = key.toLowerCase();
+      if (lower === 'content-length' || lower === 'transfer-encoding') continue;
+      if (typeof value === 'string') {
+        headers.set(key, value);
+      } else if (Array.isArray(value)) {
+        headers.set(key, value.join(', '));
+      }
     }
-    return out;
+    const method = (req.method || 'GET').toUpperCase();
+    const hasBody = method !== 'GET' && method !== 'HEAD';
+    let body: string | undefined;
+    if (hasBody && req.body !== undefined) {
+      body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+      if (!headers.has('content-type')) {
+        headers.set('content-type', 'application/json; charset=utf-8');
+      }
+    }
+    return new Request(url, { method, headers, body });
   };
 
-  type SupabaseKeyKind =
-    | 'missing'
-    | 'sb_secret'
-    | 'sb_publishable'
-    | 'jwt_service_role'
-    | 'jwt_anon'
-    | 'jwt_other'
-    | 'other';
-
-  const classifySupabaseKeyKind = (key: string | undefined): SupabaseKeyKind => {
-    if (!key) return 'missing';
-    if (key.startsWith('sb_publishable_')) return 'sb_publishable';
-    if (key.startsWith('sb_secret_')) return 'sb_secret';
-    const parts = key.split('.');
-    if (parts.length !== 3) return 'other';
-    try {
-      const payloadRaw = Buffer.from(parts[1], 'base64url').toString('utf8');
-      const payload = JSON.parse(payloadRaw) as { role?: unknown } | null;
-      if (payload?.role === 'service_role') return 'jwt_service_role';
-      if (payload?.role === 'anon') return 'jwt_anon';
-      return 'jwt_other';
-    } catch {
-      return 'other';
-    }
+  const sendWebResponse = async (res: express.Response, webRes: Response): Promise<void> => {
+    res.status(webRes.status);
+    webRes.headers.forEach((value, key) => {
+      res.setHeader(key, value);
+    });
+    const text = await webRes.text();
+    res.send(text);
   };
 
-  const getSupabaseUrlHost = (rawUrl: string): string => {
-    try {
-      return new URL(rawUrl).host;
-    } catch {
-      return 'invalid_url';
-    }
-  };
-
-  // 0.1 Admin Profile Update Endpoint (Bearer JWT + confirmed email in server ADMIN_EMAILS)
+  // 0.1 Admin Profile Update Endpoint (shared api-core handler: Bearer JWT + confirmed email in ADMIN_EMAILS)
   app.post('/api/admin/update-user', async (req, res) => {
-    const requestId = crypto.randomUUID().slice(0, 8);
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Request-Id', requestId);
-
-    let stage = 'init';
-    const logInfo = (step: string, meta: Record<string, unknown> = {}) => {
-      console.info('[admin/update-user]', { requestId, stage: step, ...meta });
-    };
-    const logError = (step: string, meta: Record<string, unknown> = {}) => {
-      console.error('[admin/update-user]', { requestId, stage: step, ...meta });
-    };
-    const sendError = (
-      httpStatus: number,
-      error: string,
-      extra?: { dbErrorCode?: string | null; affectedRows?: number | null }
-    ) => {
-      res.status(httpStatus).json({
-        error,
-        requestId,
-        stage,
-        ...(extra?.dbErrorCode ? { dbErrorCode: extra.dbErrorCode } : {}),
-        ...(typeof extra?.affectedRows === 'number'
-          ? { affectedRows: extra.affectedRows }
-          : {}),
-      });
-    };
-
     try {
-      stage = 'env_check';
-      const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-      const serviceRoleKeyKind = classifySupabaseKeyKind(serviceRoleKey);
-      const rawAdminEmails = process.env.ADMIN_EMAILS ?? '';
-      const adminEmails = rawAdminEmails
-        .split(',')
-        .map((entry) => entry.trim().toLowerCase())
-        .filter(Boolean);
-      const adminEmailsHasQuotes = adminEmails.some(
-        (entry) => entry.includes('"') || entry.includes("'")
-      );
-
-      logInfo('env_check', {
-        hasServiceRoleKey: Boolean(serviceRoleKey),
-        serviceRoleKeyKind,
-        adminEmailsCount: adminEmails.length,
-        adminEmailsHasQuotes,
-        supabaseUrlHost: getSupabaseUrlHost(supabaseUrl),
+      const webRes = await handleAdminUpdateUser(toWebRequest(req), {
+        SUPABASE_URL: supabaseUrl,
+        SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+        ADMIN_EMAILS: process.env.ADMIN_EMAILS,
       });
-
-      if (!serviceRoleKey || adminEmails.length === 0) {
-        logError('env_check', {
-          httpStatus: 503,
-          reason: !serviceRoleKey ? 'missing_service_role_key' : 'missing_admin_emails',
-        });
-        sendError(
-          503,
-          'Административное API не настроено на сервере (проверьте переменные окружения).'
-        );
-        return;
-      }
-
-      if (serviceRoleKeyKind === 'sb_publishable' || serviceRoleKeyKind === 'jwt_anon') {
-        logError('env_check', {
-          httpStatus: 503,
-          reason: 'non_privileged_key',
-          serviceRoleKeyKind,
-        });
-        sendError(
-          503,
-          'В SUPABASE_SERVICE_ROLE_KEY указан публичный (anon/publishable) ключ вместо серверного service_role/secret ключа.'
-        );
-        return;
-      }
-
-      stage = 'auth_header';
-      const authHeader = req.headers.authorization;
-      const bearerMatch =
-        typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(\S+)$/i) : null;
-      const accessToken = bearerMatch?.[1];
-      if (!accessToken) {
-        logError('auth_header', {
-          httpStatus: 401,
-          hasAuthHeader: typeof authHeader === 'string' && authHeader.length > 0,
-        });
-        sendError(401, 'Требуется авторизация.');
-        return;
-      }
-
-      stage = 'auth_get_user';
-      const supabaseAdmin = createSupabaseAdmin(serviceRoleKey);
-      const { data: userData, error: authError } = await supabaseAdmin.auth.getUser(accessToken);
-      const caller = userData?.user;
-      if (authError || !caller) {
-        logError('auth_get_user', {
-          httpStatus: 401,
-          authErrorStatus: authError?.status ?? null,
-          authErrorCode:
-            authError && 'code' in authError && typeof authError.code === 'string'
-              ? authError.code
-              : null,
-        });
-        sendError(401, 'Недействительная или истёкшая сессия.');
-        return;
-      }
-
-      stage = 'admin_email_check';
-      const callerEmail = (caller.email ?? '').trim().toLowerCase();
-      const emailConfirmed = Boolean(caller.email_confirmed_at);
-      const emailMatchesAdminList = Boolean(callerEmail) && adminEmails.includes(callerEmail);
-
-      logInfo('admin_email_check', {
-        callerIdPresent: Boolean(caller.id),
-        emailPresent: Boolean(callerEmail),
-        emailConfirmed,
-        emailMatchesAdminList,
-        adminEmailsHasQuotes,
-      });
-
-      if (!emailConfirmed || !callerEmail || !emailMatchesAdminList) {
-        const reason = !callerEmail
-          ? 'email_missing'
-          : !emailConfirmed
-            ? 'email_not_confirmed'
-            : 'email_not_in_admin_list';
-        logError('admin_email_check', { httpStatus: 403, reason, adminEmailsCount: adminEmails.length });
-        sendError(403, 'Доступ разрешён только администраторам VesperX.');
-        return;
-      }
-
-      stage = 'validation';
-      const body = req.body;
-      if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        logError('validation', { httpStatus: 400, reason: 'invalid_body' });
-        sendError(400, 'Некорректное тело запроса.');
-        return;
-      }
-
-      const targetUserId = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
-      if (!UUID_RE.test(targetUserId)) {
-        logError('validation', { httpStatus: 400, reason: 'invalid_target_user_id' });
-        sendError(400, 'Некорректный идентификатор пользователя.');
-        return;
-      }
-
-      const rawPatch = body.patch;
-      if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) {
-        logError('validation', { httpStatus: 400, reason: 'invalid_patch' });
-        sendError(400, 'Некорректный объект изменений.');
-        return;
-      }
-
-      const patchRecord = rawPatch as Record<string, unknown>;
-      const patchKeys = Object.keys(patchRecord);
-      if (patchKeys.length === 0) {
-        logError('validation', { httpStatus: 400, reason: 'empty_patch' });
-        sendError(400, 'Не переданы поля для обновления.');
-        return;
-      }
-
-      for (const key of patchKeys) {
-        if (!ALLOWED_ADMIN_PATCH_KEYS.has(key)) {
-          logError('validation', { httpStatus: 400, reason: 'disallowed_field', field: key });
-          sendError(400, `Поле "${key}" запрещено или не поддерживается.`);
-          return;
-        }
-      }
-
-      const dbUpdate: Record<string, unknown> = {};
-      if (Object.prototype.hasOwnProperty.call(patchRecord, 'isVerified')) {
-        if (typeof patchRecord.isVerified !== 'boolean') {
-          logError('validation', { httpStatus: 400, reason: 'invalid_isVerified' });
-          sendError(400, 'Поле isVerified должно быть boolean.');
-          return;
-        }
-        dbUpdate.is_verified = patchRecord.isVerified;
-      }
-
-      if (Object.prototype.hasOwnProperty.call(patchRecord, 'isPro')) {
-        if (typeof patchRecord.isPro !== 'boolean') {
-          logError('validation', { httpStatus: 400, reason: 'invalid_isPro' });
-          sendError(400, 'Поле isPro должно быть boolean.');
-          return;
-        }
-        dbUpdate.is_pro = patchRecord.isPro;
-      }
-
-      if (Object.prototype.hasOwnProperty.call(patchRecord, 'xp')) {
-        const rawXp = patchRecord.xp;
-        if (
-          typeof rawXp !== 'number' ||
-          !Number.isFinite(rawXp) ||
-          rawXp < 0 ||
-          rawXp > 10_000_000
-        ) {
-          logError('validation', { httpStatus: 400, reason: 'invalid_xp' });
-          sendError(400, 'Поле xp должно быть числом от 0 до 10000000.');
-          return;
-        }
-        dbUpdate.xp = Math.round(rawXp);
-      }
-
-      if (Object.keys(dbUpdate).length === 0) {
-        logError('validation', { httpStatus: 400, reason: 'empty_db_update' });
-        sendError(400, 'Нет допустимых полей для обновления.');
-        return;
-      }
-
-      logInfo('db_update_start', {
-        targetUserId,
-        dbFields: Object.keys(dbUpdate),
-        serviceRoleKeyKind,
-      });
-
-      stage = 'db_update';
-      const {
-        data: updatedRow,
-        error: updateError,
-        count,
-        status: postgrestStatus,
-      } = await supabaseAdmin
-        .from('profiles')
-        .update(dbUpdate, { count: 'exact' })
-        .eq('id', targetUserId)
-        .select(PUBLIC_PROFILE_COLUMNS)
-        .maybeSingle();
-
-      const affectedRows = typeof count === 'number' ? count : updatedRow ? 1 : 0;
-
-      if (updateError) {
-        const errCode = typeof updateError.code === 'string' ? updateError.code : 'unknown';
-        logError('db_update', {
-          httpStatus: 500,
-          postgrestStatus: postgrestStatus ?? null,
-          dbErrorCode: errCode,
-          affectedRows,
-          targetUserId,
-          serviceRoleKeyKind,
-        });
-        if (errCode === '42501') {
-          sendError(
-            500,
-            'База данных отклонила изменение (42501). Проверьте, что SUPABASE_SERVICE_ROLE_KEY — это серверный service_role/secret ключ и триггер таблицы profiles разрешает service_role.',
-            { dbErrorCode: errCode, affectedRows }
-          );
-          return;
-        }
-        if (errCode === '42703' || errCode === 'PGRST204') {
-          sendError(500, `Ошибка схемы таблицы profiles при сохранении (${errCode}).`, {
-            dbErrorCode: errCode,
-            affectedRows,
-          });
-          return;
-        }
-        sendError(500, `Не удалось обновить профиль пользователя (код ${errCode}).`, {
-          dbErrorCode: errCode,
-          affectedRows,
-        });
-        return;
-      }
-
-      if (!updatedRow || affectedRows === 0) {
-        logError('db_update', {
-          httpStatus: 404,
-          postgrestStatus: postgrestStatus ?? null,
-          dbErrorCode: null,
-          affectedRows,
-          hasRow: Boolean(updatedRow),
-          targetUserId,
-          serviceRoleKeyKind,
-        });
-        sendError(
-          404,
-          'Пользователь не найден или обновление заблокировано правами доступа (проверьте SUPABASE_SERVICE_ROLE_KEY).',
-          { affectedRows }
-        );
-        return;
-      }
-
-      stage = 'verify_persisted';
-      const publicProfile = pickPublicProfileFields(
-        updatedRow as unknown as Record<string, unknown>
-      );
-
-      const mismatches: string[] = [];
-      if (Object.prototype.hasOwnProperty.call(dbUpdate, 'is_verified')) {
-        if (publicProfile.is_verified !== dbUpdate.is_verified) {
-          mismatches.push('is_verified');
-        }
-      }
-      if (Object.prototype.hasOwnProperty.call(dbUpdate, 'is_pro')) {
-        if (publicProfile.is_pro !== dbUpdate.is_pro) {
-          mismatches.push('is_pro');
-        }
-      }
-      if (Object.prototype.hasOwnProperty.call(dbUpdate, 'xp')) {
-        const returnedXp =
-          publicProfile.xp !== undefined && publicProfile.xp !== null
-            ? Number(publicProfile.xp)
-            : NaN;
-        if (!Number.isFinite(returnedXp) || Math.round(returnedXp) !== dbUpdate.xp) {
-          mismatches.push('xp');
-        }
-      }
-
-      if (mismatches.length > 0) {
-        logError('verify_persisted', {
-          httpStatus: 500,
-          postgrestStatus: postgrestStatus ?? null,
-          affectedRows,
-          targetUserId,
-          mismatchFields: mismatches,
-        });
-        sendError(
-          500,
-          `База данных не сохранила изменения (${mismatches.join(', ')}).`,
-          { affectedRows }
-        );
-        return;
-      }
-
-      stage = 'done';
-      logInfo('done', {
-        httpStatus: 200,
-        postgrestStatus: postgrestStatus ?? null,
-        affectedRows,
-        targetUserId,
-        updatedFields: Object.keys(dbUpdate),
-      });
-
-      res.json({ profile: publicProfile, requestId, affectedRows });
-    } catch (err) {
-      logError(stage, {
-        httpStatus: 500,
-        errorName: err instanceof Error ? err.name : typeof err,
-      });
+      await sendWebResponse(res, webRes);
+    } catch {
       if (res.headersSent) return;
-      sendError(500, 'Внутренняя ошибка сервера.');
+      res.status(500).json({ error: 'Внутренняя ошибка сервера.' });
     }
   });
 

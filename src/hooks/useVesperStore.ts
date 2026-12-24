@@ -15,7 +15,6 @@ import {
   CustomScript,
   DealRecord,
   DealStage,
-  GroupChat,
   PlatformUser,
   RealtimeChatMessage,
   SiteReport,
@@ -46,12 +45,10 @@ import {
 } from '../data/businesses';
 import {
   ADMIN_EMAIL,
-  buildDmRoomId,
   checkPasswordSecurityRules,
   encodeMessagePayload,
-  extractPeerIdFromDmRoom,
-  GENERAL_ROOM_ID,
   isSchemaColumnError,
+  isUuid,
   mapArticleRow,
   mapCaseRow,
   mapCompanyRow,
@@ -64,7 +61,7 @@ import {
   safeHref,
   safeMediaUrl,
   supabase,
-  SUPPORT_ROOM_ID,
+  uploadChatMediaStrict,
   uploadMediaOrFallback,
   uploadProfileMediaToAvatars,
   validateReportWebsiteDomain,
@@ -106,8 +103,11 @@ const DEFAULT_SUPPORT_MESSAGE: SupportMessage = {
 };
 
 const SHARED_SCRIPTS_KEY = 'vesperx_community_scripts_v1';
-const SHARED_GROUPS_KEY = 'vesperx_groups_v1';
 const SHARED_HIDDEN_CASES_KEY = 'vesperx_hidden_cases_v1';
+
+// Legacy Production general room ID — kept solely to exclude it from client fetches and Realtime
+// without deleting any rows from Production Supabase.
+const LEGACY_GENERAL_ROOM_UUID = '91f1e24e-950e-4e52-a93e-75b23fdf5119';
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -136,7 +136,7 @@ function createDefaultWorkspace(): LocalWorkspaceState {
     customScripts: [],
     readNewsIds: [],
     supportMessages: [DEFAULT_SUPPORT_MESSAGE],
-    pinnedRoomIds: ['support', 'general'],
+    pinnedRoomIds: ['support'],
     monthlyGoal: 300000,
     bonusXp: 0,
     reportedWebsiteIds: [],
@@ -156,9 +156,9 @@ function loadLocalWorkspace(userId: string): LocalWorkspaceState {
     if (!raw) return createDefaultWorkspace();
     const parsed = JSON.parse(raw) as Partial<LocalWorkspaceState>;
     const rawPinned = Array.isArray(parsed.pinnedRoomIds)
-      ? parsed.pinnedRoomIds
-      : ['support', 'general'];
-    const ensuredPinned = Array.from(new Set(['support', 'general', ...rawPinned]));
+      ? parsed.pinnedRoomIds.filter((id) => id !== 'general' && id !== LEGACY_GENERAL_ROOM_UUID)
+      : ['support'];
+    const ensuredPinned = Array.from(new Set(['support', ...rawPinned]));
     const today = getLocalDateKey();
     const sameDay = parsed.contactQuotaDate === today;
 
@@ -577,14 +577,18 @@ export function useVesperStore() {
   const [rawMessages, setRawMessages] = useState<Record<string, unknown>[]>([]);
   const [rawChatRooms, setRawChatRooms] = useState<Record<string, unknown>[]>([]);
   const [rawChatRoomMembers, setRawChatRoomMembers] = useState<Record<string, unknown>[]>([]);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [roomChatErrors, setRoomChatErrors] = useState<Record<string, string>>({});
+  const refreshChatsSeqRef = useRef<number>(0);
+  const loadRoomSeqRef = useRef<Record<string, number>>({});
+  const removedRoomIdsRef = useRef<Set<string>>(new Set());
+  const rawChatRoomsRef = useRef<Record<string, unknown>[]>(rawChatRooms);
+  rawChatRoomsRef.current = rawChatRooms;
   const [rawSiteReports, setRawSiteReports] = useState<Record<string, unknown>[]>([]);
   const [rawSupportTickets, setRawSupportTickets] = useState<Record<string, unknown>[]>([]);
 
   const [communityScripts, setCommunityScripts] = useState<CommunityScript[]>(() =>
     readJsonStorage<CommunityScript[]>(SHARED_SCRIPTS_KEY, [])
-  );
-  const [groups, setGroups] = useState<GroupChat[]>(() =>
-    readJsonStorage<GroupChat[]>(SHARED_GROUPS_KEY, [])
   );
   const [hiddenCaseIds, setHiddenCaseIds] = useState<string[]>(() =>
     readJsonStorage<string[]>(SHARED_HIDDEN_CASES_KEY, [])
@@ -690,14 +694,10 @@ export function useVesperStore() {
     }
   }, [currentUserId, workspace]);
 
-  // Persist shared caches (scripts, groups, hidden cases)
+  // Persist shared caches (scripts, hidden cases)
   useEffect(() => {
     writeJsonStorage(SHARED_SCRIPTS_KEY, communityScripts);
   }, [communityScripts]);
-
-  useEffect(() => {
-    writeJsonStorage(SHARED_GROUPS_KEY, groups);
-  }, [groups]);
 
   useEffect(() => {
     writeJsonStorage(SHARED_HIDDEN_CASES_KEY, hiddenCaseIds);
@@ -713,6 +713,13 @@ export function useVesperStore() {
       setRawCases([]);
       setRawArticles([]);
       setRawMessages([]);
+      setRawChatRooms([]);
+      setRawChatRoomMembers([]);
+      setChatError(null);
+      setRoomChatErrors({});
+      refreshChatsSeqRef.current += 1;
+      loadRoomSeqRef.current = {};
+      removedRoomIdsRef.current.clear();
       setDataLoading(false);
       return;
     }
@@ -844,16 +851,13 @@ export function useVesperStore() {
       };
 
       const fetchSupportTicketsQuery = async () => {
-        const ordered = await supabase
+        return supabase
           .from('support_tickets')
-          .select('*')
+          .select('id, user_id, category, subject, message, status, created_at')
           .order('created_at', { ascending: false });
-        if (!ordered.error) return ordered;
-        if (isSchemaColumnError(ordered.error)) {
-          return supabase.from('support_tickets').select('*');
-        }
-        return ordered;
       };
+
+      const chatsSeq = ++refreshChatsSeqRef.current;
 
       const [
         companiesRes,
@@ -864,7 +868,6 @@ export function useVesperStore() {
         articlesRes,
         messagesRes,
         scriptsRes,
-        groupsRes,
         chatRoomsRes,
         chatRoomMembersRes,
         dealsRes,
@@ -882,13 +885,17 @@ export function useVesperStore() {
         supabase.from('articles').select('*').order('created_at', { ascending: false }),
         supabase
           .from('messages')
-          .select('*')
-          .order('created_at', { ascending: true })
+          .select('id, room_id, sender_id, content, attachment_url, attachment_name, audio_url, audio_duration, created_at')
+          .neq('room_id', LEGACY_GENERAL_ROOM_UUID)
+          .order('created_at', { ascending: false })
           .limit(500),
         supabase.from('scripts').select('*').order('created_at', { ascending: false }),
-        supabase.from('groups').select('*').order('created_at', { ascending: false }),
-        supabase.from('chat_rooms').select('*').order('created_at', { ascending: false }),
-        supabase.from('chat_room_members').select('*'),
+        supabase
+          .from('chat_rooms')
+          .select('id, type, name, description, avatar_url, dm_key, support_user_id, created_by, created_at')
+          .neq('type', 'general')
+          .order('created_at', { ascending: false }),
+        supabase.from('chat_room_members').select('room_id, user_id'),
         supabase.from('deals').select('*').eq('user_id', user.id),
         supabase.from('site_reports').select('*').order('created_at', { ascending: false }),
         fetchSupportTicketsQuery(),
@@ -1057,11 +1064,23 @@ export function useVesperStore() {
         setRawArticles((retry.data ?? []) as Record<string, unknown>[]);
       }
 
-      if (messagesRes.data && Array.isArray(messagesRes.data)) {
-        setRawMessages(messagesRes.data as Record<string, unknown>[]);
-      } else if (messagesRes.error && isSchemaColumnError(messagesRes.error)) {
-        const retry = await supabase.from('messages').select('*').limit(500);
-        setRawMessages((retry.data ?? []) as Record<string, unknown>[]);
+      const isLatestChatsResponse = chatsSeq === refreshChatsSeqRef.current;
+      const chatLoadErrors: string[] = [];
+
+      if (isLatestChatsResponse) {
+        if (!messagesRes.error && Array.isArray(messagesRes.data)) {
+          const orderedMessages = [...(messagesRes.data as Record<string, unknown>[])]
+            .filter(
+              (m) =>
+                String(m.room_id).trim() !== LEGACY_GENERAL_ROOM_UUID &&
+                !removedRoomIdsRef.current.has(String(m.room_id))
+            )
+            .reverse();
+          setRawMessages(orderedMessages);
+        } else if (messagesRes.error) {
+          if (messagesRes.error.code === '42501') setRawMessages([]);
+          chatLoadErrors.push(`messages: ${messagesRes.error.message}`);
+        }
       }
 
       if (scriptsRes.data && Array.isArray(scriptsRes.data) && scriptsRes.data.length > 0) {
@@ -1087,30 +1106,35 @@ export function useVesperStore() {
         });
       }
 
-      if (groupsRes.data && Array.isArray(groupsRes.data) && groupsRes.data.length > 0) {
-        const mappedGroups: GroupChat[] = groupsRes.data.map((r: Record<string, unknown>) => ({
-          id: String(r.id ?? `grp-${Math.random().toString(36).slice(2)}`),
-          roomId: String(r.room_id ?? `group_${r.id}`),
-          name: String(r.name ?? 'Группа'),
-          avatarUrl: safeMediaUrl(r.avatar_url ? String(r.avatar_url) : undefined),
-          creatorId: String(r.creator_id ?? ''),
-          memberIds: Array.isArray(r.member_ids) ? r.member_ids.map(String) : [],
-          createdAt: r.created_at ? String(r.created_at) : new Date().toISOString(),
-        }));
-        setGroups((prev) => {
-          const byRoom = new Map<string, GroupChat>();
-          prev.forEach((g) => byRoom.set(g.roomId, g));
-          mappedGroups.forEach((g) => byRoom.set(g.roomId, g));
-          return Array.from(byRoom.values());
-        });
-      }
+      if (isLatestChatsResponse) {
+        if (!chatRoomsRes.error && Array.isArray(chatRoomsRes.data)) {
+          setRawChatRooms(
+            (chatRoomsRes.data as Record<string, unknown>[]).filter(
+              (r) =>
+                String(r.id).trim() !== LEGACY_GENERAL_ROOM_UUID &&
+                String(r.type ?? '').trim().toLowerCase() !== 'general' &&
+                !removedRoomIdsRef.current.has(String(r.id))
+            )
+          );
+        } else if (chatRoomsRes.error) {
+          if (chatRoomsRes.error.code === '42501') setRawChatRooms([]);
+          chatLoadErrors.push(`chat_rooms: ${chatRoomsRes.error.message}`);
+        }
 
-      if (!chatRoomsRes.error && Array.isArray(chatRoomsRes.data)) {
-        setRawChatRooms(chatRoomsRes.data as Record<string, unknown>[]);
-      }
+        if (!chatRoomMembersRes.error && Array.isArray(chatRoomMembersRes.data)) {
+          setRawChatRoomMembers(
+            (chatRoomMembersRes.data as Record<string, unknown>[]).filter(
+              (m) =>
+                String(m.room_id).trim() !== LEGACY_GENERAL_ROOM_UUID &&
+                !removedRoomIdsRef.current.has(String(m.room_id))
+            )
+          );
+        } else if (chatRoomMembersRes.error) {
+          if (chatRoomMembersRes.error.code === '42501') setRawChatRoomMembers([]);
+          chatLoadErrors.push(`chat_room_members: ${chatRoomMembersRes.error.message}`);
+        }
 
-      if (!chatRoomMembersRes.error && Array.isArray(chatRoomMembersRes.data)) {
-        setRawChatRoomMembers(chatRoomMembersRes.data as Record<string, unknown>[]);
+        setChatError(chatLoadErrors.length > 0 ? chatLoadErrors.join(' · ') : null);
       }
 
       if (!siteReportsRes.error && Array.isArray(siteReportsRes.data)) {
@@ -1245,6 +1269,146 @@ export function useVesperStore() {
     }
   }, [currentUserId]);
 
+  const refreshChats = useCallback(async (): Promise<{ error?: string }> => {
+    if (!currentUserId) return {};
+    const seq = ++refreshChatsSeqRef.current;
+    try {
+      const [chatRoomsRes, chatRoomMembersRes, messagesRes] = await Promise.all([
+        supabase
+          .from('chat_rooms')
+          .select('id, type, name, description, avatar_url, dm_key, support_user_id, created_by, created_at')
+          .neq('type', 'general')
+          .order('created_at', { ascending: false }),
+        supabase.from('chat_room_members').select('room_id, user_id'),
+        supabase
+          .from('messages')
+          .select('id, room_id, sender_id, content, attachment_url, attachment_name, audio_url, audio_duration, created_at')
+          .neq('room_id', LEGACY_GENERAL_ROOM_UUID)
+          .order('created_at', { ascending: false })
+          .limit(500),
+      ]);
+
+      // Ignore superseded response so older snapshots never overwrite newer state
+      if (seq !== refreshChatsSeqRef.current) {
+        return {};
+      }
+
+      const errs: string[] = [];
+      if (!chatRoomsRes.error && Array.isArray(chatRoomsRes.data)) {
+        setRawChatRooms(
+          (chatRoomsRes.data as Record<string, unknown>[]).filter(
+            (r) =>
+              String(r.id).trim() !== LEGACY_GENERAL_ROOM_UUID &&
+              String(r.type ?? '').trim().toLowerCase() !== 'general' &&
+              !removedRoomIdsRef.current.has(String(r.id))
+          )
+        );
+      } else if (chatRoomsRes.error) {
+        if (chatRoomsRes.error.code === '42501') setRawChatRooms([]);
+        errs.push(`chat_rooms: ${chatRoomsRes.error.message}`);
+      }
+
+      if (!chatRoomMembersRes.error && Array.isArray(chatRoomMembersRes.data)) {
+        setRawChatRoomMembers(
+          (chatRoomMembersRes.data as Record<string, unknown>[]).filter(
+            (m) =>
+              String(m.room_id).trim() !== LEGACY_GENERAL_ROOM_UUID &&
+              !removedRoomIdsRef.current.has(String(m.room_id))
+          )
+        );
+      } else if (chatRoomMembersRes.error) {
+        if (chatRoomMembersRes.error.code === '42501') setRawChatRoomMembers([]);
+        errs.push(`chat_room_members: ${chatRoomMembersRes.error.message}`);
+      }
+
+      if (!messagesRes.error && Array.isArray(messagesRes.data)) {
+        const orderedMessages = [...(messagesRes.data as Record<string, unknown>[])]
+          .filter(
+            (m) =>
+              String(m.room_id).trim() !== LEGACY_GENERAL_ROOM_UUID &&
+              !removedRoomIdsRef.current.has(String(m.room_id))
+          )
+          .reverse();
+        setRawMessages(orderedMessages);
+      } else if (messagesRes.error) {
+        if (messagesRes.error.code === '42501') setRawMessages([]);
+        errs.push(`messages: ${messagesRes.error.message}`);
+      }
+
+      const combinedError = errs.length > 0 ? errs.join(' · ') : null;
+      setChatError(combinedError);
+      return combinedError ? { error: combinedError } : {};
+    } catch (err) {
+      if (seq !== refreshChatsSeqRef.current) {
+        return {};
+      }
+      const msg =
+        err instanceof Error ? err.message : 'Не удалось загрузить данные чатов.';
+      setChatError(msg);
+      return { error: msg };
+    }
+  }, [currentUserId]);
+
+  const loadRoomMessages = useCallback(
+    async (roomId: string): Promise<{ error?: string }> => {
+      if (!currentUserId || !isUuid(roomId) || roomId === LEGACY_GENERAL_ROOM_UUID) return {};
+      if (removedRoomIdsRef.current.has(roomId)) return {};
+      const seq = (loadRoomSeqRef.current[roomId] ?? 0) + 1;
+      loadRoomSeqRef.current[roomId] = seq;
+
+      try {
+        const { data, error } = await supabase
+          .from('messages')
+          .select('id, room_id, sender_id, content, attachment_url, attachment_name, audio_url, audio_duration, created_at')
+          .eq('room_id', roomId)
+          .order('created_at', { ascending: false })
+          .limit(200);
+
+        // Drop stale response or messages for a room the user left/deleted mid-flight
+        if (seq !== loadRoomSeqRef.current[roomId] || removedRoomIdsRef.current.has(roomId)) {
+          return {};
+        }
+
+        if (error) {
+          if (error.code === '42501') {
+            setRawMessages((prev) => prev.filter((row) => String(row.room_id) !== roomId));
+          }
+          const msg = `messages: ${error.message}`;
+          setRoomChatErrors((prev) => ({ ...prev, [roomId]: msg }));
+          return { error: msg };
+        }
+        if (!Array.isArray(data)) return {};
+
+        const validRoomRows = [...(data as Record<string, unknown>[])]
+          .reverse()
+          .filter((row) => isUuid(row.id) && String(row.room_id) === roomId);
+
+        setRawMessages((prev) => {
+          const otherRoomRows = prev.filter(
+            (row) => isUuid(row.id) && String(row.room_id) !== roomId
+          );
+          return [...otherRoomRows, ...validRoomRows];
+        });
+        setRoomChatErrors((prev) => {
+          if (!prev[roomId]) return prev;
+          const next = { ...prev };
+          delete next[roomId];
+          return next;
+        });
+        return {};
+      } catch (err) {
+        if (seq !== loadRoomSeqRef.current[roomId] || removedRoomIdsRef.current.has(roomId)) {
+          return {};
+        }
+        const msg =
+          err instanceof Error ? err.message : 'Не удалось загрузить историю сообщений.';
+        setRoomChatErrors((prev) => ({ ...prev, [roomId]: msg }));
+        return { error: msg };
+      }
+    },
+    [currentUserId]
+  );
+
   useEffect(() => {
     if (authLoading) return;
     void refreshCloudData(session);
@@ -1254,6 +1418,7 @@ export function useVesperStore() {
   useEffect(() => {
     if (!currentUserId) return;
     let lastUnknownSenderRefreshAt = 0;
+    let lastUnknownRoomRefreshAt = 0;
 
     const parseValidMonthlyGoal = (value: unknown): number | undefined => {
       if (typeof value === 'number') {
@@ -1290,27 +1455,65 @@ export function useVesperStore() {
       };
     };
 
+    let needsResyncAfterDisconnect = false;
+
     const channel = supabase
       .channel(`vesper-realtime-${currentUserId}`)
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'messages' },
+        { event: '*', schema: 'public', table: 'messages' },
         (payload) => {
-          const nextRow = payload.new as Record<string, unknown> | undefined;
-          if (!nextRow || !nextRow.id) return;
-          setRawMessages((prev) => {
-            if (prev.some((m) => String(m.id) === String(nextRow.id))) {
-              return prev;
+          if (payload.eventType === 'INSERT') {
+            const nextRow = payload.new as Record<string, unknown> | undefined;
+            if (!nextRow || !isUuid(nextRow.id) || !isUuid(nextRow.room_id)) return;
+            const roomId = String(nextRow.room_id).trim();
+            // Secondary client guard only; real isolation is enforced by PostgreSQL RLS
+            if (roomId === LEGACY_GENERAL_ROOM_UUID || removedRoomIdsRef.current.has(roomId)) return;
+            const isKnownRoom = rawChatRoomsRef.current.some(
+              (r) => String(r.id).trim() === roomId
+            );
+            if (!isKnownRoom) {
+              const now = Date.now();
+              if (now - lastUnknownRoomRefreshAt > 15_000) {
+                lastUnknownRoomRefreshAt = now;
+                void refreshChats();
+              }
+              return;
             }
-            return [...prev, nextRow];
-          });
-          const senderId = String(nextRow.sender_id ?? nextRow.user_id ?? '');
-          if (senderId && !profileMapRef.current.has(senderId)) {
-            const now = Date.now();
-            if (now - lastUnknownSenderRefreshAt > 15_000) {
-              lastUnknownSenderRefreshAt = now;
-              void refreshProfiles();
+            setRawMessages((prev) => {
+              if (prev.some((m) => String(m.id) === String(nextRow.id))) {
+                return prev;
+              }
+              return [...prev, nextRow];
+            });
+            const senderId = typeof nextRow.sender_id === 'string' ? nextRow.sender_id : '';
+            if (senderId && !profileMapRef.current.has(senderId)) {
+              const now = Date.now();
+              if (now - lastUnknownSenderRefreshAt > 15_000) {
+                lastUnknownSenderRefreshAt = now;
+                void refreshProfiles();
+              }
             }
+          } else if (payload.eventType === 'UPDATE') {
+            const nextRow = payload.new as Record<string, unknown> | undefined;
+            if (!nextRow || !isUuid(nextRow.id) || !isUuid(nextRow.room_id)) return;
+            const roomId = String(nextRow.room_id).trim();
+            if (roomId === LEGACY_GENERAL_ROOM_UUID || removedRoomIdsRef.current.has(roomId)) return;
+            const isKnownRoom = rawChatRoomsRef.current.some(
+              (r) => String(r.id).trim() === roomId
+            );
+            if (!isKnownRoom) return;
+            setRawMessages((prev) => {
+              const idx = prev.findIndex((m) => String(m.id) === String(nextRow.id));
+              if (idx === -1) return prev;
+              const updated = [...prev];
+              updated[idx] = nextRow;
+              return updated;
+            });
+          } else if (payload.eventType === 'DELETE') {
+            const oldRow = payload.old as Record<string, unknown> | undefined;
+            if (!oldRow || !isUuid(oldRow.id)) return;
+            setRawMessages((prev) => prev.filter((m) => String(m.id) !== String(oldRow.id)));
           }
         }
       )
@@ -1412,20 +1615,44 @@ export function useVesperStore() {
         (payload) => {
           if (payload.eventType === 'INSERT') {
             const row = payload.new as Record<string, unknown> | undefined;
-            if (!row || !row.id) return;
+            if (!row || !isUuid(row.id)) return;
+            if (
+              String(row.id).trim() === LEGACY_GENERAL_ROOM_UUID ||
+              String(row.type ?? '').trim().toLowerCase() === 'general'
+            ) {
+              return;
+            }
             setRawChatRooms((prev) =>
               prev.some((r) => String(r.id) === String(row.id)) ? prev : [row, ...prev]
             );
           } else if (payload.eventType === 'UPDATE') {
             const row = payload.new as Record<string, unknown> | undefined;
-            if (!row || !row.id) return;
+            if (!row || !isUuid(row.id)) return;
+            if (
+              String(row.id).trim() === LEGACY_GENERAL_ROOM_UUID ||
+              String(row.type ?? '').trim().toLowerCase() === 'general'
+            ) {
+              return;
+            }
             setRawChatRooms((prev) =>
               prev.map((r) => (String(r.id) === String(row.id) ? row : r))
             );
           } else if (payload.eventType === 'DELETE') {
             const row = payload.old as Record<string, unknown> | undefined;
-            if (!row || !row.id) return;
-            setRawChatRooms((prev) => prev.filter((r) => String(r.id) !== String(row.id)));
+            if (!row || !isUuid(row.id)) return;
+            const deletedId = String(row.id);
+            removedRoomIdsRef.current.add(deletedId);
+            refreshChatsSeqRef.current += 1;
+            loadRoomSeqRef.current[deletedId] = (loadRoomSeqRef.current[deletedId] ?? 0) + 1;
+            setRawChatRooms((prev) => prev.filter((r) => String(r.id) !== deletedId));
+            setRawChatRoomMembers((prev) => prev.filter((m) => String(m.room_id) !== deletedId));
+            setRawMessages((prev) => prev.filter((m) => String(m.room_id) !== deletedId));
+            setRoomChatErrors((prev) => {
+              if (!prev[deletedId]) return prev;
+              const next = { ...prev };
+              delete next[deletedId];
+              return next;
+            });
           }
         }
       )
@@ -1435,20 +1662,41 @@ export function useVesperStore() {
         (payload) => {
           if (payload.eventType === 'INSERT') {
             const row = payload.new as Record<string, unknown> | undefined;
-            if (!row) return;
-            setRawChatRoomMembers((prev) => [row, ...prev]);
+            if (!row || !isUuid(row.room_id) || !isUuid(row.user_id)) return;
+            const rid = String(row.room_id);
+            if (rid.trim() === LEGACY_GENERAL_ROOM_UUID) return;
+            const uid = String(row.user_id);
+            setRawChatRoomMembers((prev) => {
+              if (prev.some((m) => String(m.room_id) === rid && String(m.user_id) === uid)) {
+                return prev;
+              }
+              return [row, ...prev];
+            });
+            if (uid === currentUserId) {
+              removedRoomIdsRef.current.delete(rid);
+              void refreshChats();
+            }
           } else if (payload.eventType === 'DELETE') {
             const row = payload.old as Record<string, unknown> | undefined;
-            if (!row) return;
+            if (!row || !isUuid(row.room_id) || !isUuid(row.user_id)) return;
+            const rid = String(row.room_id);
+            const uid = String(row.user_id);
             setRawChatRoomMembers((prev) =>
-              prev.filter(
-                (r) =>
-                  !(
-                    String(r.room_id) === String(row.room_id) &&
-                    String(r.user_id) === String(row.user_id)
-                  )
-              )
+              prev.filter((r) => !(String(r.room_id) === rid && String(r.user_id) === uid))
             );
+            if (uid === currentUserId) {
+              removedRoomIdsRef.current.add(rid);
+              refreshChatsSeqRef.current += 1;
+              loadRoomSeqRef.current[rid] = (loadRoomSeqRef.current[rid] ?? 0) + 1;
+              setRawChatRooms((prev) => prev.filter((r) => String(r.id) !== rid));
+              setRawMessages((prev) => prev.filter((m) => String(m.room_id) !== rid));
+              setRoomChatErrors((prev) => {
+                if (!prev[rid]) return prev;
+                const next = { ...prev };
+                delete next[rid];
+                return next;
+              });
+            }
           }
         }
       )
@@ -1479,12 +1727,19 @@ export function useVesperStore() {
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          needsResyncAfterDisconnect = true;
+        } else if (status === 'SUBSCRIBED' && needsResyncAfterDisconnect) {
+          needsResyncAfterDisconnect = false;
+          void refreshChats();
+        }
+      });
 
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [currentUserId, refreshProfiles]);
+  }, [currentUserId, refreshProfiles, refreshChats]);
 
   // Refresh public profiles periodically & on tab focus (reads public_profiles only)
   useEffect(() => {
@@ -1629,6 +1884,7 @@ export function useVesperStore() {
     };
   }, [session, profileMap]);
 
+  // UI-only admin hint; real authorization is always enforced by PostgreSQL RLS / private.is_admin() and server routes.
   const isAdmin = useMemo(() => {
     const authEmail = (session?.user?.email ?? '').trim().toLowerCase();
     return authEmail === ADMIN_EMAIL || Boolean(profile.isAdmin);
@@ -1651,10 +1907,52 @@ export function useVesperStore() {
     [rawArticles, profileMap, currentUserId]
   );
 
+  const membersByRoom = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    rawChatRoomMembers.forEach((row) => {
+      const rId = typeof row.room_id === 'string' ? row.room_id.trim() : '';
+      const uId = typeof row.user_id === 'string' ? row.user_id.trim() : '';
+      if (!isUuid(rId) || !isUuid(uId)) return;
+      if (!map.has(rId)) map.set(rId, new Set<string>());
+      map.get(rId)!.add(uId);
+    });
+    return map;
+  }, [rawChatRoomMembers]);
+
+  // Secondary client-side visibility set matching RLS rules; real isolation is enforced by PostgreSQL RLS.
+  const accessibleRoomIds = useMemo(() => {
+    const ids = new Set<string>();
+    rawChatRooms.forEach((row) => {
+      const roomId = typeof row.id === 'string' ? row.id.trim() : '';
+      if (!isUuid(roomId) || removedRoomIdsRef.current.has(roomId)) return;
+      const rawType = typeof row.type === 'string' ? row.type.trim().toLowerCase() : '';
+      const memberSet = membersByRoom.get(roomId) ?? new Set<string>();
+
+      if (rawType === 'general' || roomId === LEGACY_GENERAL_ROOM_UUID) {
+        return;
+      }
+      if (rawType === 'support') {
+        const supportUserId = isUuid(row.support_user_id) ? row.support_user_id : undefined;
+        if (!supportUserId) return;
+        if (isAdmin || supportUserId === currentUserId || memberSet.has(currentUserId)) {
+          ids.add(roomId);
+        }
+        return;
+      }
+      if (rawType === 'dm' || rawType === 'group') {
+        if (currentUserId && memberSet.has(currentUserId)) {
+          ids.add(roomId);
+        }
+      }
+    });
+    return ids;
+  }, [rawChatRooms, membersByRoom, currentUserId, isAdmin]);
+
   const roomMessages = useMemo<Record<string, RealtimeChatMessage[]>>(() => {
     const grouped: Record<string, RealtimeChatMessage[]> = {};
     rawMessages.forEach((row) => {
       const msg = mapMessageRow(row, profileMap, currentUserId);
+      if (!msg || !accessibleRoomIds.has(msg.roomId)) return;
       if (!grouped[msg.roomId]) grouped[msg.roomId] = [];
       grouped[msg.roomId].push(msg);
     });
@@ -1664,117 +1962,96 @@ export function useVesperStore() {
       );
     });
     return grouped;
-  }, [rawMessages, profileMap, currentUserId]);
+  }, [rawMessages, profileMap, currentUserId, accessibleRoomIds]);
 
   const chatRooms = useMemo<ChatRoom[]>(() => {
-    const membersByRoom = new Map<string, Set<string>>();
-    rawChatRoomMembers.forEach((row) => {
-      const rId = String(row.room_id ?? '').trim();
-      const uId = String(row.user_id ?? '').trim();
-      if (!rId || !uId) return;
-      if (!membersByRoom.has(rId)) membersByRoom.set(rId, new Set<string>());
-      membersByRoom.get(rId)!.add(uId);
-    });
-
     const roomMap = new Map<string, ChatRoom>();
 
-    // Always include General community room & Support room pinned at top
-    roomMap.set(GENERAL_ROOM_ID, {
-      id: GENERAL_ROOM_ID,
-      type: 'general',
-      name: 'Общий чат комьюнити',
-      memberIds: platformUsers.map((u) => u.id),
-      createdAt: new Date(0).toISOString(),
-    });
-
-    roomMap.set(SUPPORT_ROOM_ID, {
-      id: SUPPORT_ROOM_ID,
-      type: 'support',
-      name: 'Поддержка',
-      description: 'Прямой канал связи с командой VesperX',
-      memberIds: currentUserId ? [currentUserId] : [],
-      createdAt: new Date(1).toISOString(),
-    });
-
-    // Include rooms from public.chat_rooms
     rawChatRooms.forEach((row) => {
-      const rawId = String(row.id ?? '').trim();
-      if (!rawId) return;
-      const roomType = String(row.type ?? '').toLowerCase() === 'dm' ? 'dm' : 'group';
-      const dmKey = typeof row.dm_key === 'string' && row.dm_key.trim() ? row.dm_key.trim() : undefined;
-      const roomId = roomType === 'dm' && dmKey ? dmKey : String(row.room_id ?? rawId);
-      const memberSet = membersByRoom.get(rawId) ?? membersByRoom.get(roomId) ?? new Set<string>();
+      const roomId = typeof row.id === 'string' ? row.id.trim() : '';
+      if (!isUuid(roomId) || !accessibleRoomIds.has(roomId)) return;
+
+      const rawType = typeof row.type === 'string' ? row.type.trim().toLowerCase() : '';
+      if (
+        rawType !== 'dm' &&
+        rawType !== 'group' &&
+        rawType !== 'support'
+      ) {
+        return;
+      }
+
+      const createdAt =
+        typeof row.created_at === 'string' && row.created_at
+          ? row.created_at
+          : new Date().toISOString();
+      const memberSet = membersByRoom.get(roomId) ?? new Set<string>();
       const memberIds = Array.from(memberSet);
 
-      if (roomType === 'dm') {
-        const peerId =
-          memberIds.find((id) => id !== currentUserId) ??
-          extractPeerIdFromDmRoom(roomId, currentUserId);
-        if (!peerId && currentUserId && !memberSet.has(currentUserId)) return;
+      if (rawType === 'support') {
+        const supportUserId = isUuid(row.support_user_id) ? row.support_user_id : undefined;
+        if (!supportUserId) return;
+        const ownerUser = profileMap.get(supportUserId);
+        const isOwnSupport = supportUserId === currentUserId;
+        roomMap.set(roomId, {
+          id: roomId,
+          type: 'support',
+          name:
+            isAdmin && !isOwnSupport
+              ? ownerUser?.name ?? `Пользователь ${supportUserId.slice(0, 6)}`
+              : 'Поддержка',
+          description:
+            isAdmin && !isOwnSupport
+              ? ownerUser?.username
+                ? `@${ownerUser.username}`
+                : undefined
+              : 'Прямой канал связи с командой VesperX',
+          supportUserId,
+          peerUser: isAdmin && !isOwnSupport ? ownerUser : undefined,
+          avatarUrl: isAdmin && !isOwnSupport ? ownerUser?.avatarUrl : undefined,
+          memberIds: memberIds.length > 0 ? memberIds : [supportUserId],
+          createdBy: isUuid(row.created_by) ? row.created_by : supportUserId,
+          createdAt,
+        });
+        return;
+      }
+
+      if (rawType === 'dm') {
+        if (!currentUserId || !memberSet.has(currentUserId)) return;
+        const peerId = memberIds.find((id) => id !== currentUserId);
         const peerUser = peerId ? profileMap.get(peerId) : undefined;
         roomMap.set(roomId, {
           id: roomId,
           type: 'dm',
-          name: peerUser?.name ?? String(row.name ?? 'Личный чат'),
+          name:
+            peerUser?.name ??
+            (typeof row.name === 'string' && row.name.trim() ? row.name.trim() : 'Личный чат'),
+          dmKey: typeof row.dm_key === 'string' ? row.dm_key : undefined,
           peerUser,
-          memberIds: memberIds.length > 0 ? memberIds : [currentUserId, peerId].filter((x): x is string => Boolean(x)),
-          avatarUrl: peerUser?.avatarUrl,
-          createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
-        });
-      } else {
-        if (currentUserId && memberIds.length > 0 && !memberIds.includes(currentUserId)) return;
-        roomMap.set(roomId, {
-          id: roomId,
-          type: 'group',
-          name: String(row.name ?? 'Групповой чат'),
-          description: row.description ? String(row.description) : undefined,
-          avatarUrl: safeMediaUrl(row.avatar_url ? String(row.avatar_url) : undefined),
           memberIds,
-          createdBy: row.created_by ? String(row.created_by) : undefined,
-          createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
+          avatarUrl: peerUser?.avatarUrl,
+          createdBy: isUuid(row.created_by) ? row.created_by : undefined,
+          createdAt,
         });
+        return;
       }
-    });
 
-    // Include legacy groups table + local cached groups
-    groups.forEach((g) => {
-      if (currentUserId && g.memberIds.length > 0 && !g.memberIds.includes(currentUserId)) return;
-      if (!roomMap.has(g.roomId)) {
-        roomMap.set(g.roomId, {
-          id: g.roomId,
-          type: 'group',
-          name: g.name,
-          description: g.description,
-          avatarUrl: g.avatarUrl,
-          memberIds: g.memberIds,
-          createdBy: g.creatorId,
-          createdAt: g.createdAt,
-        });
-      }
-    });
-
-    // Ensure DM rooms discovered from messages are surfaced automatically
-    if (currentUserId) {
-      Object.keys(roomMessages).forEach((roomId) => {
-        if (!roomId.startsWith('dm_')) return;
-        const peerId = extractPeerIdFromDmRoom(roomId, currentUserId);
-        if (!peerId) return;
-        if (!roomMap.has(roomId)) {
-          const peerUser = profileMap.get(peerId);
-          roomMap.set(roomId, {
-            id: roomId,
-            type: 'dm',
-            name: peerUser?.name ?? `@${peerUser?.username ?? peerId.slice(0, 6)}`,
-            peerUser,
-            memberIds: [currentUserId, peerId],
-            avatarUrl: peerUser?.avatarUrl,
-            createdAt: roomMessages[roomId]?.[0]?.createdAt ?? new Date().toISOString(),
-          });
-        }
+      // group: require explicit membership
+      if (!currentUserId || !memberSet.has(currentUserId)) return;
+      roomMap.set(roomId, {
+        id: roomId,
+        type: 'group',
+        name:
+          typeof row.name === 'string' && row.name.trim()
+            ? row.name.trim()
+            : 'Групповой чат',
+        description: typeof row.description === 'string' ? row.description : undefined,
+        avatarUrl: safeMediaUrl(typeof row.avatar_url === 'string' ? row.avatar_url : undefined),
+        memberIds,
+        createdBy: isUuid(row.created_by) ? row.created_by : undefined,
+        createdAt,
       });
-    }
+    });
 
-    // Attach last message metadata and sort (General first, then newest activity)
     const enriched = Array.from(roomMap.values()).map((room) => {
       const msgs = roomMessages[room.id] ?? [];
       const lastMsg = msgs[msgs.length - 1];
@@ -1788,15 +2065,13 @@ export function useVesperStore() {
     });
 
     return enriched.sort((a, b) => {
-      if (a.type === 'general') return -1;
-      if (b.type === 'general') return 1;
-      if (a.type === 'support') return -1;
-      if (b.type === 'support') return 1;
+      if (a.type === 'support' && b.type !== 'support') return -1;
+      if (b.type === 'support' && a.type !== 'support') return 1;
       const aTs = new Date(a.lastMessageAt ?? a.createdAt).getTime();
       const bTs = new Date(b.lastMessageAt ?? b.createdAt).getTime();
       return bTs - aTs;
     });
-  }, [rawChatRooms, rawChatRoomMembers, groups, roomMessages, profileMap, platformUsers, currentUserId]);
+  }, [rawChatRooms, membersByRoom, accessibleRoomIds, roomMessages, profileMap, currentUserId, isAdmin]);
 
   const friendUsernames = useMemo(
     () =>
@@ -2166,6 +2441,11 @@ export function useVesperStore() {
     setRawMessages([]);
     setRawChatRooms([]);
     setRawChatRoomMembers([]);
+    setChatError(null);
+    setRoomChatErrors({});
+    refreshChatsSeqRef.current += 1;
+    loadRoomSeqRef.current = {};
+    removedRoomIdsRef.current.clear();
   }, []);
 
   const dismissLoginSplash = useCallback(() => setShowLoginSplash(false), []);
@@ -2244,23 +2524,83 @@ export function useVesperStore() {
     [currentUserId, friendIds]
   );
 
-  const createGroupChat = useCallback(
-    async (params: {
-      name: string;
-      avatarFile?: File | null;
-      avatarUrl?: string;
-      memberIds: string[];
-    }): Promise<{ group?: GroupChat; error?: string }> => {
+  const openOrCreateDmRoom = useCallback(
+    async (targetUser: PlatformUser): Promise<{ roomId?: string; error?: string }> => {
       if (!currentUserId) return { error: 'Нужна авторизация' };
-      const cleanName = params.name.trim();
-      if (cleanName.length < 2) {
-        return { error: 'Укажите название группы (минимум 2 символа).' };
+      if (!isUuid(targetUser?.id)) return { error: 'Некорректный идентификатор пользователя.' };
+      if (targetUser.id === currentUserId) {
+        return { error: 'Нельзя создать диалог с самим собой.' };
       }
 
-      let avatarUrl: string | undefined = safeMediaUrl(params.avatarUrl);
+      const { data, error } = await supabase.rpc('get_or_create_dm_room', {
+        p_peer_id: targetUser.id,
+      });
+
+      if (error) {
+        return { error: error.message || 'Не удалось открыть личный чат.' };
+      }
+      if (!isUuid(data)) {
+        return { error: 'Сервер вернул некорректный идентификатор комнаты.' };
+      }
+
+      const roomId = data.trim();
+      removedRoomIdsRef.current.delete(roomId);
+      const refreshRes = await refreshChats();
+      if (refreshRes.error) {
+        return {
+          roomId,
+          error: `Чат открыт, но не удалось обновить список чатов: ${refreshRes.error}`,
+        };
+      }
+      return { roomId };
+    },
+    [currentUserId, refreshChats]
+  );
+
+  const openOrCreateSupportRoom = useCallback(
+    async (): Promise<{ roomId?: string; error?: string }> => {
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+
+      const { data, error } = await supabase.rpc('get_or_create_support_room');
+      if (error) {
+        return { error: error.message || 'Не удалось открыть чат поддержки.' };
+      }
+      if (!isUuid(data)) {
+        return { error: 'Сервер вернул некорректный идентификатор комнаты поддержки.' };
+      }
+
+      const roomId = data.trim();
+      removedRoomIdsRef.current.delete(roomId);
+      const refreshRes = await refreshChats();
+      if (refreshRes.error) {
+        return {
+          roomId,
+          error: `Чат поддержки открыт, но не удалось обновить список чатов: ${refreshRes.error}`,
+        };
+      }
+      return { roomId };
+    },
+    [currentUserId, refreshChats]
+  );
+
+  const createGroupRoom = useCallback(
+    async (params: {
+      name: string;
+      memberIds: string[];
+      description?: string;
+      avatarUrl?: string;
+      avatarFile?: File | null;
+    }): Promise<{ roomId?: string; error?: string }> => {
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+      const cleanName = params.name.trim();
+      if (cleanName.length < 2 || cleanName.length > 100) {
+        return { error: 'Укажите название группы (от 2 до 100 символов).' };
+      }
+
+      let avatarUrl: string | undefined;
       if (params.avatarFile) {
         try {
-          avatarUrl = await uploadMediaOrFallback(
+          avatarUrl = await uploadChatMediaStrict(
             params.avatarFile,
             `groups/${currentUserId}`,
             params.avatarFile.name,
@@ -2269,147 +2609,47 @@ export function useVesperStore() {
         } catch (err) {
           return { error: err instanceof Error ? err.message : 'Ошибка загрузки аватара группы' };
         }
-      }
-
-      const uniqueMembers = Array.from(new Set([currentUserId, ...params.memberIds]));
-      const id = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const roomId = `group_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const newGroup: GroupChat = {
-        id,
-        roomId,
-        name: cleanName,
-        avatarUrl,
-        creatorId: currentUserId,
-        memberIds: uniqueMembers,
-        createdAt: new Date().toISOString(),
-      };
-
-      // Sync to public.chat_rooms + public.chat_room_members if configured
-      try {
-        const { data: insertedRoom } = await supabase
-          .from('chat_rooms')
-          .insert({
-            type: 'group',
-            name: cleanName,
-            room_id: roomId,
-            avatar_url: avatarUrl ?? null,
-            created_by: currentUserId,
-          })
-          .select('*')
-          .maybeSingle();
-
-        const targetDbRoomId = String((insertedRoom as Record<string, unknown> | null)?.id ?? roomId);
-        if (insertedRoom) {
-          setRawChatRooms((prev) => [insertedRoom as Record<string, unknown>, ...prev]);
+      } else if (params.avatarUrl) {
+        const trimmedUrl = params.avatarUrl.trim();
+        if (/^data:/i.test(trimmedUrl)) {
+          return {
+            error:
+              'Inline base64 Data URL не поддерживается для аватара группы. Загрузите файл в облачное хранилище.',
+          };
         }
-        await supabase.from('chat_room_members').insert(
-          uniqueMembers.map((uid) => ({
-            room_id: targetDbRoomId,
-            user_id: uid,
-          }))
-        );
-      } catch {
-        // Resilient fallback handled via groups table + local cache
+        avatarUrl = safeMediaUrl(trimmedUrl);
       }
 
-      // Sync to public.groups as fallback/companion table
-      try {
-        await supabase.from('groups').insert({
-          room_id: roomId,
-          name: cleanName,
-          avatar_url: avatarUrl ?? null,
-          creator_id: currentUserId,
-          member_ids: uniqueMembers,
-        });
-      } catch {
-        // Group still works immediately via public.messages roomId
-      }
+      const cleanMembers = Array.from(
+        new Set(params.memberIds.filter((id) => isUuid(id) && id !== currentUserId))
+      );
 
-      setGroups((prev) => [newGroup, ...prev]);
-      return { group: newGroup };
-    },
-    [currentUserId]
-  );
-
-  const openOrCreateDmRoom = useCallback(
-    async (targetUser: PlatformUser): Promise<{ roomId: string; error?: string }> => {
-      if (!currentUserId) return { roomId: GENERAL_ROOM_ID, error: 'Нужна авторизация' };
-      const dmRoomId = buildDmRoomId(currentUserId, targetUser.id);
-      const existsInRooms = chatRooms.some((r) => r.id === dmRoomId);
-
-      if (!existsInRooms) {
-        const nowIso = new Date().toISOString();
-        const optimisticRoom: Record<string, unknown> = {
-          id: dmRoomId,
-          room_id: dmRoomId,
-          type: 'dm',
-          dm_key: dmRoomId,
-          name: targetUser.name,
-          created_by: currentUserId,
-          created_at: nowIso,
-        };
-        setRawChatRooms((prev) =>
-          prev.some((r) => String(r.dm_key ?? r.id) === dmRoomId) ? prev : [optimisticRoom, ...prev]
-        );
-        setRawChatRoomMembers((prev) => [
-          { room_id: dmRoomId, user_id: currentUserId },
-          { room_id: dmRoomId, user_id: targetUser.id },
-          ...prev,
-        ]);
-
-        try {
-          const { data: existingDm } = await supabase
-            .from('chat_rooms')
-            .select('*')
-            .eq('dm_key', dmRoomId)
-            .maybeSingle();
-
-          if (!existingDm) {
-            const { data: created } = await supabase
-              .from('chat_rooms')
-              .insert({
-                type: 'dm',
-                dm_key: dmRoomId,
-                room_id: dmRoomId,
-                name: targetUser.name,
-                created_by: currentUserId,
-              })
-              .select('*')
-              .maybeSingle();
-
-            const dbId = String((created as Record<string, unknown> | null)?.id ?? dmRoomId);
-            await supabase.from('chat_room_members').insert([
-              { room_id: dbId, user_id: currentUserId },
-              { room_id: dbId, user_id: targetUser.id },
-            ]);
-          }
-        } catch {
-          // Works cleanly via deterministic dm_* room_id in messages even if chat_rooms table differs
-        }
-      }
-
-      return { roomId: dmRoomId };
-    },
-    [currentUserId, chatRooms]
-  );
-
-  const createGroupRoom = useCallback(
-    async (params: {
-      name: string;
-      memberIds: string[];
-      avatarUrl?: string;
-      avatarFile?: File | null;
-    }): Promise<{ roomId?: string; error?: string }> => {
-      const res = await createGroupChat({
-        name: params.name,
-        memberIds: params.memberIds,
-        avatarUrl: params.avatarUrl,
-        avatarFile: params.avatarFile,
+      const { data, error } = await supabase.rpc('create_group_room', {
+        p_name: cleanName,
+        p_member_ids: cleanMembers,
+        p_description: params.description?.trim() || null,
+        p_avatar_url: avatarUrl ?? null,
       });
-      if (res.error) return { error: res.error };
-      return { roomId: res.group?.roomId };
+
+      if (error) {
+        return { error: error.message || 'Не удалось создать групповой чат.' };
+      }
+      if (!isUuid(data)) {
+        return { error: 'Сервер вернул некорректный идентификатор группы.' };
+      }
+
+      const roomId = data.trim();
+      removedRoomIdsRef.current.delete(roomId);
+      const refreshRes = await refreshChats();
+      if (refreshRes.error) {
+        return {
+          roomId,
+          error: `Группа создана, но не удалось обновить список чатов: ${refreshRes.error}`,
+        };
+      }
+      return { roomId };
     },
-    [createGroupChat]
+    [currentUserId, refreshChats]
   );
 
   const updateGroupRoom = useCallback(
@@ -2418,157 +2658,176 @@ export function useVesperStore() {
       name?: string;
       description?: string;
       avatarUrl?: string;
+      avatarFile?: File | null;
       addMemberId?: string;
     }): Promise<{ error?: string }> => {
-      const cleanName = params.name?.trim();
-      if (params.name !== undefined && (!cleanName || cleanName.length < 2)) {
-        return { error: 'Название группы должно быть не короче 2 символов.' };
-      }
+      if (!currentUserId) return { error: 'Нужна авторизация' };
+      if (!isUuid(params.roomId)) return { error: 'Некорректный идентификатор группы.' };
 
-      const targetRoomId = params.roomId;
-      let dbRoomId = targetRoomId;
+      const hasMetadataChange =
+        params.name !== undefined ||
+        params.description !== undefined ||
+        params.avatarUrl !== undefined ||
+        Boolean(params.avatarFile);
 
-      setRawChatRooms((prev) =>
-        prev.map((row) => {
-          const rid = String(row.room_id ?? row.id ?? '');
-          if (rid !== targetRoomId && String(row.id ?? '') !== targetRoomId) return row;
-          dbRoomId = String(row.id ?? targetRoomId);
-          return {
-            ...row,
-            ...(cleanName ? { name: cleanName } : {}),
-            ...(params.description !== undefined ? { description: params.description.trim() || null } : {}),
-            ...(params.avatarUrl !== undefined ? { avatar_url: params.avatarUrl || null } : {}),
-          };
-        })
-      );
+      if (hasMetadataChange) {
+        const cleanName = params.name?.trim();
+        if (params.name !== undefined && (!cleanName || cleanName.length < 2 || cleanName.length > 100)) {
+          return { error: 'Название группы должно быть от 2 до 100 символов.' };
+        }
 
-      setGroups((prev) =>
-        prev.map((g) => {
-          if (g.roomId !== targetRoomId) return g;
-          const nextMembers = params.addMemberId
-            ? Array.from(new Set([...g.memberIds, params.addMemberId]))
-            : g.memberIds;
-          return {
-            ...g,
-            ...(cleanName ? { name: cleanName } : {}),
-            ...(params.description !== undefined ? { description: params.description.trim() || undefined } : {}),
-            ...(params.avatarUrl !== undefined ? { avatarUrl: params.avatarUrl || undefined } : {}),
-            memberIds: nextMembers,
-          };
-        })
-      );
-
-      if (params.addMemberId) {
-        setRawChatRoomMembers((prev) => {
-          const exists = prev.some(
-            (m) =>
-              (String(m.room_id ?? '') === dbRoomId || String(m.room_id ?? '') === targetRoomId) &&
-              String(m.user_id ?? '') === params.addMemberId
-          );
-          if (exists) return prev;
-          return [...prev, { room_id: dbRoomId, user_id: params.addMemberId }];
-        });
-      }
-
-      try {
-        const patch: Record<string, unknown> = {};
-        if (cleanName) patch.name = cleanName;
-        if (params.description !== undefined) patch.description = params.description.trim() || null;
-        if (params.avatarUrl !== undefined) patch.avatar_url = params.avatarUrl || null;
-        if (Object.keys(patch).length > 0) {
-          const { error } = await supabase
-            .from('chat_rooms')
-            .update(patch)
-            .or(`room_id.eq.${targetRoomId},id.eq.${dbRoomId}`);
-          if (error && isSchemaColumnError(error)) {
-            const safePatch = { ...patch };
-            delete safePatch.description;
-            if (Object.keys(safePatch).length > 0) {
-              await supabase
-                .from('chat_rooms')
-                .update(safePatch)
-                .or(`room_id.eq.${targetRoomId},id.eq.${dbRoomId}`);
-            }
+        let resolvedAvatarUrl: string | null = null;
+        if (params.avatarFile) {
+          try {
+            resolvedAvatarUrl = await uploadChatMediaStrict(
+              params.avatarFile,
+              `groups/${currentUserId}`,
+              params.avatarFile.name,
+              3 * 1024 * 1024
+            );
+          } catch (err) {
+            return {
+              error: err instanceof Error ? err.message : 'Ошибка загрузки аватара группы',
+            };
           }
-          await supabase.from('groups').update(patch).eq('room_id', targetRoomId);
+        } else if (params.avatarUrl !== undefined) {
+          const trimmedUrl = params.avatarUrl.trim();
+          if (trimmedUrl === '') {
+            // Preserve explicit empty string so SQL can distinguish clearing avatar from NULL (unchanged)
+            resolvedAvatarUrl = '';
+          } else if (/^data:/i.test(trimmedUrl)) {
+            return {
+              error:
+                'Inline base64 Data URL не поддерживается для аватара группы. Загрузите файл в облачное хранилище.',
+            };
+          } else {
+            const safeUrl = safeMediaUrl(trimmedUrl);
+            if (!safeUrl || !/^https?:\/\//i.test(safeUrl)) {
+              return {
+                error: 'Укажите корректный http(s) URL для аватара группы.',
+              };
+            }
+            resolvedAvatarUrl = safeUrl;
+          }
         }
-        if (params.addMemberId) {
-          await supabase.from('chat_room_members').insert({
-            room_id: dbRoomId,
-            user_id: params.addMemberId,
-          });
+
+        const { error } = await supabase.rpc('update_group_room', {
+          p_room_id: params.roomId,
+          p_name: params.name !== undefined ? cleanName : null,
+          p_description:
+            params.description !== undefined ? params.description.trim() : null,
+          p_avatar_url: resolvedAvatarUrl,
+        });
+
+        if (error) {
+          return { error: error.message || 'Не удалось обновить настройки группы.' };
         }
-      } catch {
-        // Optimistic state stays synced cleanly even if optional columns differ
       }
 
+      if (params.addMemberId !== undefined) {
+        if (!isUuid(params.addMemberId)) {
+          return { error: 'Некорректный идентификатор участника.' };
+        }
+
+        const { error } = await supabase.rpc('add_group_member', {
+          p_room_id: params.roomId,
+          p_user_id: params.addMemberId,
+        });
+
+        if (error) {
+          return { error: error.message || 'Не удалось добавить участника в группу.' };
+        }
+      }
+
+      const refreshRes = await refreshChats();
+      if (refreshRes.error) {
+        return {
+          error: `Изменения сохранены, но не удалось обновить список чатов: ${refreshRes.error}`,
+        };
+      }
       return {};
     },
-    []
+    [currentUserId, refreshChats]
   );
 
-  const leaveGroupChat = useCallback(
+  const leaveGroupRoom = useCallback(
     async (roomId: string): Promise<{ error?: string }> => {
       if (!currentUserId) return { error: 'Нужна авторизация' };
-      const target = groups.find((g) => g.roomId === roomId);
-      if (!target) return { error: 'Группа не найдена' };
+      if (!isUuid(roomId)) return { error: 'Некорректный идентификатор группы.' };
 
-      const nextMembers = target.memberIds.filter((id) => id !== currentUserId);
-      const shouldRemoveCompletely =
-        nextMembers.length === 0 || target.creatorId === currentUserId;
+      const { error } = await supabase.rpc('leave_group_room', {
+        p_room_id: roomId,
+      });
 
-      setGroups((prev) =>
-        shouldRemoveCompletely
-          ? prev.filter((g) => g.roomId !== roomId)
-          : prev.map((g) =>
-              g.roomId === roomId ? { ...g, memberIds: nextMembers } : g
-            )
-      );
+      if (error) {
+        return { error: error.message || 'Не удалось выйти из группы.' };
+      }
+
+      removedRoomIdsRef.current.add(roomId);
+      refreshChatsSeqRef.current += 1;
+      loadRoomSeqRef.current[roomId] = (loadRoomSeqRef.current[roomId] ?? 0) + 1;
+      setRawChatRooms((prev) => prev.filter((r) => String(r.id) !== roomId));
+      setRawChatRoomMembers((prev) => prev.filter((m) => String(m.room_id) !== roomId));
+      setRawMessages((prev) => prev.filter((m) => String(m.room_id) !== roomId));
+      setRoomChatErrors((prev) => {
+        if (!prev[roomId]) return prev;
+        const next = { ...prev };
+        delete next[roomId];
+        return next;
+      });
       setWorkspace((prev) => ({
         ...prev,
         pinnedRoomIds: prev.pinnedRoomIds.filter((id) => id !== roomId),
       }));
-
-      try {
-        if (shouldRemoveCompletely) {
-          await supabase.from('groups').delete().eq('room_id', roomId);
-        } else {
-          await supabase
-            .from('groups')
-            .update({ member_ids: nextMembers })
-            .eq('room_id', roomId);
-        }
-      } catch {
-        // Local removal still succeeds cleanly when cloud table is unavailable
+      const refreshRes = await refreshChats();
+      if (refreshRes.error) {
+        return {
+          error: `Вы вышли из группы, но не удалось обновить список чатов: ${refreshRes.error}`,
+        };
       }
       return {};
     },
-    [currentUserId, groups]
+    [currentUserId, refreshChats]
   );
 
-  const deleteGroupChat = useCallback(
+  const deleteGroupRoom = useCallback(
     async (roomId: string): Promise<{ error?: string }> => {
       if (!currentUserId) return { error: 'Нужна авторизация' };
-      const target = groups.find((g) => g.roomId === roomId);
-      if (!target) return { error: 'Группа не найдена' };
-      if (target.creatorId && target.creatorId !== currentUserId && !isAdmin) {
-        return { error: 'Удалить группу может только её создатель' };
+      if (!isUuid(roomId)) return { error: 'Некорректный идентификатор группы.' };
+
+      const { error } = await supabase.rpc('delete_group_room', {
+        p_room_id: roomId,
+      });
+
+      if (error) {
+        return { error: error.message || 'Не удалось удалить группу.' };
       }
 
-      setGroups((prev) => prev.filter((g) => g.roomId !== roomId));
+      removedRoomIdsRef.current.add(roomId);
+      refreshChatsSeqRef.current += 1;
+      loadRoomSeqRef.current[roomId] = (loadRoomSeqRef.current[roomId] ?? 0) + 1;
+      setRawChatRooms((prev) => prev.filter((r) => String(r.id) !== roomId));
+      setRawChatRoomMembers((prev) => prev.filter((m) => String(m.room_id) !== roomId));
+      setRawMessages((prev) => prev.filter((m) => String(m.room_id) !== roomId));
+      setRoomChatErrors((prev) => {
+        if (!prev[roomId]) return prev;
+        const next = { ...prev };
+        delete next[roomId];
+        return next;
+      });
       setWorkspace((prev) => ({
         ...prev,
         pinnedRoomIds: prev.pinnedRoomIds.filter((id) => id !== roomId),
       }));
-
-      try {
-        await supabase.from('groups').delete().eq('room_id', roomId);
-      } catch {
-        // Local deletion still succeeds cleanly
+      const refreshRes = await refreshChats();
+      if (refreshRes.error) {
+        return {
+          error: `Группа удалена, но не удалось обновить список чатов: ${refreshRes.error}`,
+        };
       }
       return {};
     },
-    [currentUserId, groups, isAdmin]
+    [currentUserId, refreshChats]
   );
 
   const publishCommunityScript = useCallback(
@@ -2841,12 +3100,23 @@ export function useVesperStore() {
       audioBlob?: Blob | null;
       audioDuration?: number;
     }): Promise<{ error?: string }> => {
-      if (!currentUserId) return { error: 'Нужна авторизация' };
+      const lang = profile.language === 'en' ? 'en' : 'ru';
+      if (!currentUserId) {
+        return { error: lang === 'en' ? 'Sign in required.' : 'Нужна авторизация.' };
+      }
+      if (!isUuid(params.roomId)) {
+        return {
+          error:
+            lang === 'en'
+              ? 'Invalid chat room identifier.'
+              : 'Некорректный идентификатор комнаты чата.',
+        };
+      }
 
       let audioUrl: string | undefined;
       if (params.audioBlob) {
         try {
-          audioUrl = await uploadMediaOrFallback(
+          audioUrl = await uploadChatMediaStrict(
             params.audioBlob,
             `voice/${currentUserId}`,
             `voice_${Date.now()}.webm`,
@@ -2854,12 +3124,25 @@ export function useVesperStore() {
           );
         } catch (err) {
           return {
-            error: err instanceof Error ? err.message : 'Не удалось сохранить голосовое',
+            error:
+              err instanceof Error
+                ? err.message
+                : lang === 'en'
+                  ? 'Failed to upload voice message.'
+                  : 'Не удалось сохранить голосовое.',
           };
         }
       }
 
       const attachments = params.attachments?.length ? params.attachments : undefined;
+      if (attachments?.some((a) => typeof a.dataUrl === 'string' && /^data:/i.test(a.dataUrl.trim()))) {
+        return {
+          error:
+            lang === 'en'
+              ? 'Inline base64 attachments are disabled for chats. Upload files to cloud storage.'
+              : 'Отправка вложений в формате base64 отключена. Загрузите файл в облачное хранилище.',
+        };
+      }
       const firstImage = attachments?.find((a) => a.isImage);
       const firstFile = attachments?.find((a) => !a.isImage);
 
@@ -2871,116 +3154,84 @@ export function useVesperStore() {
         companyCard: params.companyCard,
       });
 
-      const payloads: Record<string, unknown>[] = params.companyCard
-        ? [
-            {
-              room_id: params.roomId,
-              sender_id: currentUserId,
-              content: encodedContent,
-            },
-            {
-              room_id: params.roomId,
-              sender_id: currentUserId,
-              text: encodedContent,
-            },
-            {
-              room_id: params.roomId,
-              user_id: currentUserId,
-              content: encodedContent,
-            },
-            {
-              room_id: params.roomId,
-              user_id: currentUserId,
-              text: encodedContent,
-            },
-          ]
-        : [
-            {
-              room_id: params.roomId,
-              sender_id: currentUserId,
-              content: encodedContent,
-              audio_url: audioUrl ?? null,
-              audio_duration: params.audioDuration ?? null,
-              image_url: firstImage?.dataUrl ?? null,
-              file_url: firstFile?.dataUrl ?? null,
-              file_name: firstFile?.name ?? firstImage?.name ?? null,
-            },
-            {
-              room_id: params.roomId,
-              sender_id: currentUserId,
-              content: encodedContent,
-            },
-            {
-              room_id: params.roomId,
-              sender_id: currentUserId,
-              text: encodedContent,
-            },
-            {
-              room_id: params.roomId,
-              user_id: currentUserId,
-              content: encodedContent,
-            },
-            {
-              room_id: params.roomId,
-              user_id: currentUserId,
-              text: encodedContent,
-            },
-          ];
+      const normalizedDuration =
+        typeof params.audioDuration === 'number' && Number.isFinite(params.audioDuration)
+          ? Math.max(0, Math.min(3600, Math.round(params.audioDuration)))
+          : null;
 
-      const lang = profile.language === 'en' ? 'en' : 'ru';
-      let lastErr =
-        lang === 'en' ? 'Failed to send message.' : 'Не удалось отправить сообщение.';
+      try {
+        const { data, error } = await supabase
+          .from('messages')
+          .insert({
+            room_id: params.roomId.trim(),
+            sender_id: currentUserId,
+            content: encodedContent,
+            attachment_url: firstFile?.dataUrl ?? firstImage?.dataUrl ?? null,
+            attachment_name: firstFile?.name ?? firstImage?.name ?? null,
+            audio_url: audioUrl ?? null,
+            audio_duration: normalizedDuration,
+          })
+          .select('id, room_id, sender_id, content, attachment_url, attachment_name, audio_url, audio_duration, created_at')
+          .single();
 
-      for (const payload of payloads) {
-        try {
-          const { data, error } = await supabase
-            .from('messages')
-            .insert(payload)
-            .select('*')
-            .single();
-
-          if (!error && data) {
-            const inserted = data as Record<string, unknown>;
-            setRawMessages((prev) => {
-              if (prev.some((m) => String(m.id) === String(inserted.id))) return prev;
-              return [...prev, inserted];
-            });
-            return {};
+        if (error) {
+          if (error.code === '42501') {
+            return {
+              error:
+                lang === 'en'
+                  ? `Permission denied while sending message (${error.message}).`
+                  : `Недостаточно прав для отправки сообщения (${error.message}).`,
+            };
           }
-          if (error) {
-            if (error.code === '42501') {
-              return {
-                error:
-                  lang === 'en'
-                    ? `Permission denied while sending message (${error.message}).`
-                    : `Недостаточно прав для отправки сообщения (${error.message}).`,
-              };
-            }
-            if (error.code === '22P02') {
-              return {
-                error:
-                  lang === 'en'
-                    ? `Invalid chat room identifier (${error.message}).`
-                    : `Некорректный идентификатор комнаты чата (${error.message}).`,
-              };
-            }
-            lastErr = error.message || lastErr;
-            if (!isSchemaColumnError(error)) {
-              return { error: lastErr };
-            }
+          if (error.code === '22P02') {
+            return {
+              error:
+                lang === 'en'
+                  ? `Invalid chat room identifier (${error.message}).`
+                  : `Некорректный идентификатор комнаты чата (${error.message}).`,
+            };
           }
-        } catch (err) {
-          lastErr =
+          if (error.code === '42P17') {
+            return {
+              error:
+                lang === 'en'
+                  ? `Chat security policy error (${error.message}).`
+                  : `Ошибка политики доступа чата (${error.message}).`,
+            };
+          }
+          return {
+            error:
+              error.message ||
+              (lang === 'en' ? 'Failed to send message.' : 'Не удалось отправить сообщение.'),
+          };
+        }
+
+        if (data) {
+          const inserted = data as Record<string, unknown>;
+          if (!isUuid(inserted.id) || !isUuid(inserted.room_id)) {
+            return {
+              error:
+                lang === 'en'
+                  ? 'Server returned an invalid message identifier.'
+                  : 'Сервер вернул некорректный идентификатор сообщения.',
+            };
+          }
+          setRawMessages((prev) => {
+            if (prev.some((m) => String(m.id) === String(inserted.id))) return prev;
+            return [...prev, inserted];
+          });
+        }
+        return {};
+      } catch (err) {
+        return {
+          error:
             err instanceof Error
               ? err.message
               : lang === 'en'
                 ? 'Network error while sending message.'
-                : 'Ошибка сети при отправке сообщения.';
-          return { error: lastErr };
-        }
+                : 'Ошибка сети при отправке сообщения.',
+        };
       }
-
-      return { error: lastErr };
     },
     [currentUserId, profile.language]
   );
@@ -3680,15 +3931,10 @@ export function useVesperStore() {
     count: number;
     error?: string;
   }> => {
-    const ordered = await supabase
+    const res = await supabase
       .from('support_tickets')
-      .select('*')
+      .select('id, user_id, category, subject, message, status, created_at')
       .order('created_at', { ascending: false });
-
-    const res =
-      ordered.error && isSchemaColumnError(ordered.error)
-        ? await supabase.from('support_tickets').select('*')
-        : ordered;
 
     if (res.error) {
       return { count: 0, error: res.error.message };
@@ -3713,77 +3959,38 @@ export function useVesperStore() {
       if (subject.length < 3) {
         return { error: 'Укажите короткую тему обращения (от 3 символов).' };
       }
+      if (subject.length > 200) {
+        return { error: 'Тема обращения слишком длинная (максимум 200 символов).' };
+      }
       if (message.length < 5) {
         return { error: 'Опишите проблему или идею подробнее.' };
       }
-
-      const payloads: Record<string, unknown>[] = [
-        {
-          user_id: currentUserId,
-          user_name: profile.name,
-          user_username: profile.username,
-          user_email: profile.email || session?.user?.email || null,
-          category: params.category,
-          subject,
-          message,
-          status: 'new',
-        },
-        {
-          user_id: currentUserId,
-          category: params.category,
-          subject,
-          message,
-          status: 'new',
-        },
-        {
-          user_id: currentUserId,
-          category: params.category,
-          title: subject,
-          description: message,
-          status: 'new',
-        },
-      ];
-
-      let lastErr = 'Не удалось отправить обращение.';
-      for (const payload of payloads) {
-        const { data, error } = await supabase
-          .from('support_tickets')
-          .insert(payload)
-          .select('*')
-          .maybeSingle();
-
-        if (!error) {
-          if (data) {
-            setRawSupportTickets((prev) => [data as Record<string, unknown>, ...prev]);
-          } else {
-            setRawSupportTickets((prev) => [
-              {
-                id: `tkt-local-${Date.now()}`,
-                user_id: currentUserId,
-                user_name: profile.name,
-                user_username: profile.username,
-                user_email: profile.email || session?.user?.email,
-                category: params.category,
-                subject,
-                message,
-                status: 'new',
-                created_at: new Date().toISOString(),
-              },
-              ...prev,
-            ]);
-          }
-          return {};
-        }
-
-        lastErr = error.message;
-        if (!isSchemaColumnError(error)) {
-          return { error: error.message };
-        }
+      if (message.length > 5000) {
+        return { error: 'Текст обращения слишком длинный (максимум 5000 символов).' };
       }
 
-      return { error: lastErr };
+      const { data, error } = await supabase
+        .from('support_tickets')
+        .insert({
+          user_id: currentUserId,
+          category: params.category,
+          subject,
+          message,
+          status: 'new',
+        })
+        .select('id, user_id, category, subject, message, status, created_at')
+        .single();
+
+      if (error || !data) {
+        return {
+          error: error?.message ?? 'Обращение не было сохранено. Попробуйте ещё раз.',
+        };
+      }
+
+      setRawSupportTickets((prev) => [data as Record<string, unknown>, ...prev]);
+      return {};
     },
-    [currentUserId, profile.email, profile.name, profile.username, session?.user?.email]
+    [currentUserId]
   );
 
   const adminUpdateSupportTicketStatus = useCallback(
@@ -3792,17 +3999,22 @@ export function useVesperStore() {
         return { error: 'Доступ разрешён только администраторам VesperX.' };
       }
 
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('support_tickets')
         .update({ status })
-        .eq('id', ticketId);
+        .eq('id', ticketId)
+        .select('id, status')
+        .maybeSingle();
 
       if (error) {
         return { error: error.message };
       }
+      if (!data) {
+        return { error: 'Не удалось обновить статус: обращение не найдено или нет прав доступа.' };
+      }
 
       setRawSupportTickets((prev) =>
-        prev.map((row) => (String(row.id) === ticketId ? { ...row, status } : row))
+        prev.map((row) => (String(row.id) === ticketId ? { ...row, status: data.status } : row))
       );
       return {};
     },
@@ -4963,9 +5175,10 @@ export function useVesperStore() {
     allCases,
     allArticles,
     communityScripts,
-    groups,
     chatRooms,
     roomMessages,
+    chatError,
+    roomChatErrors,
     pinnedRoomIds: workspace.pinnedRoomIds,
     favorites: workspace.favorites,
     deals: workspace.deals,
@@ -4984,15 +5197,17 @@ export function useVesperStore() {
     refreshCloudData: () => refreshCloudData(session),
     refreshCompanies,
     refreshProfiles,
+    refreshChats,
+    loadRoomMessages,
     refreshSupportTickets,
     submitSupportTicket,
     toggleFriend,
-    createGroupChat,
     createGroupRoom,
     updateGroupRoom,
     openOrCreateDmRoom,
-    leaveGroupChat,
-    deleteGroupChat,
+    openOrCreateSupportRoom,
+    leaveGroupRoom,
+    deleteGroupRoom,
     publishCommunityScript,
     publishArticle,
     publishCase,

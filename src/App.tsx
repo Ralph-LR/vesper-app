@@ -80,7 +80,7 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
   const { language, copy } = useLanguage();
   const [activeTab, setActiveTab] = useState<ActiveTab>(readStoredActiveTab);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [chatTarget, setChatTarget] = useState<ChatTarget>({ type: 'general' });
+  const [chatTarget, setChatTarget] = useState<ChatTarget | undefined>(undefined);
   const [chatInitialDraft, setChatInitialDraft] = useState<string>('');
   const [profileModalUsername, setProfileModalUsername] = useState<string | null>(null);
   const [profileModalUserOverride, setProfileModalUserOverride] = useState<PlatformUser | null>(null);
@@ -306,12 +306,6 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
   const handleMessageUser = useCallback(
     (username: string, prefill?: string) => {
       const normalized = username.replace(/^@/, '').toLowerCase();
-      const targetUser = store.platformUsers.find(
-        (u) => u.username.toLowerCase() === normalized
-      );
-      if (targetUser) {
-        void store.openOrCreateDmRoom(targetUser);
-      }
       setProfileModalUsername(null);
       setProfileModalUserOverride(null);
       setChatTarget({ type: 'dm', username: normalized });
@@ -319,7 +313,7 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
       setActiveTab('chats');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [store]
+    []
   );
 
   const handleProposeCollaboration = useCallback(
@@ -604,15 +598,25 @@ function AppContent({ store }: { store: ReturnType<typeof useVesperStore> }) {
             {activeTab === 'chats' && (
               <ChatsView
                 initialTarget={chatTarget}
+                onConsumeInitialTarget={() => setChatTarget(undefined)}
                 initialDraft={chatInitialDraft}
                 onConsumeInitialDraft={() => setChatInitialDraft('')}
                 platformUsers={store.platformUsers}
+                profilesLoaded={!store.dataLoading}
                 chatRooms={store.chatRooms}
                 roomMessages={store.roomMessages}
                 profile={store.profile}
+                isAdmin={store.isAdmin}
+                chatError={store.chatError}
+                roomChatErrors={store.roomChatErrors}
+                onRefreshChats={store.refreshChats}
+                onLoadRoomMessages={store.loadRoomMessages}
                 onOpenOrCreateDm={store.openOrCreateDmRoom}
+                onOpenOrCreateSupportRoom={store.openOrCreateSupportRoom}
                 onCreateGroupRoom={store.createGroupRoom}
                 onUpdateGroupRoom={store.updateGroupRoom}
+                onLeaveGroupRoom={store.leaveGroupRoom}
+                onDeleteGroupRoom={store.deleteGroupRoom}
                 onSendRoomMessage={store.sendRoomMessage}
                 onNotify={notify}
               />

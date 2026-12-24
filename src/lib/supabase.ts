@@ -32,25 +32,12 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   },
 });
 
-export const GENERAL_ROOM_ID = 'general';
-export const SUPPORT_ROOM_ID = 'support';
 export const ADMIN_EMAIL = 'rsekretev@gmail.com';
 
-export function buildDmRoomId(userIdA: string, userIdB: string): string {
-  const [first, second] = [userIdA, userIdB].sort();
-  return `dm_${first}_${second}`;
-}
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function extractPeerIdFromDmRoom(roomId: string, myUserId: string): string | null {
-  if (!roomId.startsWith('dm_')) return null;
-  const rest = roomId.slice(3);
-  if (rest.startsWith(`${myUserId}_`)) {
-    return rest.slice(myUserId.length + 1) || null;
-  }
-  if (rest.endsWith(`_${myUserId}`)) {
-    return rest.slice(0, rest.length - myUserId.length - 1) || null;
-  }
-  return null;
+export function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value.trim());
 }
 
 export function normalizeUsername(raw: string): string {
@@ -201,6 +188,54 @@ export async function uploadMediaOrFallback(
   }
 
   return readFileAsDataUrl(file);
+}
+
+/**
+ * Strict upload helper for chat attachments, voice messages, and group avatars.
+ * Requires a real http(s) URL from Supabase Storage and never silently falls back
+ * to inline base64 Data URLs in database columns.
+ */
+export async function uploadChatMediaStrict(
+  file: File | Blob,
+  folder: string,
+  fileName: string,
+  maxBytes = 10 * 1024 * 1024
+): Promise<string> {
+  if (file.size > maxBytes) {
+    throw new Error(`Файл слишком большой (лимит ${Math.round(maxBytes / (1024 * 1024))} МБ).`);
+  }
+
+  const cleanExt = (fileName.split('.').pop() || 'bin')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 8);
+  const objectPath = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${cleanExt || 'bin'}`;
+
+  const bucketErrors: string[] = [];
+  for (const bucket of ['vesper-media', 'avatars', 'uploads', 'public']) {
+    try {
+      const { error } = await supabase.storage.from(bucket).upload(objectPath, file, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType: file.type || undefined,
+      });
+      if (!error) {
+        const { data } = supabase.storage.from(bucket).getPublicUrl(objectPath);
+        if (data?.publicUrl && /^https?:\/\//i.test(data.publicUrl)) {
+          return data.publicUrl;
+        }
+        bucketErrors.push(`${bucket}: не удалось получить публичный URL`);
+      } else {
+        bucketErrors.push(`${bucket}: ${error.message}`);
+      }
+    } catch (err) {
+      bucketErrors.push(`${bucket}: ${err instanceof Error ? err.message : 'ошибка загрузки'}`);
+    }
+  }
+
+  throw new Error(
+    `Не удалось загрузить медиафайл в облачное хранилище (inline base64 для чатов отключён). ${bucketErrors[0] ?? ''}`.trim()
+  );
 }
 
 /**
@@ -1296,58 +1331,54 @@ export function mapMessageRow(
   row: Record<string, unknown>,
   profileMap: Map<string, PlatformUser>,
   currentUserId?: string
-): RealtimeChatMessage {
-  const senderId = String(row.sender_id ?? row.user_id ?? '');
+): RealtimeChatMessage | null {
+  const rawId = typeof row.id === 'string' ? row.id.trim() : '';
+  const rawRoomId = typeof row.room_id === 'string' ? row.room_id.trim() : '';
+  const senderId = typeof row.sender_id === 'string' ? row.sender_id.trim() : '';
+
+  if (!isUuid(rawId) || !isUuid(rawRoomId) || !isUuid(senderId)) {
+    return null;
+  }
+
   const sender = profileMap.get(senderId);
-  const rawContent = String(row.content ?? row.text ?? '');
+  const rawContent = typeof row.content === 'string' ? row.content : '';
   const decoded = decodeMessagePayload(rawContent);
 
   const attachments: SupportAttachment[] = [...(decoded.attachments ?? [])];
 
-  const colImage = safeMediaUrl(row.image_url ? String(row.image_url) : undefined);
-  const colFile = safeMediaUrl(
-    row.file_url
-      ? String(row.file_url)
-      : row.attachment_url
-        ? String(row.attachment_url)
-        : undefined
+  const colAttachment = safeMediaUrl(
+    typeof row.attachment_url === 'string' ? row.attachment_url : undefined
   );
-  const colFileName = String(row.file_name ?? row.attachment_name ?? 'Файл');
+  const colAttachmentName =
+    typeof row.attachment_name === 'string' && row.attachment_name.trim()
+      ? row.attachment_name.trim()
+      : 'Файл';
 
-  if (colImage && !attachments.some((a) => a.dataUrl === colImage)) {
-    attachments.push({
-      id: `img-${row.id}`,
-      name: colFileName || 'Изображение',
-      sizeLabel: 'Фото',
-      mimeType: 'image/*',
-      isImage: true,
-      dataUrl: colImage,
-    });
-  }
-  if (colFile && !attachments.some((a) => a.dataUrl === colFile)) {
+  if (colAttachment && !attachments.some((a) => a.dataUrl === colAttachment)) {
     const isImg =
-      colFile.startsWith('data:image/') ||
-      /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(colFile);
+      colAttachment.startsWith('data:image/') ||
+      /\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(colAttachment);
     attachments.push({
-      id: `file-${row.id}`,
-      name: colFileName,
+      id: `att-${rawId}`,
+      name: colAttachmentName,
       sizeLabel: isImg ? 'Фото' : 'Файл',
-      mimeType: String(row.attachment_type ?? (isImg ? 'image/*' : 'application/octet-stream')),
+      mimeType: isImg ? 'image/*' : 'application/octet-stream',
       isImage: isImg,
-      dataUrl: colFile,
+      dataUrl: colAttachment,
     });
   }
 
   const audioUrl =
-    safeMediaUrl(row.audio_url ? String(row.audio_url) : undefined) ?? decoded.audioUrl;
+    safeMediaUrl(typeof row.audio_url === 'string' ? row.audio_url : undefined) ??
+    decoded.audioUrl;
   const audioDuration =
     row.audio_duration !== undefined && row.audio_duration !== null
       ? Number(row.audio_duration)
       : decoded.audioDuration;
 
   return {
-    id: String(row.id ?? `msg-${Math.random().toString(36).slice(2)}`),
-    roomId: String(row.room_id ?? GENERAL_ROOM_ID),
+    id: rawId,
+    roomId: rawRoomId,
     senderId,
     senderUsername: sender?.username ?? `user_${senderId.slice(0, 6)}`,
     senderName: sender?.name ?? 'Участник',
@@ -1357,7 +1388,7 @@ export function mapMessageRow(
     senderAvatarUrl: sender?.avatarUrl,
     isCurrentUser: Boolean(currentUserId && senderId === currentUserId),
     content: decoded.text,
-    createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
+    createdAt: typeof row.created_at === 'string' && row.created_at ? row.created_at : new Date().toISOString(),
     attachments: attachments.length > 0 ? attachments : undefined,
     companyCard: decoded.companyCard,
     audioUrl,
@@ -1487,26 +1518,20 @@ export function mapSupportTicketRow(
         : 'bug';
   const rawStatus = String(row.status ?? 'new').toLowerCase();
   const status: SupportTicketStatus =
-    rawStatus === 'resolved' || rawStatus === 'closed' || rawStatus === 'done'
+    rawStatus === 'resolved'
       ? 'resolved'
-      : rawStatus === 'in_progress' || rawStatus === 'working'
+      : rawStatus === 'in_progress'
         ? 'in_progress'
         : 'new';
 
   return {
     id: String(row.id ?? `tkt-${Math.random().toString(36).slice(2)}`),
     userId,
-    userName:
-      author?.name ||
-      String(row.user_name ?? row.author_name ?? 'Участник').trim(),
-    userUsername:
-      author?.username ||
-      normalizeUsername(String(row.user_username ?? row.username ?? '')) ||
-      'member',
-    userEmail: row.user_email ? String(row.user_email) : undefined,
+    userName: author?.name || 'Участник',
+    userUsername: author?.username || 'member',
     category,
-    subject: String(row.subject ?? row.title ?? 'Обращение в поддержку').trim(),
-    message: String(row.message ?? row.description ?? row.body ?? '').trim(),
+    subject: String(row.subject ?? 'Обращение в поддержку').trim(),
+    message: String(row.message ?? '').trim(),
     status,
     createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
   };

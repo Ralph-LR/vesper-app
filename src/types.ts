@@ -217,18 +217,7 @@ export interface CommunityScript {
   createdAt: string;
 }
 
-export interface GroupChat {
-  id: string;
-  roomId: string;
-  name: string;
-  description?: string;
-  avatarUrl?: string;
-  memberIds: string[];
-  creatorId: string;
-  createdAt: string;
-}
-
-export type ChatRoomType = 'general' | 'dm' | 'group' | 'support';
+export type ChatRoomType = 'dm' | 'group' | 'support';
 
 export interface ChatRoom {
   id: string;
@@ -236,8 +225,8 @@ export interface ChatRoom {
   name: string;
   description?: string;
   dmKey?: string;
+  supportUserId?: string;
   avatarUrl?: string;
-  creatorId?: string;
   createdBy?: string;
   peerUser?: PlatformUser;
   lastMessageText?: string;

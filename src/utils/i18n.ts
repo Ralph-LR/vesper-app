@@ -184,8 +184,6 @@ export interface UiCopy {
     createGroupBtn: string;
     searchPlaceholder: string;
     searchUsersHeading: string;
-    generalChatTitle: string;
-    generalChatSubtitle: string;
     dmSectionTitle: string;
     groupsSectionTitle: string;
     liveBadge: string;
@@ -205,7 +203,6 @@ export interface UiCopy {
     projectUrlPlaceholder: string;
     projectTitlePlaceholder: string;
     projectAddBtn: string;
-    composerPlaceholderGeneral: string;
     composerPlaceholderDm: string;
     composerPlaceholderGroup: string;
     sendBtn: string;
@@ -566,8 +563,6 @@ const RU_COPY: UiCopy = {
     createGroupBtn: '+ Создать группу',
     searchPlaceholder: 'Поиск по @username или имени...',
     searchUsersHeading: 'Найти участника для личного чата',
-    generalChatTitle: 'Общий чат комьюнити',
-    generalChatSubtitle: 'Делитесь скриншотами, ссылками на проекты и опытом · клик по участнику открывает профиль',
     dmSectionTitle: 'Личные сообщения',
     groupsSectionTitle: 'Групповые чаты',
     liveBadge: 'Live',
@@ -587,7 +582,6 @@ const RU_COPY: UiCopy = {
     projectUrlPlaceholder: 'https://my-project.ru',
     projectTitlePlaceholder: 'Название (необязательно)',
     projectAddBtn: 'Добавить',
-    composerPlaceholderGeneral: 'Написать в общий чат...',
     composerPlaceholderDm: 'Написать личное сообщение...',
     composerPlaceholderGroup: 'Написать в группу...',
     sendBtn: 'Отправить',
@@ -738,7 +732,7 @@ const RU_COPY: UiCopy = {
     featDirectTitle: 'Прямой контакт с ЛПР',
     featDirectDesc: 'Переход в мессенджеры и чаты в один клик прямо из карточки компании',
     featCommunityTitle: 'Realtime-комьюнити',
-    featCommunityDesc: 'Общий чат комьюнити, личные сообщения, документы с шаблонами и реальные кейсы участников',
+    featCommunityDesc: 'Личные сообщения, приватные группы, документы с шаблонами и реальные кейсы участников',
     tabRegister: 'Регистрация',
     tabLogin: 'Вход',
     continueGoogle: 'Продолжить через Google',
@@ -952,8 +946,6 @@ const EN_COPY: UiCopy = {
     createGroupBtn: '+ Create group',
     searchPlaceholder: 'Search @username or name...',
     searchUsersHeading: 'Start a direct message',
-    generalChatTitle: 'Community General Chat',
-    generalChatSubtitle: 'Share screenshots, live project links, and feedback · click any member to view their profile',
     dmSectionTitle: 'Direct Messages',
     groupsSectionTitle: 'Group Chats',
     liveBadge: 'Live',
@@ -973,7 +965,6 @@ const EN_COPY: UiCopy = {
     projectUrlPlaceholder: 'https://my-project.com',
     projectTitlePlaceholder: 'Title (optional)',
     projectAddBtn: 'Attach',
-    composerPlaceholderGeneral: 'Message community chat...',
     composerPlaceholderDm: 'Write a direct message...',
     composerPlaceholderGroup: 'Message group...',
     sendBtn: 'Send',
@@ -1124,7 +1115,7 @@ const EN_COPY: UiCopy = {
     featDirectTitle: 'Direct owner contact',
     featDirectDesc: 'Open messengers and direct chats in one click straight from each company card',
     featCommunityTitle: 'Realtime community',
-    featCommunityDesc: 'General & direct chats, deal document templates, and verified member showcases',
+    featCommunityDesc: 'Direct messages, private groups, deal document templates, and verified member showcases',
     tabRegister: 'Sign up',
     tabLogin: 'Sign in',
     continueGoogle: 'Continue with Google',

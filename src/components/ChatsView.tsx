@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowUpRight,
   BadgeCheck,
@@ -16,14 +17,17 @@ import {
   Headphones,
   Link2,
   Loader2,
+  LogOut,
   MapPin,
   MessageSquare,
   Paperclip,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Settings,
   Sparkles,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -37,15 +41,13 @@ import {
   UserProfile,
 } from '../types';
 import {
-  buildDmRoomId,
   compressImageToDataUrl,
-  GENERAL_ROOM_ID,
+  isUuid,
   normalizeTelegramUrl,
-  readFileAsDataUrl,
   safeHref,
   safeMediaUrl,
-  SUPPORT_ROOM_ID,
-  uploadMediaOrFallback,
+  searchProfilesInSupabase,
+  uploadChatMediaStrict,
 } from '../lib/supabase';
 import { useLanguage } from '../contexts/LanguageContext';
 import { getCityLabel } from '../utils/i18n';
@@ -54,18 +56,25 @@ import { VesperProBadge } from './VesperProBadge';
 
 export type ChatTarget =
   | { type: 'support' }
-  | { type: 'general' }
   | { type: 'dm'; username: string };
 
 interface ChatsViewProps {
   initialTarget?: ChatTarget;
+  onConsumeInitialTarget?: () => void;
   initialDraft?: string;
   onConsumeInitialDraft?: () => void;
   platformUsers: PlatformUser[];
+  profilesLoaded?: boolean;
   chatRooms?: ChatRoom[];
   roomMessages: Record<string, RealtimeChatMessage[]>;
   profile: UserProfile;
-  onOpenOrCreateDm?: (targetUser: PlatformUser) => Promise<{ roomId: string; error?: string }>;
+  isAdmin?: boolean;
+  chatError?: string | null;
+  roomChatErrors?: Record<string, string>;
+  onRefreshChats?: () => Promise<{ error?: string } | void>;
+  onLoadRoomMessages?: (roomId: string) => Promise<{ error?: string } | void>;
+  onOpenOrCreateDm?: (targetUser: PlatformUser) => Promise<{ roomId?: string; error?: string }>;
+  onOpenOrCreateSupportRoom?: () => Promise<{ roomId?: string; error?: string }>;
   onCreateGroupRoom?: (params: {
     name: string;
     memberIds: string[];
@@ -77,8 +86,11 @@ interface ChatsViewProps {
     name?: string;
     description?: string;
     avatarUrl?: string;
+    avatarFile?: File | null;
     addMemberId?: string;
   }) => Promise<{ error?: string }>;
+  onLeaveGroupRoom?: (roomId: string) => Promise<{ error?: string }>;
+  onDeleteGroupRoom?: (roomId: string) => Promise<{ error?: string }>;
   onSendRoomMessage: (params: {
     roomId: string;
     content: string;
@@ -89,7 +101,6 @@ interface ChatsViewProps {
 }
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_INLINE_FILE_BYTES = 3 * 1024 * 1024;
 const URL_SPLIT_RE = /(https?:\/\/[^\s<>"']+)/gi;
 
 function formatFileSize(bytes: number): string {
@@ -182,15 +193,25 @@ function renderMessageText(text: string): React.ReactNode {
 
 export const ChatsView: React.FC<ChatsViewProps> = ({
   initialTarget,
+  onConsumeInitialTarget,
   initialDraft,
   onConsumeInitialDraft,
   platformUsers,
+  profilesLoaded = true,
   chatRooms = [],
   roomMessages,
   profile,
+  isAdmin = false,
+  chatError = null,
+  roomChatErrors = {},
+  onRefreshChats,
+  onLoadRoomMessages,
   onOpenOrCreateDm,
+  onOpenOrCreateSupportRoom,
   onCreateGroupRoom,
   onUpdateGroupRoom,
+  onLeaveGroupRoom,
+  onDeleteGroupRoom,
   onSendRoomMessage,
   onNotify,
 }) => {
@@ -202,6 +223,9 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [openingSupport, setOpeningSupport] = useState(false);
+  const [refreshingChats, setRefreshingChats] = useState(false);
+  const [retryingRoom, setRetryingRoom] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<SupportAttachment[]>([]);
   const [linkComposerOpen, setLinkComposerOpen] = useState(false);
   const [projectUrlInput, setProjectUrlInput] = useState('');
@@ -224,8 +248,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const [editGroupName, setEditGroupName] = useState('');
   const [editGroupDesc, setEditGroupDesc] = useState('');
   const [editGroupAvatar, setEditGroupAvatar] = useState('');
+  const [editGroupAvatarFile, setEditGroupAvatarFile] = useState<File | null>(null);
   const [addMemberQuery, setAddMemberQuery] = useState('');
   const [savingGroupSettings, setSavingGroupSettings] = useState(false);
+  const [leavingGroup, setLeavingGroup] = useState(false);
+  const [deletingGroup, setDeletingGroup] = useState(false);
+  const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const createGroupAvatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -233,6 +261,22 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastHandledTargetKeyRef = useRef<string | null>(null);
+  const seenRoomIdsRef = useRef<Set<string>>(new Set());
+  const [initialTargetError, setInitialTargetError] = useState<string | null>(null);
+  const [initialTargetRetryTick, setInitialTargetRetryTick] = useState(0);
+
+  // Debounced server-side username search state (supplements local platformUsers list)
+  const [remoteUsersById, setRemoteUsersById] = useState<Map<string, PlatformUser>>(() => new Map());
+  const [sidebarSearchResults, setSidebarSearchResults] = useState<PlatformUser[]>([]);
+  const [sidebarSearching, setSidebarSearching] = useState(false);
+  const [groupSearchResults, setGroupSearchResults] = useState<PlatformUser[]>([]);
+  const [groupSearching, setGroupSearching] = useState(false);
+  const [addMemberSearchResults, setAddMemberSearchResults] = useState<PlatformUser[]>([]);
+  const [addMemberSearching, setAddMemberSearching] = useState(false);
+  const sidebarSearchSeqRef = useRef(0);
+  const groupSearchSeqRef = useRef(0);
+  const addMemberSearchSeqRef = useRef(0);
 
   // Merge current profile into known users map
   const usersMap = useMemo(() => {
@@ -242,6 +286,15 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     platformUsers.forEach((u) => {
       byId.set(u.id, u);
       if (u.username) {
+        byUsername.set(u.username.toLowerCase(), u);
+      }
+    });
+
+    remoteUsersById.forEach((u) => {
+      if (!byId.has(u.id)) {
+        byId.set(u.id, u);
+      }
+      if (u.username && !byUsername.has(u.username.toLowerCase())) {
         byUsername.set(u.username.toLowerCase(), u);
       }
     });
@@ -275,36 +328,10 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     }
 
     return { byId, byUsername, list: Array.from(byId.values()) };
-  }, [platformUsers, profile, language]);
+  }, [platformUsers, remoteUsersById, profile, language]);
 
-  // Normalized rooms list with fallback General + Support rooms
-  const rooms = useMemo<ChatRoom[]>(() => {
-    const base = [...chatRooms];
-    if (!base.some((r) => r.id === GENERAL_ROOM_ID)) {
-      base.unshift({
-        id: GENERAL_ROOM_ID,
-        type: 'general',
-        name: copy.chats.generalChatTitle,
-        memberIds: usersMap.list.map((u) => u.id),
-        createdAt: new Date(0).toISOString(),
-      });
-    }
-    if (!base.some((r) => r.id === SUPPORT_ROOM_ID)) {
-      const idx = base.findIndex((r) => r.id === GENERAL_ROOM_ID);
-      base.splice(idx + 1, 0, {
-        id: SUPPORT_ROOM_ID,
-        type: 'support',
-        name: language === 'en' ? 'Support' : 'Поддержка',
-        description:
-          language === 'en'
-            ? 'Direct line to VesperX team'
-            : 'Прямой канал связи с командой VesperX',
-        memberIds: [profile.id],
-        createdAt: new Date(1).toISOString(),
-      });
-    }
-    return base;
-  }, [chatRooms, usersMap.list, copy.chats.generalChatTitle, language, profile.id]);
+  // Real rooms loaded from Supabase (no virtual string IDs)
+  const rooms = chatRooms;
 
   const activeRoom = useMemo<ChatRoom | null>(
     () => (activeRoomId ? rooms.find((r) => r.id === activeRoomId) ?? null : null),
@@ -316,8 +343,21 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     [roomMessages, activeRoom]
   );
 
+  // UI-only hint matching agreed group rules (creator only); real authorization is enforced by PostgreSQL RPC/RLS.
+  const canManageActiveGroup = Boolean(
+    activeRoom && activeRoom.type === 'group' && activeRoom.createdBy === profile.id
+  );
+
+  const isForeignSupportRoom = Boolean(
+    activeRoom && activeRoom.type === 'support' && activeRoom.supportUserId !== profile.id
+  );
+
+  const activeRoomError = activeRoom ? roomChatErrors[activeRoom.id] ?? null : null;
+
   // Sync group settings fields when opening a group room
   useEffect(() => {
+    setConfirmDeleteGroup(false);
+    setEditGroupAvatarFile(null);
     if (activeRoom && activeRoom.type === 'group') {
       setEditGroupName(activeRoom.name);
       setEditGroupDesc(activeRoom.description ?? '');
@@ -326,32 +366,154 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     }
   }, [activeRoom?.id, activeRoom?.name, activeRoom?.description, activeRoom?.avatarUrl, activeRoom?.type]);
 
-  // Filter users for sidebar @username search
+  // Clear activeRoomId if a previously loaded room disappears (deleted or left)
+  useEffect(() => {
+    rooms.forEach((r) => seenRoomIdsRef.current.add(r.id));
+    if (
+      activeRoomId &&
+      seenRoomIdsRef.current.has(activeRoomId) &&
+      !rooms.some((r) => r.id === activeRoomId)
+    ) {
+      seenRoomIdsRef.current.delete(activeRoomId);
+      setActiveRoomId(null);
+      setMembersOpen(false);
+      setMobileShowFeed(false);
+      setConfirmDeleteGroup(false);
+    }
+  }, [rooms, activeRoomId]);
+
+  // Load messages when selecting a valid UUID room
+  useEffect(() => {
+    if (!activeRoomId || !isUuid(activeRoomId) || !onLoadRoomMessages) return;
+    void onLoadRoomMessages(activeRoomId);
+  }, [activeRoomId, onLoadRoomMessages]);
+
+  // Debounced server-side search for starting a DM by @username
+  useEffect(() => {
+    const clean = sidebarSearch.trim().replace(/^@+/, '');
+    if (!clean) {
+      sidebarSearchSeqRef.current += 1;
+      setSidebarSearchResults([]);
+      setSidebarSearching(false);
+      return;
+    }
+    const seq = ++sidebarSearchSeqRef.current;
+    setSidebarSearching(true);
+    const timer = window.setTimeout(() => {
+      void searchProfilesInSupabase(clean, profile.id, 12)
+        .then((rows) => {
+          if (seq !== sidebarSearchSeqRef.current) return;
+          setSidebarSearchResults(rows);
+          if (rows.length > 0) {
+            setRemoteUsersById((prev) => {
+              const next = new Map(prev);
+              rows.forEach((u) => next.set(u.id, u));
+              return next;
+            });
+          }
+        })
+        .finally(() => {
+          if (seq === sidebarSearchSeqRef.current) setSidebarSearching(false);
+        });
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [sidebarSearch, profile.id]);
+
+  // Debounced server-side search for picking members while creating a group
+  useEffect(() => {
+    const clean = groupMemberSearch.trim().replace(/^@+/, '');
+    if (!groupModalOpen || !clean) {
+      groupSearchSeqRef.current += 1;
+      setGroupSearchResults([]);
+      setGroupSearching(false);
+      return;
+    }
+    const seq = ++groupSearchSeqRef.current;
+    setGroupSearching(true);
+    const timer = window.setTimeout(() => {
+      void searchProfilesInSupabase(clean, profile.id, 20)
+        .then((rows) => {
+          if (seq !== groupSearchSeqRef.current) return;
+          setGroupSearchResults(rows);
+          if (rows.length > 0) {
+            setRemoteUsersById((prev) => {
+              const next = new Map(prev);
+              rows.forEach((u) => next.set(u.id, u));
+              return next;
+            });
+          }
+        })
+        .finally(() => {
+          if (seq === groupSearchSeqRef.current) setGroupSearching(false);
+        });
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [groupModalOpen, groupMemberSearch, profile.id]);
+
+  // Debounced server-side search for adding a member to an existing group
+  useEffect(() => {
+    const clean = addMemberQuery.trim().replace(/^@+/, '');
+    if (!membersOpen || !activeRoom || activeRoom.type !== 'group' || !canManageActiveGroup || !clean) {
+      addMemberSearchSeqRef.current += 1;
+      setAddMemberSearchResults([]);
+      setAddMemberSearching(false);
+      return;
+    }
+    const seq = ++addMemberSearchSeqRef.current;
+    setAddMemberSearching(true);
+    const timer = window.setTimeout(() => {
+      void searchProfilesInSupabase(clean, profile.id, 10)
+        .then((rows) => {
+          if (seq !== addMemberSearchSeqRef.current) return;
+          setAddMemberSearchResults(rows);
+          if (rows.length > 0) {
+            setRemoteUsersById((prev) => {
+              const next = new Map(prev);
+              rows.forEach((u) => next.set(u.id, u));
+              return next;
+            });
+          }
+        })
+        .finally(() => {
+          if (seq === addMemberSearchSeqRef.current) setAddMemberSearching(false);
+        });
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [membersOpen, activeRoom?.id, activeRoom?.type, canManageActiveGroup, addMemberQuery, profile.id]);
+
+  // Filter users for sidebar @username search (merge local list + server search results)
   const matchedSearchUsers = useMemo(() => {
     const clean = sidebarSearch.trim().replace(/^@+/, '').toLowerCase();
     if (!clean) return [];
-    return usersMap.list
-      .filter((u) => u.id !== profile.id)
-      .filter(
-        (u) =>
-          u.username.toLowerCase().includes(clean) ||
-          u.name.toLowerCase().includes(clean) ||
-          u.city.toLowerCase().includes(clean)
-      )
-      .slice(0, 12);
-  }, [sidebarSearch, usersMap.list, profile.id]);
+    const byId = new Map<string, PlatformUser>();
+    usersMap.list.forEach((u) => {
+      if (u.id === profile.id) return;
+      if (
+        u.username.toLowerCase().includes(clean) ||
+        u.name.toLowerCase().includes(clean) ||
+        u.city.toLowerCase().includes(clean)
+      ) {
+        byId.set(u.id, u);
+      }
+    });
+    sidebarSearchResults.forEach((u) => {
+      if (u.id !== profile.id) byId.set(u.id, u);
+    });
+    return Array.from(byId.values()).slice(0, 12);
+  }, [sidebarSearch, usersMap.list, sidebarSearchResults, profile.id]);
 
   // Filter existing rooms when searching
   const filteredRooms = useMemo(() => {
     const clean = sidebarSearch.trim().replace(/^@+/, '').toLowerCase();
     if (!clean) return rooms;
     return rooms.filter((r) => {
-      if (r.type === 'general' || r.type === 'support') return true;
+      if (r.type === 'support' && !isAdmin) return true;
       const roomName = r.name.toLowerCase();
+      const roomDesc = r.description?.toLowerCase() ?? '';
       const peerUsername = r.peerUser?.username.toLowerCase() ?? '';
-      return roomName.includes(clean) || peerUsername.includes(clean);
+      return roomName.includes(clean) || roomDesc.includes(clean) || peerUsername.includes(clean);
     });
-  }, [rooms, sidebarSearch]);
+  }, [rooms, sidebarSearch, isAdmin]);
 
   const dmRooms = useMemo(
     () => filteredRooms.filter((r) => r.type === 'dm'),
@@ -361,13 +523,13 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     () => filteredRooms.filter((r) => r.type === 'group'),
     [filteredRooms]
   );
-  const generalRoom = useMemo(
-    () => filteredRooms.find((r) => r.type === 'general') ?? null,
+  const supportRooms = useMemo(
+    () => filteredRooms.filter((r) => r.type === 'support'),
     [filteredRooms]
   );
-  const supportRoom = useMemo(
-    () => filteredRooms.find((r) => r.type === 'support') ?? null,
-    [filteredRooms]
+  const ownSupportRoom = useMemo(
+    () => rooms.find((r) => r.type === 'support' && r.supportUserId === profile.id) ?? null,
+    [rooms, profile.id]
   );
 
   // Consume optional initial draft / DM focus when navigated from another screen
@@ -380,25 +542,177 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
   }, [initialDraft, onConsumeInitialDraft]);
 
   useEffect(() => {
-    if (initialTarget?.type === 'dm' && initialTarget.username) {
-      const targetUsername = initialTarget.username.replace(/^@/, '').toLowerCase();
-      const found = usersMap.byUsername.get(targetUsername);
-      if (found && found.id !== profile.id) {
-        if (onOpenOrCreateDm) {
-          void onOpenOrCreateDm(found).then(({ roomId }) => {
-            setActiveRoomId(roomId);
-            setMobileShowFeed(true);
-          });
-        } else {
-          setActiveRoomId(buildDmRoomId(profile.id, found.id));
-          setMobileShowFeed(true);
-        }
-      }
-    } else if (initialTarget?.type === 'support') {
-      setActiveRoomId(SUPPORT_ROOM_ID);
-      setMobileShowFeed(true);
+    if (!initialTarget) {
+      lastHandledTargetKeyRef.current = null;
+      setInitialTargetError(null);
+      return;
     }
-  }, [initialTarget, usersMap.byUsername, profile.id, onOpenOrCreateDm]);
+
+    if (initialTarget.type === 'dm' && initialTarget.username) {
+      const targetUsername = initialTarget.username.replace(/^@/, '').toLowerCase();
+      const targetKey = `dm:${targetUsername}`;
+      if (lastHandledTargetKeyRef.current === targetKey) return;
+
+      const openResolvedDm = (found: PlatformUser) => {
+        if (found.id === profile.id) {
+          setInitialTargetError(null);
+          onNotify(
+            language === 'en'
+              ? 'Cannot open a direct chat with yourself.'
+              : 'Нельзя открыть личный чат с самим собой.'
+          );
+          onConsumeInitialTarget?.();
+          return;
+        }
+        if (!onOpenOrCreateDm) {
+          setInitialTargetError(null);
+          onNotify(
+            language === 'en'
+              ? 'Direct messaging is unavailable.'
+              : 'Личные сообщения недоступны.'
+          );
+          onConsumeInitialTarget?.();
+          return;
+        }
+        void onOpenOrCreateDm(found)
+          .then((res) => {
+            if (res.error) {
+              onNotify(res.error);
+            }
+            if (!isUuid(res.roomId)) {
+              const msg =
+                res.error ||
+                (language === 'en'
+                  ? 'Failed to open direct chat: invalid room ID.'
+                  : 'Не удалось открыть личный чат: некорректный ID комнаты.');
+              if (!res.error) onNotify(msg);
+              setInitialTargetError(msg);
+              return;
+            }
+            setInitialTargetError(null);
+            setActiveRoomId(res.roomId);
+            setMobileShowFeed(true);
+            onConsumeInitialTarget?.();
+          })
+          .catch((err) => {
+            const msg =
+              err instanceof Error
+                ? err.message
+                : language === 'en'
+                  ? 'Failed to open direct chat.'
+                  : 'Не удалось открыть личный чат.';
+            onNotify(msg);
+            setInitialTargetError(msg);
+          });
+      };
+
+      const localFound = usersMap.byUsername.get(targetUsername);
+      if (localFound) {
+        lastHandledTargetKeyRef.current = targetKey;
+        setInitialTargetError(null);
+        openResolvedDm(localFound);
+        return;
+      }
+
+      if (!profilesLoaded) return;
+
+      lastHandledTargetKeyRef.current = targetKey;
+      setInitialTargetError(null);
+      void searchProfilesInSupabase(targetUsername, undefined, 10)
+        .then((rows) => {
+          const exactMatch = rows.find(
+            (u) => u.username.trim().toLowerCase() === targetUsername
+          );
+          if (!exactMatch) {
+            onNotify(
+              language === 'en'
+                ? `User @${targetUsername} not found.`
+                : `Пользователь @${targetUsername} не найден.`
+            );
+            onConsumeInitialTarget?.();
+            return;
+          }
+          setRemoteUsersById((prev) => {
+            const next = new Map(prev);
+            next.set(exactMatch.id, exactMatch);
+            return next;
+          });
+          openResolvedDm(exactMatch);
+        })
+        .catch((err) => {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : language === 'en'
+                ? `Failed to look up @${targetUsername}.`
+                : `Не удалось найти пользователя @${targetUsername}.`;
+          onNotify(msg);
+          setInitialTargetError(msg);
+        });
+      return;
+    }
+
+    if (initialTarget.type === 'support') {
+      if (lastHandledTargetKeyRef.current === 'support') return;
+      if (ownSupportRoom) {
+        lastHandledTargetKeyRef.current = 'support';
+        setInitialTargetError(null);
+        setActiveRoomId(ownSupportRoom.id);
+        setMobileShowFeed(true);
+        onConsumeInitialTarget?.();
+        return;
+      }
+      if (!onOpenOrCreateSupportRoom) return;
+      lastHandledTargetKeyRef.current = 'support';
+      setInitialTargetError(null);
+      setOpeningSupport(true);
+      void onOpenOrCreateSupportRoom()
+        .then((res) => {
+          if (res.error) {
+            onNotify(res.error);
+          }
+          if (!isUuid(res.roomId)) {
+            const msg =
+              res.error ||
+              (language === 'en'
+                ? 'Failed to open support chat: invalid room ID.'
+                : 'Не удалось открыть чат поддержки: некорректный ID комнаты.');
+            if (!res.error) onNotify(msg);
+            setInitialTargetError(msg);
+            return;
+          }
+          setInitialTargetError(null);
+          setActiveRoomId(res.roomId);
+          setMobileShowFeed(true);
+          onConsumeInitialTarget?.();
+        })
+        .catch((err) => {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : language === 'en'
+                ? 'Failed to open support chat.'
+                : 'Не удалось открыть чат поддержки.';
+          onNotify(msg);
+          setInitialTargetError(msg);
+        })
+        .finally(() => {
+          setOpeningSupport(false);
+        });
+    }
+  }, [
+    initialTarget,
+    initialTargetRetryTick,
+    ownSupportRoom,
+    usersMap.byUsername,
+    profilesLoaded,
+    profile.id,
+    onOpenOrCreateDm,
+    onOpenOrCreateSupportRoom,
+    onConsumeInitialTarget,
+    onNotify,
+    language,
+  ]);
 
   // Scroll only the internal message feed container (never the outer window/header)
   useEffect(() => {
@@ -429,25 +743,113 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     setActiveRoomId(roomId);
     setMobileShowFeed(true);
     setMembersOpen(false);
+    setConfirmDeleteGroup(false);
     window.requestAnimationFrame(() => composerInputRef.current?.focus());
+  };
+
+  const handleRefreshChats = async () => {
+    if (!onRefreshChats || refreshingChats) return;
+    setRefreshingChats(true);
+    try {
+      await onRefreshChats();
+    } finally {
+      setRefreshingChats(false);
+    }
+  };
+
+  const handleOpenSupportRoom = async () => {
+    if (ownSupportRoom) {
+      handleSelectRoom(ownSupportRoom.id);
+      return;
+    }
+    if (!onOpenOrCreateSupportRoom) {
+      onNotify(
+        language === 'en'
+          ? 'Support chat is unavailable.'
+          : 'Чат поддержки недоступен.'
+      );
+      return;
+    }
+    if (openingSupport) return;
+    setOpeningSupport(true);
+    try {
+      const res = await onOpenOrCreateSupportRoom();
+      if (res.error) {
+        onNotify(res.error);
+      }
+      if (!isUuid(res.roomId)) {
+        if (!res.error) {
+          onNotify(
+            language === 'en'
+              ? 'Failed to open support chat: invalid room ID.'
+              : 'Не удалось открыть чат поддержки: некорректный ID комнаты.'
+          );
+        }
+        return;
+      }
+      handleSelectRoom(res.roomId);
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : language === 'en'
+            ? 'Failed to open support chat.'
+            : 'Не удалось открыть чат поддержки.'
+      );
+    } finally {
+      setOpeningSupport(false);
+    }
+  };
+
+  const handleRetryActiveRoom = async () => {
+    if (!activeRoom || !onLoadRoomMessages || retryingRoom) return;
+    setRetryingRoom(true);
+    try {
+      await onLoadRoomMessages(activeRoom.id);
+    } finally {
+      setRetryingRoom(false);
+    }
   };
 
   const handleStartDmWithUser = async (targetUser: PlatformUser) => {
     if (!targetUser || targetUser.id === profile.id) return;
-    if (onOpenOrCreateDm) {
+    if (!onOpenOrCreateDm) {
+      onNotify(
+        language === 'en'
+          ? 'Direct messaging is unavailable.'
+          : 'Личные сообщения недоступны.'
+      );
+      return;
+    }
+    try {
       const res = await onOpenOrCreateDm(targetUser);
       if (res.error) {
         onNotify(res.error);
+      }
+      if (!isUuid(res.roomId)) {
+        if (!res.error) {
+          onNotify(
+            language === 'en'
+              ? 'Failed to open direct chat: invalid room ID.'
+              : 'Не удалось открыть личный чат: некорректный ID комнаты.'
+          );
+        }
         return;
       }
       setActiveRoomId(res.roomId);
-    } else {
-      setActiveRoomId(buildDmRoomId(profile.id, targetUser.id));
+      setSidebarSearch('');
+      setSelectedUser(null);
+      setMobileShowFeed(true);
+      window.requestAnimationFrame(() => composerInputRef.current?.focus());
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : language === 'en'
+            ? 'Failed to open direct chat.'
+            : 'Не удалось открыть личный чат.'
+      );
     }
-    setSidebarSearch('');
-    setSelectedUser(null);
-    setMobileShowFeed(true);
-    window.requestAnimationFrame(() => composerInputRef.current?.focus());
   };
 
   const handleResolveMessageUser = (msg: RealtimeChatMessage): PlatformUser => {
@@ -497,50 +899,29 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
         let mediaUrl = '';
         try {
-          mediaUrl = await uploadMediaOrFallback(
+          mediaUrl = await uploadChatMediaStrict(
             file,
             `chat/${profile.id}`,
             file.name,
             MAX_FILE_BYTES
           );
-          if (isSafeImage && mediaUrl.startsWith('data:image/')) {
-            const compressed = await compressImageToDataUrl(file, 1080, 0.78);
-            if (compressed) mediaUrl = compressed;
-          }
         } catch (err) {
-          if (isSafeImage) {
-            mediaUrl =
-              (await compressImageToDataUrl(file, 1080, 0.78)) ||
-              (await readFileAsDataUrl(file));
-          } else if (file.size <= MAX_INLINE_FILE_BYTES) {
-            mediaUrl = await readFileAsDataUrl(file);
-          } else {
-            onNotify(
-              err instanceof Error
-                ? err.message
-                : language === 'en'
-                  ? `Could not upload "${file.name}"`
-                  : `Не удалось загрузить файл «${file.name}»`
-            );
-            continue;
-          }
-        }
-
-        if (!isSafeImage && mediaUrl.startsWith('data:') && file.size > MAX_INLINE_FILE_BYTES) {
           onNotify(
-            language === 'en'
-              ? `"${file.name}" is too large for inline attachment (max 3 MB)`
-              : `Файл «${file.name}» слишком большой для отправки (лимит 3 МБ)`
+            err instanceof Error
+              ? err.message
+              : language === 'en'
+                ? `Could not upload "${file.name}"`
+                : `Не удалось загрузить файл «${file.name}»`
           );
           continue;
         }
 
-        const validated = safeMediaUrl(mediaUrl);
+        const validated = safeHref(mediaUrl);
         if (!validated) {
           onNotify(
             language === 'en'
-              ? `File type "${file.name}" is not permitted for safety reasons`
-              : `Тип файла «${file.name}» заблокирован из соображений безопасности`
+              ? `Uploaded URL for "${file.name}" is invalid`
+              : `Получена некорректная ссылка для файла «${file.name}»`
           );
           continue;
         }
@@ -672,12 +1053,15 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     const res = await onCreateGroupRoom({
       name: cleanName,
       memberIds: selectedGroupMemberIds,
-      avatarUrl: groupAvatarPreview || undefined,
+      avatarUrl:
+        !groupAvatarFile && groupAvatarPreview && /^https?:\/\//i.test(groupAvatarPreview)
+          ? groupAvatarPreview
+          : undefined,
       avatarFile: groupAvatarFile,
     });
     setCreatingGroup(false);
 
-    if (res.error) {
+    if (res.error && !isUuid(res.roomId)) {
       setGroupError(res.error);
       onNotify(res.error);
       return;
@@ -693,7 +1077,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     setSelectedGroupMemberIds([]);
     setGroupMemberSearch('');
     setGroupModalOpen(false);
-    onNotify(language === 'en' ? 'Group chat created' : 'Групповой чат создан');
+    if (res.error) {
+      onNotify(res.error);
+    } else {
+      onNotify(language === 'en' ? 'Group chat created' : 'Групповой чат создан');
+    }
   };
 
   const toggleGroupMember = (userId: string) => {
@@ -704,36 +1092,75 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
   const groupCandidateUsers = useMemo(() => {
     const clean = groupMemberSearch.trim().replace(/^@+/, '').toLowerCase();
-    return usersMap.list
-      .filter((u) => u.id !== profile.id)
-      .filter(
-        (u) =>
-          !clean ||
-          u.username.toLowerCase().includes(clean) ||
-          u.name.toLowerCase().includes(clean)
-      );
-  }, [usersMap.list, profile.id, groupMemberSearch]);
+    const byId = new Map<string, PlatformUser>();
+    usersMap.list.forEach((u) => {
+      if (u.id === profile.id) return;
+      if (
+        !clean ||
+        u.username.toLowerCase().includes(clean) ||
+        u.name.toLowerCase().includes(clean)
+      ) {
+        byId.set(u.id, u);
+      }
+    });
+    if (clean) {
+      groupSearchResults.forEach((u) => {
+        if (u.id !== profile.id) byId.set(u.id, u);
+      });
+    }
+    return Array.from(byId.values());
+  }, [usersMap.list, groupSearchResults, profile.id, groupMemberSearch]);
 
   const handleSaveGroupSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeRoom || activeRoom.type !== 'group' || !onUpdateGroupRoom) return;
+
+    const nextName = editGroupName.trim();
+    const nextDesc = editGroupDesc.trim();
+    const nextAvatar = editGroupAvatar.trim();
+    const prevDesc = (activeRoom.description ?? '').trim();
+    const prevAvatar = (activeRoom.avatarUrl ?? '').trim();
+
+    const patch: {
+      roomId: string;
+      name?: string;
+      description?: string;
+      avatarUrl?: string;
+      avatarFile?: File | null;
+    } = { roomId: activeRoom.id };
+
+    if (nextName !== activeRoom.name) patch.name = nextName;
+    if (nextDesc !== prevDesc) patch.description = nextDesc;
+    if (editGroupAvatarFile) {
+      patch.avatarFile = editGroupAvatarFile;
+    } else if (nextAvatar !== prevAvatar) {
+      patch.avatarUrl = nextAvatar;
+    }
+
+    if (
+      patch.name === undefined &&
+      patch.description === undefined &&
+      patch.avatarUrl === undefined &&
+      !patch.avatarFile
+    ) {
+      onNotify(language === 'en' ? 'No changes to save' : 'Нет изменений для сохранения');
+      return;
+    }
+
     setSavingGroupSettings(true);
-    const res = await onUpdateGroupRoom({
-      roomId: activeRoom.id,
-      name: editGroupName.trim(),
-      description: editGroupDesc.trim(),
-      avatarUrl: editGroupAvatar.trim(),
-    });
+    const res = await onUpdateGroupRoom(patch);
     setSavingGroupSettings(false);
     if (res.error) {
       onNotify(res.error);
       return;
     }
+    setEditGroupAvatarFile(null);
     onNotify(language === 'en' ? 'Group settings saved' : 'Настройки группы сохранены');
   };
 
   const handleGroupAvatarFile = async (file: File | undefined) => {
     if (!file || !file.type.startsWith('image/')) return;
+    setEditGroupAvatarFile(file);
     const dataUrl = await compressImageToDataUrl(file, 360, 0.8);
     if (dataUrl) {
       setEditGroupAvatar(dataUrl);
@@ -758,9 +1185,64 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     );
   };
 
+  const handleLeaveGroup = async () => {
+    if (!activeRoom || activeRoom.type !== 'group' || !onLeaveGroupRoom || leavingGroup) return;
+    setLeavingGroup(true);
+    try {
+      const res = await onLeaveGroupRoom(activeRoom.id);
+      if (res.error) {
+        onNotify(res.error);
+        return;
+      }
+      seenRoomIdsRef.current.delete(activeRoom.id);
+      setActiveRoomId(null);
+      setMembersOpen(false);
+      setMobileShowFeed(false);
+      setConfirmDeleteGroup(false);
+      onNotify(language === 'en' ? 'You left the group' : 'Вы вышли из группы');
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : language === 'en'
+            ? 'Failed to leave group'
+            : 'Не удалось выйти из группы'
+      );
+    } finally {
+      setLeavingGroup(false);
+    }
+  };
+
+  const handleDeleteGroup = async () => {
+    if (!activeRoom || activeRoom.type !== 'group' || !onDeleteGroupRoom || deletingGroup) return;
+    setDeletingGroup(true);
+    try {
+      const res = await onDeleteGroupRoom(activeRoom.id);
+      if (res.error) {
+        onNotify(res.error);
+        return;
+      }
+      seenRoomIdsRef.current.delete(activeRoom.id);
+      setActiveRoomId(null);
+      setMembersOpen(false);
+      setMobileShowFeed(false);
+      setConfirmDeleteGroup(false);
+      onNotify(language === 'en' ? 'Group deleted' : 'Группа удалена');
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : language === 'en'
+            ? 'Failed to delete group'
+            : 'Не удалось удалить группу'
+      );
+    } finally {
+      setDeletingGroup(false);
+    }
+  };
+
   const activeRoomParticipants = useMemo(() => {
     if (!activeRoom) return [];
-    if (activeRoom.type === 'general') return usersMap.list;
     const setIds = new Set(activeRoom.memberIds);
     return usersMap.list.filter((u) => setIds.has(u.id));
   }, [activeRoom, usersMap.list]);
@@ -770,15 +1252,21 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
     const clean = addMemberQuery.trim().replace(/^@+/, '').toLowerCase();
     if (!clean) return [];
     const existingIds = new Set(activeRoom.memberIds);
-    return usersMap.list
-      .filter((u) => !existingIds.has(u.id))
-      .filter(
-        (u) =>
-          u.username.toLowerCase().includes(clean) ||
-          u.name.toLowerCase().includes(clean)
-      )
-      .slice(0, 6);
-  }, [activeRoom, addMemberQuery, usersMap.list]);
+    const byId = new Map<string, PlatformUser>();
+    usersMap.list.forEach((u) => {
+      if (existingIds.has(u.id)) return;
+      if (
+        u.username.toLowerCase().includes(clean) ||
+        u.name.toLowerCase().includes(clean)
+      ) {
+        byId.set(u.id, u);
+      }
+    });
+    addMemberSearchResults.forEach((u) => {
+      if (!existingIds.has(u.id) && u.id !== profile.id) byId.set(u.id, u);
+    });
+    return Array.from(byId.values()).slice(0, 8);
+  }, [activeRoom, addMemberQuery, usersMap.list, addMemberSearchResults, profile.id]);
 
   const selectedUserTelegramHref = selectedUser
     ? normalizeTelegramUrl(selectedUser.telegramUrl)
@@ -789,15 +1277,13 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
   const composerPlaceholder = !activeRoom
     ? ''
-    : activeRoom.type === 'general'
-      ? copy.chats.composerPlaceholderGeneral
-      : activeRoom.type === 'support'
-        ? language === 'en'
-          ? 'Describe your question or issue...'
-          : 'Опишите вопрос или проблему...'
-        : activeRoom.type === 'dm'
-          ? copy.chats.composerPlaceholderDm
-          : copy.chats.composerPlaceholderGroup;
+    : activeRoom.type === 'support'
+      ? language === 'en'
+        ? 'Describe your question or issue...'
+        : 'Опишите вопрос или проблему...'
+      : activeRoom.type === 'dm'
+        ? copy.chats.composerPlaceholderDm
+        : copy.chats.composerPlaceholderGroup;
 
   return (
     <div className="mx-auto max-w-[1280px] px-4 pb-20 pt-4 sm:px-6 md:pb-8 md:pt-5 lg:px-8">
@@ -852,13 +1338,71 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
           {/* Scrollable Rooms + Search Results */}
           <div className="flex-1 space-y-4 overflow-y-auto p-2.5">
+            {chatError && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[12px] text-rose-200">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+                  <p className="min-w-0 flex-1 break-words leading-snug">{chatError}</p>
+                </div>
+                {onRefreshChats && (
+                  <button
+                    type="button"
+                    disabled={refreshingChats}
+                    onClick={() => void handleRefreshChats()}
+                    className="mt-2 inline-flex h-7 items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/15 px-2.5 text-[11.5px] font-medium text-rose-100 transition-colors hover:bg-rose-500/25 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${refreshingChats ? 'animate-spin' : ''}`} />
+                    <span>{language === 'en' ? 'Retry' : 'Повторить'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {initialTargetError && initialTarget && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[12px] text-amber-100">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                  <p className="min-w-0 flex-1 break-words leading-snug">{initialTargetError}</p>
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      lastHandledTargetKeyRef.current = null;
+                      setInitialTargetError(null);
+                      setInitialTargetRetryTick((n) => n + 1);
+                    }}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/15 px-2.5 text-[11.5px] font-medium text-amber-50 transition-colors hover:bg-amber-500/25"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>{language === 'en' ? 'Retry' : 'Повторить'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInitialTargetError(null);
+                      onConsumeInitialTarget?.();
+                    }}
+                    className="inline-flex h-7 items-center rounded-lg border border-white/15 bg-white/5 px-2.5 text-[11.5px] text-neutral-200 transition-colors hover:bg-white/10"
+                  >
+                    <span>{language === 'en' ? 'Dismiss' : 'Скрыть'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Search Users Results for Starting DM */}
             {sidebarSearch.trim().length > 0 && (
               <div>
                 <p className="px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-neutral-500">
                   {copy.chats.searchUsersHeading}
                 </p>
-                {matchedSearchUsers.length === 0 ? (
+                {sidebarSearching && matchedSearchUsers.length === 0 ? (
+                  <p className="inline-flex items-center gap-1.5 px-2 py-2 text-[12px] text-neutral-500">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>{language === 'en' ? 'Searching...' : 'Поиск...'}</span>
+                  </p>
+                ) : matchedSearchUsers.length === 0 ? (
                   <p className="px-2 py-2 text-[12px] text-neutral-500">
                     {language === 'en' ? 'No users found' : 'Участники не найдены'}
                   </p>
@@ -899,71 +1443,95 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               </div>
             )}
 
-            {/* Pinned General Community Chat & Support */}
+            {/* Pinned Support */}
             <div className="space-y-1">
-              {generalRoom && (
+              {!isAdmin && (
                 <button
                   type="button"
-                  onClick={() => handleSelectRoom(generalRoom.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                    activeRoom?.id === generalRoom.id
-                      ? 'border-white/20 bg-white/[0.09]'
-                      : 'border-transparent hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#27272a] bg-[#121212] text-white">
-                    <Hash className="h-4.5 w-4.5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="truncate text-[13.5px] font-semibold text-white">
-                        {copy.chats.generalChatTitle}
-                      </span>
-                      {generalRoom.lastMessageAt && (roomMessages[generalRoom.id]?.length ?? 0) > 0 && (
-                        <span className="shrink-0 font-mono text-[10px] text-neutral-500">
-                          {formatTime(generalRoom.lastMessageAt, language)}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 truncate text-[12px] text-neutral-400">
-                      {generalRoom.lastMessageText || copy.chats.generalChatSubtitle}
-                    </p>
-                  </div>
-                </button>
-              )}
-
-              {supportRoom && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectRoom(supportRoom.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                    activeRoom?.id === supportRoom.id
+                  disabled={openingSupport}
+                  onClick={() => void handleOpenSupportRoom()}
+                  className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
+                    ownSupportRoom && activeRoom?.id === ownSupportRoom.id
                       ? 'border-white/20 bg-white/[0.09]'
                       : 'border-transparent hover:bg-white/[0.04]'
                   }`}
                 >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-500/30 bg-sky-500/10 text-sky-300">
-                    <Headphones className="h-4.5 w-4.5" />
+                    {openingSupport ? (
+                      <Loader2 className="h-4.5 w-4.5 animate-spin" />
+                    ) : (
+                      <Headphones className="h-4.5 w-4.5" />
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="truncate text-[13.5px] font-semibold text-white">
                         {language === 'en' ? 'Support' : 'Поддержка'}
                       </span>
-                      {supportRoom.lastMessageAt && (roomMessages[supportRoom.id]?.length ?? 0) > 0 && (
-                        <span className="shrink-0 font-mono text-[10px] text-neutral-500">
-                          {formatTime(supportRoom.lastMessageAt, language)}
-                        </span>
-                      )}
+                      {ownSupportRoom?.lastMessageAt &&
+                        (roomMessages[ownSupportRoom.id]?.length ?? 0) > 0 && (
+                          <span className="shrink-0 font-mono text-[10px] text-neutral-500">
+                            {formatTime(ownSupportRoom.lastMessageAt, language)}
+                          </span>
+                        )}
                     </div>
                     <p className="mt-0.5 truncate text-[12px] text-neutral-400">
-                      {supportRoom.lastMessageText ||
-                        (language === 'en' ? 'Direct line to VesperX team' : 'Связь с командой VesperX')}
+                      {ownSupportRoom?.lastMessageText ||
+                        (language === 'en'
+                          ? 'Direct line to VesperX team'
+                          : 'Связь с командой VesperX')}
                     </p>
                   </div>
                 </button>
               )}
             </div>
+
+            {/* Admin Support Threads */}
+            {isAdmin && supportRooms.length > 0 && (
+              <div>
+                <p className="px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-neutral-500">
+                  {language === 'en' ? 'Support' : 'Поддержка'}
+                </p>
+                <div className="space-y-1">
+                  {supportRooms.map((room) => {
+                    const isSelected = activeRoom?.id === room.id;
+                    return (
+                      <button
+                        key={room.id}
+                        type="button"
+                        onClick={() => handleSelectRoom(room.id)}
+                        className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                          isSelected
+                            ? 'border-white/20 bg-white/[0.09]'
+                            : 'border-transparent hover:bg-white/[0.04]'
+                        }`}
+                      >
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-500/30 bg-sky-500/10 text-sky-300">
+                          <Headphones className="h-4.5 w-4.5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="truncate text-[13.5px] font-semibold text-white">
+                              {room.name || (language === 'en' ? 'Support' : 'Поддержка')}
+                            </span>
+                            {room.lastMessageAt && (roomMessages[room.id]?.length ?? 0) > 0 && (
+                              <span className="shrink-0 font-mono text-[10px] text-neutral-500">
+                                {formatTime(room.lastMessageAt, language)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-[12px] text-neutral-400">
+                            {room.lastMessageText ||
+                              room.description ||
+                              (language === 'en' ? 'Support thread' : 'Диалог поддержки')}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Direct Messages */}
             {dmRooms.length > 0 && (
@@ -1075,19 +1643,45 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
         >
           {!activeRoom ? (
             <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#27272a] bg-[#121212] text-neutral-400">
-                <MessageSquare className="h-6 w-6" />
+              <div
+                className={`flex h-14 w-14 items-center justify-center rounded-2xl border ${
+                  chatError
+                    ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                    : 'border-[#27272a] bg-[#121212] text-neutral-400'
+                }`}
+              >
+                {chatError ? (
+                  <AlertCircle className="h-6 w-6" />
+                ) : (
+                  <MessageSquare className="h-6 w-6" />
+                )}
               </div>
               <p className="mt-4 font-display text-[17px] font-semibold text-white">
-                {language === 'en'
-                  ? 'Select a chat to start messaging'
-                  : 'Выберите чат, чтобы начать общение'}
+                {chatError
+                  ? language === 'en'
+                    ? 'Unable to load chats'
+                    : 'Не удалось загрузить чаты'
+                  : language === 'en'
+                    ? 'Select a chat to start messaging'
+                    : 'Выберите чат, чтобы начать общение'}
               </p>
-              <p className="mt-1.5 max-w-xs text-[13px] text-neutral-400">
-                {language === 'en'
-                  ? 'Open Community chat, Support, a DM by @username, or create a group.'
-                  : 'Откройте общий чат, поддержку, личку по @username или создайте группу.'}
+              <p className="mt-1.5 max-w-sm text-[13px] text-neutral-400">
+                {chatError ||
+                  (language === 'en'
+                    ? 'Find a user by @username, create a private group, or open Support.'
+                    : 'Найдите пользователя по @username, создайте приватную группу или откройте поддержку.')}
               </p>
+              {chatError && onRefreshChats && (
+                <button
+                  type="button"
+                  disabled={refreshingChats}
+                  onClick={() => void handleRefreshChats()}
+                  className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl border border-white/15 bg-white/[0.06] px-4 text-[12.5px] font-medium text-white transition-colors hover:bg-white/[0.12] disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshingChats ? 'animate-spin' : ''}`} />
+                  <span>{language === 'en' ? 'Try again' : 'Повторить'}</span>
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -1136,11 +1730,9 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <h1 className="truncate font-display text-[15.5px] font-bold text-white sm:text-[16.5px]">
-                    {activeRoom.type === 'general'
-                      ? copy.chats.generalChatTitle
-                      : activeRoom.type === 'support'
-                        ? language === 'en' ? 'Support' : 'Поддержка'
-                        : activeRoom.name}
+                    {activeRoom.type === 'support' && !isForeignSupportRoom
+                      ? language === 'en' ? 'Support' : 'Поддержка'
+                      : activeRoom.name}
                   </h1>
                   <span className="hidden items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300 sm:inline-flex">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
@@ -1148,21 +1740,22 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   </span>
                 </div>
                 <p className="truncate text-[12px] text-neutral-400">
-                  {activeRoom.type === 'general'
-                    ? copy.chats.generalChatSubtitle
-                    : activeRoom.type === 'support'
-                      ? language === 'en'
+                  {activeRoom.type === 'support'
+                    ? isForeignSupportRoom
+                      ? activeRoom.description ||
+                        (language === 'en' ? 'User support thread' : 'Обращение в поддержку')
+                      : language === 'en'
                         ? 'Direct line to VesperX team'
                         : 'Прямой канал связи с командой VesperX'
-                      : activeRoom.type === 'dm'
-                        ? `${activeRoom.peerUser ? `@${activeRoom.peerUser.username} · ` : ''}${copy.chats.dmSubtitle}`
-                        : activeRoom.description ||
-                          `${activeRoomParticipants.length} ${copy.chats.groupMembersCount}`}
+                    : activeRoom.type === 'dm'
+                      ? `${activeRoom.peerUser ? `@${activeRoom.peerUser.username} · ` : ''}${copy.chats.dmSubtitle}`
+                      : activeRoom.description ||
+                        `${activeRoomParticipants.length} ${copy.chats.groupMembersCount}`}
                 </p>
               </div>
             </div>
 
-            {activeRoom.type === 'general' || activeRoom.type === 'group' ? (
+            {activeRoom.type === 'group' ? (
               <button
                 type="button"
                 onClick={() => setMembersOpen((prev) => !prev)}
@@ -1172,15 +1765,9 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                     : 'border-[#27272a] bg-[#09090b] text-neutral-300 hover:border-neutral-500 hover:text-white'
                 }`}
               >
-                {activeRoom.type === 'group' ? (
-                  <Settings className="h-3.5 w-3.5" />
-                ) : (
-                  <Users className="h-3.5 w-3.5" />
-                )}
+                <Settings className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">
-                  {activeRoom.type === 'group'
-                    ? language === 'en' ? 'Settings' : 'Настройки'
-                    : copy.chats.membersBtn}
+                  {language === 'en' ? 'Settings' : 'Настройки'}
                 </span>
                 <span className="font-mono text-[11.5px] opacity-80">
                   {activeRoomParticipants.length}
@@ -1199,6 +1786,28 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
 
           {/* Message Feed */}
           <div ref={feedContainerRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-5">
+            {activeRoomError && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-[12px] text-rose-200">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+                    <p className="min-w-0 break-words leading-snug">{activeRoomError}</p>
+                  </div>
+                  {onLoadRoomMessages && (
+                    <button
+                      type="button"
+                      disabled={retryingRoom}
+                      onClick={() => void handleRetryActiveRoom()}
+                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/15 px-2.5 text-[11.5px] font-medium text-rose-100 transition-colors hover:bg-rose-500/25 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${retryingRoom ? 'animate-spin' : ''}`} />
+                      <span>{language === 'en' ? 'Retry' : 'Повторить'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#27272a] bg-[#121212] text-neutral-300">
@@ -1209,17 +1818,19 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   )}
                 </div>
                 <p className="mt-3 font-display text-[15.5px] font-semibold text-white">
-                  {activeRoom.type === 'general'
-                    ? copy.chats.generalChatTitle
-                    : activeRoom.type === 'support'
-                      ? language === 'en' ? 'VesperX Support' : 'Поддержка VesperX'
-                      : activeRoom.name}
+                  {activeRoom.type === 'support' && !isForeignSupportRoom
+                    ? language === 'en' ? 'VesperX Support' : 'Поддержка VesperX'
+                    : activeRoom.name}
                 </p>
                 <p className="mt-1 max-w-sm text-[13px] text-neutral-400">
                   {activeRoom.type === 'support'
-                    ? language === 'en'
-                      ? 'Send us a message with screenshots or questions — the team will reply here.'
-                      : 'Напишите вопрос или прикрепите скриншот — команда ответит прямо здесь.'
+                    ? isForeignSupportRoom
+                      ? language === 'en'
+                        ? 'No messages in this support thread yet.'
+                        : 'В этом обращении пока нет сообщений.'
+                      : language === 'en'
+                        ? 'Send us a message with screenshots or questions — the team will reply here.'
+                        : 'Напишите вопрос или прикрепите скриншот — команда ответит прямо здесь.'
                     : copy.chats.emptyFeedDesc}
                 </p>
               </div>
@@ -1657,13 +2268,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
         </div>
 
         {/* TOGGLEABLE PARTICIPANTS & GROUP SETTINGS SIDEBAR */}
-        {membersOpen && activeRoom && (activeRoom.type === 'general' || activeRoom.type === 'group') && (
+        {membersOpen && activeRoom && activeRoom.type === 'group' && (
           <aside className="hidden w-72 shrink-0 flex-col border-l border-[#27272a] bg-[#121212]/95 lg:flex">
             <div className="flex items-center justify-between border-b border-[#27272a] px-4 py-3.5">
               <p className="text-[12.5px] font-semibold text-white">
-                {activeRoom.type === 'group'
-                  ? language === 'en' ? 'Group Settings' : 'Настройки группы'
-                  : `${copy.chats.membersTitle} (${activeRoomParticipants.length})`}
+                {language === 'en' ? 'Group Settings' : 'Настройки группы'}
               </p>
               <button
                 type="button"
@@ -1676,7 +2285,7 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-3">
-              {activeRoom.type === 'group' && (
+              {activeRoom.type === 'group' && canManageActiveGroup && (
                 <>
                   <form
                     onSubmit={(e) => void handleSaveGroupSettings(e)}
@@ -1770,7 +2379,12 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                       placeholder="@username"
                       className="h-8.5 w-full rounded-lg border border-[#27272a] bg-[#121212] px-2.5 font-mono text-[12px] text-white placeholder:text-neutral-600 focus:border-white/30 focus:outline-none"
                     />
-                    {addableGroupCandidates.length > 0 && (
+                    {addMemberSearching && addableGroupCandidates.length === 0 ? (
+                      <p className="inline-flex items-center gap-1.5 px-2 py-1 text-[11.5px] text-neutral-500">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>{language === 'en' ? 'Searching...' : 'Поиск...'}</span>
+                      </p>
+                    ) : addableGroupCandidates.length > 0 ? (
                       <div className="space-y-1">
                         {addableGroupCandidates.map((cand) => (
                           <button
@@ -1784,7 +2398,11 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                           </button>
                         ))}
                       </div>
-                    )}
+                    ) : addMemberQuery.trim().length > 0 ? (
+                      <p className="px-2 py-1 text-[11.5px] text-neutral-500">
+                        {language === 'en' ? 'No users found' : 'Участники не найдены'}
+                      </p>
+                    ) : null}
                   </div>
                 </>
               )}
@@ -1829,6 +2447,67 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   ))}
                 </div>
               </div>
+
+              {activeRoom.type === 'group' && (onLeaveGroupRoom || (canManageActiveGroup && onDeleteGroupRoom)) && (
+                <div className="space-y-2 border-t border-[#27272a] pt-3">
+                  {onLeaveGroupRoom && activeRoom.memberIds.includes(profile.id) && (
+                    <button
+                      type="button"
+                      disabled={leavingGroup || deletingGroup}
+                      onClick={() => void handleLeaveGroup()}
+                      className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-[#27272a] bg-[#09090b] px-3 text-[12.5px] font-medium text-neutral-300 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50"
+                    >
+                      {leavingGroup ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <LogOut className="h-3.5 w-3.5" />
+                      )}
+                      <span>{language === 'en' ? 'Leave group' : 'Выйти из группы'}</span>
+                    </button>
+                  )}
+
+                  {canManageActiveGroup && onDeleteGroupRoom && (
+                    confirmDeleteGroup ? (
+                      <div className="space-y-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5">
+                        <p className="text-[11.5px] text-rose-200">
+                          {language === 'en'
+                            ? 'Delete this group and all its messages?'
+                            : 'Удалить группу и все её сообщения?'}
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={deletingGroup}
+                            onClick={() => void handleDeleteGroup()}
+                            className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-rose-500 text-[12px] font-semibold text-white transition-colors hover:bg-rose-400 disabled:opacity-50"
+                          >
+                            {deletingGroup && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                            <span>{language === 'en' ? 'Delete' : 'Удалить'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingGroup}
+                            onClick={() => setConfirmDeleteGroup(false)}
+                            className="inline-flex h-8 flex-1 items-center justify-center rounded-lg border border-[#27272a] bg-[#09090b] text-[12px] font-medium text-neutral-300 hover:text-white disabled:opacity-50"
+                          >
+                            {language === 'en' ? 'Cancel' : 'Отмена'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={leavingGroup || deletingGroup}
+                        onClick={() => setConfirmDeleteGroup(true)}
+                        className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 text-[12.5px] font-medium text-rose-300 transition-colors hover:bg-rose-500/20 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>{language === 'en' ? 'Delete group' : 'Удалить группу'}</span>
+                      </button>
+                    )
+                  )}
+                </div>
+              )}
             </div>
           </aside>
         )}
@@ -1978,6 +2657,16 @@ export const ChatsView: React.FC<ChatsViewProps> = ({
                   />
 
                   <div className="mt-2 max-h-48 space-y-1 overflow-y-auto rounded-xl border border-[#27272a] bg-[#09090b] p-2">
+                    {groupSearching && groupCandidateUsers.length === 0 ? (
+                      <p className="inline-flex items-center gap-1.5 px-2.5 py-2 text-[12px] text-neutral-500">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>{language === 'en' ? 'Searching...' : 'Поиск...'}</span>
+                      </p>
+                    ) : groupCandidateUsers.length === 0 ? (
+                      <p className="px-2.5 py-2 text-[12px] text-neutral-500">
+                        {language === 'en' ? 'No users found' : 'Участники не найдены'}
+                      </p>
+                    ) : null}
                     {groupCandidateUsers.map((user) => {
                       const checked = selectedGroupMemberIds.includes(user.id);
                       return (
